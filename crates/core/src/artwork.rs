@@ -929,7 +929,7 @@ pub(crate) async fn upload_internal(
         return Err(StatusCode::NOT_FOUND);
     }
     use sha2::{Digest, Sha256};
-    let source_sha256 = format!("{:x}", Sha256::digest(&bytes));
+    let source_sha256 = hex::encode(Sha256::digest(&bytes));
     let guessed = image::guess_format(&bytes).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
     if guessed.to_mime_type() != content {
         return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);

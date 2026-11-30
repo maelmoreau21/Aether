@@ -64,7 +64,7 @@ async fn backups_authorization_csrf_consistency_download_and_unknown_ids() {
         .execute(store.pool())
         .await
         .unwrap();
-        database::query("INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at,expires_at) VALUES(?,?,unixepoch(),unixepoch(),unixepoch()+3600)").bind(format!("{:x}", Sha256::digest(token.as_bytes()))).bind(id).execute(store.pool()).await.unwrap();
+        database::query("INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at,expires_at) VALUES(?,?,unixepoch(),unixepoch(),unixepoch()+3600)").bind(hex::encode(Sha256::digest(token.as_bytes()))).bind(id).execute(store.pool()).await.unwrap();
         cookies.push(format!("aether_session={token}"));
     }
     // Populate persisted administrator settings rather than checking an almost-empty DB.
@@ -90,10 +90,9 @@ async fn backups_authorization_csrf_consistency_download_and_unknown_ids() {
             .await
             .unwrap();
     }
-    let csrf = format!(
-        "{:x}",
-        Sha256::digest(format!("csrf:{}", "a".repeat(64)).as_bytes())
-    );
+    let csrf = hex::encode(Sha256::digest(
+        format!("csrf:{}", "a".repeat(64)).as_bytes(),
+    ));
     let auth = AuthState::new(store.clone(), "http://127.0.0.1:3000".into())
         .await
         .unwrap();
@@ -470,7 +469,7 @@ async fn backups_list_returns_unavailable_when_directory_refused() {
         .unwrap();
     let token = "c".repeat(64);
     database::query("INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at,expires_at) VALUES(?, 'admin', unixepoch(), unixepoch(), unixepoch()+3600)")
-        .bind(format!("{:x}", Sha256::digest(token.as_bytes())))
+        .bind(hex::encode(Sha256::digest(token.as_bytes())))
         .execute(store.pool())
         .await
         .unwrap();
@@ -525,7 +524,7 @@ async fn backups_list_returns_unavailable_when_directory_refused() {
             .contains("ne correspond pas à un dossier")
     );
     assert!(!body.to_string().contains(temp.path().to_str().unwrap()));
-    let csrf = format!("{:x}", Sha256::digest(format!("csrf:{token}").as_bytes()));
+    let csrf = hex::encode(Sha256::digest(format!("csrf:{token}").as_bytes()));
     let create = request(
         &app,
         "POST",
@@ -591,12 +590,12 @@ async fn backup_policy_modes_breakdown_retention_and_selective_restore() {
         .unwrap();
     let token = "d".repeat(64);
     database::query("INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at,expires_at) VALUES(?, 'admin', unixepoch(), unixepoch(), unixepoch()+3600)")
-        .bind(format!("{:x}", Sha256::digest(token.as_bytes())))
+        .bind(hex::encode(Sha256::digest(token.as_bytes())))
         .execute(store.pool())
         .await
         .unwrap();
     let cookie = format!("aether_session={token}");
-    let csrf = format!("{:x}", Sha256::digest(format!("csrf:{token}").as_bytes()));
+    let csrf = hex::encode(Sha256::digest(format!("csrf:{token}").as_bytes()));
 
     let auth = AuthState::new(store.clone(), "http://127.0.0.1:3000".into())
         .await

@@ -9,7 +9,7 @@ runs:
       run: |
         . /etc/os-release
         echo "distribution=$ID-$VERSION_ID" >> "$GITHUB_OUTPUT"
-    - uses: actions/cache@v4
+    - uses: actions/cache@v6
       id: ffmpeg
       with:
         path: ${{ runner.temp }}/media-ffmpeg

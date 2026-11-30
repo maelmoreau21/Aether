@@ -41,7 +41,7 @@ jobs:
       - name: Configurer Python
         uses: actions/setup-python@v7
         with:
-          python-version: '3.12'
+          python-version: '3.15'
 
       - name: Déterminer la version et générer le Changelog
         id: calc
@@ -219,7 +219,7 @@ jobs:
       - name: Configurer Python
         uses: actions/setup-python@v7
         with:
-          python-version: '3.12'
+          python-version: '3.15'
 
       - name: Calculer et tagger le début du cycle suivant
         env:

@@ -119,9 +119,15 @@
     });
   }
 
+  // Opening Films/Series on a touch screen must not pop the virtual keyboard;
+  // only the dedicated search page, or a mouse/keyboard device, focuses on arrival.
+  function focusOnArrival() {
+    if (section === 'search' || window.matchMedia('(hover: hover) and (pointer: fine)').matches) focusSearch();
+  }
+
   onMount(() => {
     if (activeFilterCount > 0) showFilters = true;
-    focusSearch();
+    focusOnArrival();
     void loadFeatures();
   });
 
@@ -129,7 +135,7 @@
     const libId = page.url.searchParams.get('library') ?? '';
     void libId;
     void section;
-    focusSearch();
+    focusOnArrival();
   });
 
   let searchDebounceTimer: ReturnType<typeof setTimeout> | undefined;

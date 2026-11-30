@@ -581,7 +581,6 @@ export const catalog = {
   playlist_pagination: 'Pagination des playlists',
   catalog_previous: 'Précédentes',
   catalog_next: 'Suivantes',
-  accessible: '{count} élément(s) accessible(s)',
   play_the_music_tracks: 'Lire les titres musicaux',
   name_and_sharing: 'Nom et partage',
   visibility: 'Visibilité',
@@ -1036,4 +1035,8 @@ export const catalog = {
   media_reset_auto: 'Réinitialiser vers la détection auto',
   media_reset_auto_confirm: 'Supprimer {count} {count#correction manuelle|corrections manuelles} de ce fichier et revenir à la détection automatique ?',
   media_reset_auto_done: 'Corrections supprimées : la détection automatique s’applique de nouveau.',
+  playlists_all: 'Toutes les playlists',
+  playlist_unknown_album: 'Album inconnu',
+  playlist_items: '{count} {count#élément|éléments}',
+  playlist_done_adding: 'Terminé',
 } as const;

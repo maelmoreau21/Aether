@@ -392,7 +392,7 @@ pub(super) async fn install_with_key(
             .fetch_optional(auth.store.pool())
             .await
             .map_err(db)?;
-    let key_id = key_id.unwrap_or_else(|| format!("key.{:x}", Sha256::digest(&key)));
+    let key_id = key_id.unwrap_or_else(|| format!("key.{}", hex::encode(Sha256::digest(&key))));
     let count: i64 = query_scalar("SELECT COUNT(*) FROM extensions")
         .fetch_one(auth.store.pool())
         .await
@@ -447,7 +447,7 @@ pub async fn install_internal_with_key(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let key = STANDARD.decode(public_key)?;
     validate_package(&package, &key).map_err(|e| format!("Validation error: {e}"))?;
-    let key_id = format!("key.{:x}", Sha256::digest(&key));
+    let key_id = format!("key.{}", hex::encode(Sha256::digest(&key)));
     let bytes = serde_json::to_string(&package)?;
     let mut tx = store.pool().begin().await?;
     query("INSERT INTO extension_publishers(id,public_key,active) VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET active=1")

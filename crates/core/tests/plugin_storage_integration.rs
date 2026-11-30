@@ -49,7 +49,7 @@ fn create_package(key: &Ed25519KeyPair, id: &str, version: &str, wasm_bytes: Vec
             ..Default::default()
         },
         publisher_id: "aether.test".into(),
-        sha256: format!("{:x}", Sha256::digest(&wasm_bytes)),
+        sha256: hex::encode(Sha256::digest(&wasm_bytes)),
         wasm: STANDARD.encode(&wasm_bytes),
         signature: String::new(),
     };
@@ -88,10 +88,7 @@ async fn test_sqlite_plugin_install_creates_bounded_files() {
 
     // Verify module.wasm matches SHA-256
     let on_disk_wasm = tokio::fs::read(&module_file).await.unwrap();
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&on_disk_wasm)),
-        package.sha256
-    );
+    assert_eq!(hex::encode(Sha256::digest(&on_disk_wasm)), package.sha256);
 
     // Verify wasm() helper returns correct base64
     let loaded_wasm = wasm(&store, &package).await.unwrap();
@@ -180,7 +177,7 @@ async fn test_sync_installed_restores_missing_files_after_restart() {
         .await
         .unwrap();
     assert_eq!(
-        format!("{:x}", Sha256::digest(&restored_module)),
+        hex::encode(Sha256::digest(&restored_module)),
         package.sha256
     );
 
@@ -235,7 +232,7 @@ async fn test_sync_installed_repairs_corrupted_wasm_file() {
         .await
         .unwrap();
     assert_eq!(
-        format!("{:x}", Sha256::digest(&restored_module)),
+        hex::encode(Sha256::digest(&restored_module)),
         package.sha256
     );
 

@@ -256,7 +256,7 @@ pub(super) async fn image(
         .ok_or_else(|| err(StatusCode::NOT_FOUND, "extension_image_not_found"))?;
     let disk_path = {
         use sha2::Digest;
-        let digest = format!("{:x}", sha2::Sha256::digest(url.as_bytes()));
+        let digest = hex::encode(sha2::Sha256::digest(url.as_bytes()));
         auth.store
             .plugins_path
             .join("repository-images")

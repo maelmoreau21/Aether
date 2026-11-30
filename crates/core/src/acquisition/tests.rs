@@ -53,10 +53,10 @@ pub(super) async fn fixture() -> (
             .execute(store.pool())
             .await
             .unwrap();
-        query("INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at,expires_at) VALUES(?,?,?,?,?)").bind(format!("{:x}",Sha256::digest(token.as_bytes()))).bind(id).bind(now()).bind(now()).bind(now()+3600).execute(store.pool()).await.unwrap();
+        query("INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at,expires_at) VALUES(?,?,?,?,?)").bind(hex::encode(Sha256::digest(token.as_bytes()))).bind(id).bind(now()).bind(now()).bind(now()+3600).execute(store.pool()).await.unwrap();
         sessions.push((
             format!("aether_session={token}"),
-            format!("{:x}", Sha256::digest(format!("csrf:{token}"))),
+            hex::encode(Sha256::digest(format!("csrf:{token}"))),
         ));
     }
     query("INSERT INTO library_permissions(user_id,library_id) VALUES('owner','request-films')")

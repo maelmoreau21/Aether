@@ -175,7 +175,7 @@ async fn nfo_portraits_are_served_only_through_core_for_credited_people() {
     .await;
     let actors = detail["actors"].as_array().unwrap();
     let image_url = actors[0]["imageUrl"].as_str().unwrap().to_owned();
-    let source_hash = format!("{:x}", Sha256::digest(portrait.as_bytes()));
+    let source_hash = hex::encode(Sha256::digest(portrait.as_bytes()));
     assert_eq!(
         image_url,
         format!("/api/v1/works/{work}/people/{}/image", &source_hash[..32])

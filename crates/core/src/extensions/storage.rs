@@ -175,7 +175,7 @@ async fn persist_internal(
     let destination = directory(store, &package.manifest.id)?;
     let bytes = serde_json::to_vec(package).map_err(io::Error::other)?;
     let module = STANDARD.decode(&package.wasm).map_err(io::Error::other)?;
-    if module.len() > MAX_MODULE || format!("{:x}", Sha256::digest(&module)) != package.sha256 {
+    if module.len() > MAX_MODULE || hex::encode(Sha256::digest(&module)) != package.sha256 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "plugin artifact integrity failure",
@@ -208,7 +208,7 @@ async fn persist_internal(
 
             let manifest_ok = tokio::fs::try_exists(&manifest_file).await.unwrap_or(false);
             let module_ok = match read(store.plugins_path(), &module_file, MAX_MODULE).await {
-                Ok(bytes) => format!("{:x}", Sha256::digest(&bytes)) == package.sha256,
+                Ok(bytes) => hex::encode(Sha256::digest(&bytes)) == package.sha256,
                 Err(_) => false,
             };
 
@@ -263,7 +263,7 @@ pub async fn wasm(_store: &IdentityStore, package: &Package) -> io::Result<Strin
             "plugin module too large",
         ));
     }
-    if format!("{:x}", Sha256::digest(&module)) != package.sha256 {
+    if hex::encode(Sha256::digest(&module)) != package.sha256 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "plugin module integrity failure",
@@ -432,7 +432,7 @@ pub async fn check_health(store: &IdentityStore) -> PluginStorageHealth {
             .unwrap_or(false);
         let module_bytes = read(store.plugins_path(), &dest.join("module.wasm"), MAX_MODULE).await;
         let module_ok = match &module_bytes {
-            Ok(b) => format!("{:x}", Sha256::digest(b)) == package.sha256,
+            Ok(b) => hex::encode(Sha256::digest(b)) == package.sha256,
             Err(_) => false,
         };
         if pkg_ok && manifest_ok && module_ok {
@@ -513,7 +513,7 @@ mod tests {
             },
             publisher_id: "anyone".into(),
             wasm: STANDARD.encode(module),
-            sha256: format!("{:x}", Sha256::digest(module)),
+            sha256: hex::encode(Sha256::digest(module)),
             signature: String::new(),
         };
         persist(&store, &package).await.unwrap();

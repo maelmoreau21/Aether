@@ -52,7 +52,7 @@ async fn remote_postgres_full_backup_restores_all_core_tables_and_configuration(
         .await
         .unwrap();
     query("INSERT INTO local_credentials(user_id,login,password_hash) VALUES('admin','admin','synthetic-hash')").execute(store.pool()).await.unwrap();
-    query("INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at,expires_at) VALUES(?,'admin',unixepoch(),unixepoch(),unixepoch()+3600)").bind(format!("{:x}",Sha256::digest(token.as_bytes()))).execute(store.pool()).await.unwrap();
+    query("INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at,expires_at) VALUES(?,'admin',unixepoch(),unixepoch(),unixepoch()+3600)").bind(hex::encode(Sha256::digest(token.as_bytes()))).execute(store.pool()).await.unwrap();
     query("INSERT INTO libraries(id,name,kind,node_id,root,enabled) VALUES('lib','Test Films','films','local',?,1)").bind(media.to_string_lossy().as_ref()).execute(store.pool()).await.unwrap();
     query("INSERT INTO user_groups(id,name) VALUES('g','Family')")
         .execute(store.pool())
@@ -94,7 +94,7 @@ async fn remote_postgres_full_backup_restores_all_core_tables_and_configuration(
     )
     .await
     .unwrap();
-    let csrf = format!("{:x}", Sha256::digest(format!("csrf:{token}").as_bytes()));
+    let csrf = hex::encode(Sha256::digest(format!("csrf:{token}").as_bytes()));
     let response = request(&app, "POST", "/api/v1/admin/backups", &token, &csrf).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let value: serde_json::Value =

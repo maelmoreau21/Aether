@@ -82,7 +82,7 @@ async fn seed(store: &IdentityStore, owner: &str) {
         .await
         .unwrap();
     query("INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at,expires_at) VALUES(?,'rotation-admin',?,?,?)")
-        .bind(format!("{:x}", Sha256::digest(token.as_bytes())))
+        .bind(hex::encode(Sha256::digest(token.as_bytes())))
         .bind(now)
         .bind(now)
         .bind(now + 3600)
@@ -101,7 +101,7 @@ async fn admin_app(store: IdentityStore) -> Fixture {
         store,
         app,
         cookie: format!("aether_session={token}"),
-        csrf: format!("{:x}", Sha256::digest(format!("csrf:{token}"))),
+        csrf: hex::encode(Sha256::digest(format!("csrf:{token}"))),
     }
 }
 

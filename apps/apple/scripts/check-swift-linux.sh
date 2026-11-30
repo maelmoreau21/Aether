@@ -6,7 +6,7 @@
 # - the UniFFI bindings compile and call the Rust core (smoke-test.swift).
 #
 #   docker run --rm -v "$PWD:/work" -w /work -v aether-target-apple:/work/target \
-#     swift:6.2-bookworm sh apps/apple/scripts/check-swift-linux.sh
+#     swift:6.4-trixie sh apps/apple/scripts/check-swift-linux.sh
 set -eu
 
 for source in apps/apple/Sources/Shared/*.swift; do

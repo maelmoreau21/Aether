@@ -101,8 +101,10 @@ import com.google.android.gms.cast.framework.CastButtonFactory
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
-import coil.ImageLoader
-import coil.compose.AsyncImage
+import coil3.ImageLoader
+import coil3.compose.AsyncImage
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
 import kotlinx.coroutines.delay
 import okhttp3.OkHttpClient
 import kotlinx.coroutines.Dispatchers
@@ -566,7 +568,10 @@ private fun rememberPosterLoader(model: AetherViewModel): ImageLoader {
                 chain.proceed(if (ours) request.newBuilder().header("Authorization", "Bearer $token").build() else request)
             }
             .build()
-        ImageLoader.Builder(context).okHttpClient(http).crossfade(true).build()
+        ImageLoader.Builder(context)
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { http })) }
+            .crossfade(true)
+            .build()
     }
 }
 

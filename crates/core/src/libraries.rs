@@ -2222,14 +2222,13 @@ mod http_tests {
                 .await
                 .unwrap();
             crate::database::query("INSERT INTO local_credentials(user_id,login,password_hash) VALUES(?,?,'unused-test-hash')").bind(id).bind(id).execute(&store.pool).await.unwrap();
-            let hash = format!("{:x}", Sha256::digest(raw.as_bytes()));
+            let hash = hex::encode(Sha256::digest(raw.as_bytes()));
             crate::database::query("INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at,expires_at) VALUES(?,?,unixepoch(),unixepoch(),unixepoch()+3600)").bind(hash).bind(id).execute(&store.pool).await.unwrap();
             cookies.push(format!("aether_session={raw}"));
         }
-        let csrf = format!(
-            "{:x}",
-            Sha256::digest(format!("csrf:{}", "a".repeat(64)).as_bytes())
-        );
+        let csrf = hex::encode(Sha256::digest(
+            format!("csrf:{}", "a".repeat(64)).as_bytes(),
+        ));
         let auth = AuthState::new(store.clone(), "http://127.0.0.1:3000".into())
             .await
             .unwrap();

@@ -818,7 +818,7 @@ async fn plan_episode_still(
     .await
     .map_err(db)?;
 
-    let source_url_hash = format!("{:x}", Sha256::digest(url.as_bytes()));
+    let source_url_hash = hex::encode(Sha256::digest(url.as_bytes()));
     if !replace_existing {
         if !existing_entries.is_empty() || local_thumbs > 0 {
             return Ok(EpisodeStillPlan::Skip(EpisodeStillOutcome::SkippedExisting));
@@ -1027,7 +1027,7 @@ async fn import_image_checked(
             append: input.append,
             language: input.language,
             provider: Some(id.to_string()),
-            source_url_hash: Some(format!("{:x}", Sha256::digest(input.url.as_bytes()))),
+            source_url_hash: Some(hex::encode(Sha256::digest(input.url.as_bytes()))),
             apply_collection_policy: input.apply_collection_policy,
             ..Default::default()
         },

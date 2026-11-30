@@ -140,7 +140,10 @@ pub fn server_time_zone() -> TimeZone {
 fn at_local(date: civil::Date, minutes: i64, zone: &TimeZone) -> Option<i64> {
     let time = civil::Time::new((minutes / 60) as i8, (minutes % 60) as i8, 0, 0).ok()?;
     // DST gaps resolve forward and folds to the first occurrence ("compatible").
-    let zoned = date.to_datetime(time).to_zoned(zone.clone()).ok()?;
+    let zoned = date
+        .to_datetime(time)
+        .to_zoned_datetime(zone.clone())
+        .ok()?;
     Some(zoned.timestamp().as_second())
 }
 
@@ -158,7 +161,7 @@ pub fn next_fire(spec: &TriggerSpec, now: i64, zone: &TimeZone) -> Option<i64> {
             let minutes = spec.time_of_day_minutes.filter(|m| (0..1440).contains(m))?;
             let today = Timestamp::from_second(now)
                 .ok()?
-                .to_zoned(zone.clone())
+                .to_zoned_datetime(zone.clone())
                 .date();
             for offset in 0..=8_i64 {
                 let date = today.checked_add(Span::new().days(offset)).ok()?;

@@ -1,7 +1,7 @@
 # ==============================================================================
 # Stage 1: SvelteKit Frontend Web Builder
 # ==============================================================================
-FROM node:24-bookworm-slim AS web-builder
+FROM node:26-trixie-slim AS web-builder
 
 WORKDIR /app/apps/web
 
@@ -18,7 +18,7 @@ RUN npm run build
 # ==============================================================================
 # Stage 2: Rust Workspace Builder
 # ==============================================================================
-FROM rust:slim-bookworm AS rust-builder
+FROM rust:slim-trixie AS rust-builder
 
 # Keep release builds usable on memory-constrained hosts; operators can override.
 ARG CARGO_BUILD_JOBS=1
@@ -142,7 +142,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 # FFmpeg/ffprobe 9.0.2: same verified source as CI. Packet copy by default, plus the
 # optional fallback transcoding encoders (x264, NVENC, VAAPI) and filters.
-FROM debian:bookworm-slim AS probe-runtime
+FROM debian:trixie-slim AS probe-runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential ca-certificates cmake curl pkg-config nasm xz-utils libdav1d-dev libwebp-dev \
         libx264-dev libzimg-dev libva-dev \
@@ -154,7 +154,7 @@ RUN bash /tmp/build-ffmpeg.sh /probe runtime
 # PostgreSQL client tools for offline and Web backups, shared by Core/standalone.
 # The PGDG repository is authenticated with its scoped signed-by key; no DB server.
 # ==============================================================================
-FROM debian:bookworm-slim AS backup-runtime
+FROM debian:trixie-slim AS backup-runtime
 
 # Bound glibc allocator arenas independently of the host CPU count. This limits
 # per-thread heap retention after scans/Argon2; it is not an RSS or memory quota.
@@ -165,7 +165,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         curl \
         tini \
     && curl -fsSL --retry 3 https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/keyrings/postgresql-pgdg.asc \
-    && printf '%s\n' 'deb [signed-by=/usr/share/keyrings/postgresql-pgdg.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main' > /etc/apt/sources.list.d/pgdg.list \
+    && printf '%s\n' 'deb [signed-by=/usr/share/keyrings/postgresql-pgdg.asc] https://apt.postgresql.org/pub/repos/apt trixie-pgdg main' > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends postgresql-client-18 \
     && pg_dump --version \
@@ -222,7 +222,7 @@ CMD ["aether-core"]
 # ==============================================================================
 # Stage 4: Distributed Media Node Runtime (`aether-node`)
 # ==============================================================================
-FROM debian:bookworm-slim AS runtime-node
+FROM debian:trixie-slim AS runtime-node
 
 ENV MALLOC_ARENA_MAX=2
 
@@ -231,7 +231,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
         tini \
-        libdav1d6 \
+        libdav1d7 \
         libwebp7 \
         libwebpmux3 \
         libx264-164 \
@@ -288,7 +288,7 @@ FROM backup-runtime AS runtime
 # would add ~130 MB for GPUs that ARM NAS and boards do not have. FFmpeg links
 # libva only and loads drivers at run time, so software x264 still works there.
 # NVENC/NVDEC libraries come from the NVIDIA container toolkit at run time.
-RUN apt-get update && apt-get install -y --no-install-recommends libdav1d6 libwebp7 libwebpmux3 \
+RUN apt-get update && apt-get install -y --no-install-recommends libdav1d7 libwebp7 libwebpmux3 \
         libx264-164 libzimg2 libva2 libva-drm2 \
     && if [ "$(dpkg --print-architecture)" = amd64 ]; then \
         apt-get install -y --no-install-recommends mesa-va-drivers intel-media-va-driver; fi \

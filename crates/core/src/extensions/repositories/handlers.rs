@@ -210,7 +210,7 @@ pub(super) async fn install(
         return Err(err(StatusCode::BAD_REQUEST, "incompatible_server_version"));
     }
     let asset = fetch_asset(&item.source_url, MAX_DOWNLOAD).await?;
-    if format!("{:x}", Sha256::digest(&asset)) != item.checksum {
+    if hex::encode(Sha256::digest(&asset)) != item.checksum {
         return Err(err(StatusCode::BAD_REQUEST, "invalid_package_digest"));
     }
     let package: Package = serde_json::from_slice(&package_bytes(&asset)?)

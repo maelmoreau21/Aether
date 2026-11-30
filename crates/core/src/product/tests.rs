@@ -799,7 +799,7 @@ async fn granular_parental_tags_schedules_downloads_and_library_images() {
             .await
             .unwrap();
         query("INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at,expires_at) VALUES(?,?,unixepoch(),unixepoch(),unixepoch()+3600)")
-            .bind(format!("{:x}",Sha256::digest(token.as_bytes()))).bind(id).execute(&store.pool).await.unwrap();
+            .bind(hex::encode(Sha256::digest(token.as_bytes()))).bind(id).execute(&store.pool).await.unwrap();
     }
     let root_string = root.to_string_lossy().to_string();
     query("INSERT INTO libraries(id,name,kind,node_id,root,enabled) VALUES('films','Films','films','local',?,1)").bind(&root_string).execute(&store.pool).await.unwrap();
@@ -832,10 +832,9 @@ async fn granular_parental_tags_schedules_downloads_and_library_images() {
     let a = format!("aether_session={}", "a".repeat(64));
     let b_token = "b".repeat(64);
     let b = format!("aether_session={b_token}");
-    let csrf = format!(
-        "{:x}",
-        Sha256::digest(format!("csrf:{}", "a".repeat(64)).as_bytes())
-    );
+    let csrf = hex::encode(Sha256::digest(
+        format!("csrf:{}", "a".repeat(64)).as_bytes(),
+    ));
     let app = crate::secure_app(
         crate::node::Inventory::local(root.clone()).await.unwrap(),
         3000,

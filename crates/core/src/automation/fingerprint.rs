@@ -484,7 +484,7 @@ pub(super) async fn current_fingerprint_matches(
     let file_fingerprint = if let Some(fingerprint) = music_fingerprint {
         fingerprint
     } else {
-        let probe_digest = format!("{:x}", Sha256::digest(probe.as_bytes()));
+        let probe_digest = hex::encode(Sha256::digest(probe.as_bytes()));
         hash(&(asset, size, &modified, available, &root, probe_digest))?
     };
     let settings: Value = serde_json::from_str(&settings)

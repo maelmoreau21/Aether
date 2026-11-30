@@ -311,7 +311,7 @@ async fn marker_reanalysis_reuses_completed_fingerprints_and_restarts_detection_
             .bind(&asset).bind(&fingerprint).execute(store.pool()).await.unwrap();
         let digest =
             Sha256::digest(serde_json::to_vec(&(&asset, &fingerprint, "chromaprint-v1")).unwrap());
-        let key = format!("fp:{digest:x}");
+        let key = format!("fp:{}", hex::encode(digest));
         query("INSERT INTO durable_tasks(id,library_id,owner,idempotency_key,node_id,category,target_id,component,status,created_at,updated_at,available_at,finished_at) VALUES(?,'library-1','system',?,'node-1','analyze',?,'fingerprint','completed',1,1,1,1)")
             .bind(format!("fingerprint-{index}"))
             .bind(key)
@@ -627,7 +627,7 @@ async fn signed_marker_wasm_result_survives_restart() {
         },
         publisher_id: "fixture-publisher".into(),
         wasm: STANDARD.encode(&wasm),
-        sha256: format!("{:x}", Sha256::digest(&wasm)),
+        sha256: hex::encode(Sha256::digest(&wasm)),
         signature: String::new(),
     };
     package.signature = STANDARD.encode(signing.sign(&package.signing_bytes().unwrap()).as_ref());
@@ -1426,7 +1426,7 @@ async fn real_av1_opus_scan_runs_signed_wasm_automatically_and_persists_after_re
         },
         publisher_id: "fixture-publisher".into(),
         wasm: STANDARD.encode(&wasm),
-        sha256: format!("{:x}", Sha256::digest(&wasm)),
+        sha256: hex::encode(Sha256::digest(&wasm)),
         signature: String::new(),
     };
     package.signature = STANDARD.encode(signing.sign(&package.signing_bytes().unwrap()).as_ref());
@@ -1743,7 +1743,7 @@ async fn signed_synthetic_lyrics_wasm_is_applied_with_provenance() {
         },
         publisher_id: "fixture-publisher".into(),
         wasm: STANDARD.encode(&wasm),
-        sha256: format!("{:x}", Sha256::digest(&wasm)),
+        sha256: hex::encode(Sha256::digest(&wasm)),
         signature: String::new(),
     };
     package.signature = STANDARD.encode(signing.sign(&package.signing_bytes().unwrap()).as_ref());

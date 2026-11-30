@@ -46,7 +46,7 @@ async fn preferences_are_account_owned_csrf_protected_bounded_and_persistent() {
             .execute(store.pool())
             .await
             .unwrap();
-        let hash = format!("{:x}", Sha256::digest(raw.as_bytes()));
+        let hash = hex::encode(Sha256::digest(raw.as_bytes()));
         aether_core::database::query("INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at,expires_at) VALUES(?,?,?,?,?)")
             .bind(hash)
             .bind(id)
@@ -58,7 +58,7 @@ async fn preferences_are_account_owned_csrf_protected_bounded_and_persistent() {
             .unwrap();
         sessions.push((
             format!("aether_session={raw}"),
-            format!("{:x}", Sha256::digest(format!("csrf:{raw}").as_bytes())),
+            hex::encode(Sha256::digest(format!("csrf:{raw}").as_bytes())),
         ));
     }
     let auth = AuthState::new(store.clone(), "http://127.0.0.1:3000".into())

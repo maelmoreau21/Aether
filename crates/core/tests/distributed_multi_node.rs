@@ -256,7 +256,7 @@ async fn install_automatic_metadata_fixture(store: &IdentityStore, libraries: &[
         },
         publisher_id: "distributed-fixture".into(),
         wasm: STANDARD.encode(&wasm),
-        sha256: format!("{:x}", Sha256::digest(&wasm)),
+        sha256: hex::encode(Sha256::digest(&wasm)),
         signature: String::new(),
     };
     package.signature = STANDARD.encode(signing.sign(&package.signing_bytes().unwrap()).as_ref());

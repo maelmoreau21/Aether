@@ -65,7 +65,7 @@ pub struct EventInput<'a> {
 
 pub(crate) fn hash(value: &impl Serialize) -> Result<String, sqlx::Error> {
     let bytes = serde_json::to_vec(value).map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
+    Ok(hex::encode(Sha256::digest(bytes)))
 }
 
 type CurrentFingerprintRow = (

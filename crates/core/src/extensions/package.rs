@@ -73,7 +73,7 @@ pub fn validate_package(package: &Package, public_key: &[u8]) -> Result<(), &'st
     {
         return Err("module_too_large");
     }
-    if package.sha256 != format!("{:x}", Sha256::digest(&wasm)) {
+    if package.sha256 != hex::encode(Sha256::digest(&wasm)) {
         return Err("invalid_digest");
     }
     let signature = STANDARD

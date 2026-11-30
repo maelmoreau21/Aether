@@ -335,9 +335,9 @@ async fn run(store: &IdentityStore, job: &Claimed) -> Result<(), Error> {
     if !progress.paths.is_empty() && indexed < progress.expected {
         // The existing distributed engine selects the owning Node; Core never reads its disk.
         let key = format!(
-            "request-scan:{}:{:x}:{}",
+            "request-scan:{}:{}:{}",
             job.request.id,
-            Sha256::digest(json!(progress.paths).to_string().as_bytes()),
+            hex::encode(Sha256::digest(json!(progress.paths).to_string().as_bytes())),
             now() / 300
         );
         crate::task_engine::enqueue(store, &server.library_id, user, &key, 100, now())

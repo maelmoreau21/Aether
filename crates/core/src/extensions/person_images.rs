@@ -100,7 +100,7 @@ pub(crate) fn source_url(credit: &Value) -> Option<&str> {
 }
 
 fn source_hash(url: &str) -> String {
-    format!("{:x}", Sha256::digest(url.as_bytes()))
+    hex::encode(Sha256::digest(url.as_bytes()))
 }
 
 fn valid_key(key: &str) -> bool {

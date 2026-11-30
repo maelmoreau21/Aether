@@ -220,13 +220,13 @@ pub(crate) async fn queue_previews(
                     format!(":{}x{}", options.trickplay_columns, options.trickplay_rows)
                 };
                 let key = format!(
-                    "trickplay:{:x}",
-                    Sha256::digest(format!(
+                    "trickplay:{}",
+                    hex::encode(Sha256::digest(format!(
                         "{asset}:{size}:{modified}:{}:{}:{}:webp{grid_suffix}",
                         options.trickplay_width,
                         options.trickplay_interval_seconds,
                         options.trickplay_quality
-                    ))
+                    )))
                 );
                 candidates.push((
                     asset.clone(),
@@ -239,11 +239,11 @@ pub(crate) async fn queue_previews(
             }
             if chapters && probe_has_chapters(&probe_json) {
                 let key = format!(
-                    "chapters:{:x}",
-                    Sha256::digest(format!(
+                    "chapters:{}",
+                    hex::encode(Sha256::digest(format!(
                         "{asset}:{size}:{modified}:{}:{}",
                         options.trickplay_width, options.trickplay_quality
-                    ))
+                    )))
                 );
                 candidates.push((asset, node, asset_library, key, chapter_owner, "chapters"));
             }

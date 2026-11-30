@@ -507,8 +507,8 @@ pub(crate) async fn collect(store: &IdentityStore, timestamp: i64) -> Result<(),
             "task.completed"
         };
         let id = format!(
-            "event-{:x}",
-            Sha256::digest(format!("{task}:{attempt}:{status}:{at}"))
+            "event-{}",
+            hex::encode(Sha256::digest(format!("{task}:{attempt}:{status}:{at}")))
         );
         let event = Event {
             id,
@@ -548,7 +548,10 @@ pub(crate) async fn collect(store: &IdentityStore, timestamp: i64) -> Result<(),
     };
     for (work, library, at) in content {
         let event = Event {
-            id: format!("event-{:x}", Sha256::digest(format!("content:{work}:{at}"))),
+            id: format!(
+                "event-{}",
+                hex::encode(Sha256::digest(format!("content:{work}:{at}")))
+            ),
             kind: "content.added".into(),
             task_id: work,
             library_id: Some(library),

@@ -1,19 +1,19 @@
-# Build image for the Android application: JDK 17, Android SDK 35 + NDK,
+# Build image for the Android application: JDK 21, Android SDK 37 + NDK,
 # Gradle, and Rust with the Android targets of the shared client core.
 #   docker build -t aether-android apps/android/docker
 #   (building it accepts the Android SDK licence, see `sdkmanager --licenses`)
-FROM rust:slim-bookworm
+FROM rust:slim-trixie
 
-ARG CMDLINE_TOOLS=11076708
-ARG NDK_VERSION=27.2.12479018
-ARG GRADLE_VERSION=8.11.1
+ARG CMDLINE_TOOLS=16111833
+ARG NDK_VERSION=30.0.16248370
+ARG GRADLE_VERSION=9.9.3
 ENV ANDROID_HOME=/opt/android-sdk \
-    ANDROID_NDK_HOME=/opt/android-sdk/ndk/27.2.12479018 \
+    ANDROID_NDK_HOME=/opt/android-sdk/ndk/30.0.16248370 \
     GRADLE_USER_HOME=/gradle-cache
 ENV PATH=$PATH:/opt/android-sdk/cmdline-tools/latest/bin:/opt/gradle/bin
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openjdk-17-jdk-headless unzip curl ca-certificates \
+ && apt-get install -y --no-install-recommends openjdk-21-jdk-headless unzip curl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
 RUN mkdir -p $ANDROID_HOME/cmdline-tools \
@@ -22,7 +22,7 @@ RUN mkdir -p $ANDROID_HOME/cmdline-tools \
  && mv $ANDROID_HOME/cmdline-tools/cmdline-tools $ANDROID_HOME/cmdline-tools/latest \
  && rm /tmp/tools.zip \
  && yes | sdkmanager --licenses > /dev/null \
- && sdkmanager "platforms;android-35" "build-tools;35.0.0" "build-tools;34.0.0" "platform-tools" "ndk;${NDK_VERSION}" > /dev/null
+ && sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools" "ndk;${NDK_VERSION}" > /dev/null
 
 RUN curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip \
  && unzip -q /tmp/gradle.zip -d /opt \

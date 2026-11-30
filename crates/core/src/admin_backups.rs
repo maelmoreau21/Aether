@@ -1277,11 +1277,11 @@ mod tests {
         .await
         .unwrap();
         crate::database::query("INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at,expires_at) VALUES(?,'admin',unixepoch(),unixepoch(),unixepoch()+3600)")
-            .bind(format!("{:x}", Sha256::digest(token.as_bytes())))
+            .bind(hex::encode(Sha256::digest(token.as_bytes())))
             .execute(store.pool())
             .await
             .unwrap();
-        let csrf = format!("{:x}", Sha256::digest(format!("csrf:{token}").as_bytes()));
+        let csrf = hex::encode(Sha256::digest(format!("csrf:{token}").as_bytes()));
         (format!("aether_session={token}"), csrf)
     }
 

@@ -869,7 +869,7 @@ async fn oidc_signature_algorithm_audience_and_identity_collisions() {
     let hmac = jsonwebtoken::encode(
         &jsonwebtoken::Header::default(),
         &claims,
-        &jsonwebtoken::EncodingKey::from_secret(b"not-an-RSA-key"),
+        &jsonwebtoken::EncodingKey::from_secret(b"not-an-RSA-key").unwrap(),
     )
     .unwrap();
     assert!(f.s.claims(&d, &hmac, nonce).await.is_err());

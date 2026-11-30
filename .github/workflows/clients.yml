@@ -37,12 +37,12 @@ jobs:
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Installer Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: '8.11.1'
+          gradle-version: '9.9.3'
 
       - name: Installer la toolchain Rust et les cibles Android
         uses: dtolnay/rust-toolchain@stable
@@ -118,7 +118,7 @@ jobs:
             runner: ubuntu-latest
             archive: tar
           - name: macOS
-            runner: macos-15
+            runner: macos-26
             archive: tar
     steps:
       - name: Récupérer le code source
@@ -210,7 +210,7 @@ jobs:
       - name: Installer Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
 
       - name: Paquet webOS (.ipk)
         run: |

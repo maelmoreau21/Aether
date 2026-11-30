@@ -49,7 +49,7 @@ fn create_package(key: &Ed25519KeyPair, id: &str, version: &str, wasm_bytes: Vec
             ..Default::default()
         },
         publisher_id: "aether.full_backup".into(),
-        sha256: format!("{:x}", Sha256::digest(&wasm_bytes)),
+        sha256: hex::encode(Sha256::digest(&wasm_bytes)),
         wasm: STANDARD.encode(&wasm_bytes),
         signature: String::new(),
     };

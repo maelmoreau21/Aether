@@ -583,7 +583,6 @@ export const catalog: Readonly<Record<keyof typeof source, string>> = {
   playlist_pagination: 'Playlist pagination',
   catalog_previous: 'Previous',
   catalog_next: 'Next',
-  accessible: '{count} accessible {count#item|items}',
   play_the_music_tracks: 'Play the music tracks',
   name_and_sharing: 'Name and sharing',
   visibility: 'Visibility',
@@ -1038,4 +1037,8 @@ export const catalog: Readonly<Record<keyof typeof source, string>> = {
   media_reset_auto: 'Reset to automatic detection',
   media_reset_auto_confirm: 'Delete {count} manual {count#correction|corrections} of this file and go back to automatic detection?',
   media_reset_auto_done: 'Corrections deleted: automatic detection applies again.',
+  playlists_all: 'All playlists',
+  playlist_unknown_album: 'Unknown album',
+  playlist_items: '{count} {count#item|items}',
+  playlist_done_adding: 'Done',
 };

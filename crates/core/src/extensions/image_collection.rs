@@ -783,7 +783,7 @@ pub(super) async fn collect_with_context(
             partial = true;
             break;
         }
-        let hash = format!("{:x}", Sha256::digest(image.url.as_bytes()));
+        let hash = hex::encode(Sha256::digest(image.url.as_bytes()));
         if !seen.insert(hash.clone()) {
             skipped += 1;
             continue;

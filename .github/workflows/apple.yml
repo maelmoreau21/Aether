@@ -32,7 +32,7 @@ env:
 jobs:
   build:
     name: iOS, iPadOS et tvOS (sans signature)
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - name: Récupérer le code source

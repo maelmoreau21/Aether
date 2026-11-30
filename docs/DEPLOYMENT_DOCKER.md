@@ -409,7 +409,7 @@ Mesures réelles enregistrées lors de la validation automatisée de bout en bou
 
 | Métrique | Valeur mesurée | Note |
 |---|---|---|
-| **Taille du contenu de l'image** | **213 Mo** | Image optimisée multi-stage Debian bookworm-slim avec `ffprobe` et `tini` |
+| **Taille du contenu de l'image** | **213 Mo** | Image optimisée multi-stage Debian trixie-slim avec `ffprobe` et `tini` |
 | **Empreinte disque des couches** | 790 Mo | Couches d'image décompressées sur l'hôte Docker |
 | **Délai de démarrage vers `healthy`** | **6,34 secondes** | Migrations SQLite automatiques, initialisation du pool et première sonde HTTP réussie |
 | **Mémoire RSS du conteneur au repos (idle)** | **2,88 Mo** | Empreinte mémoire minimale après démarrage complet et service HTTP actif |

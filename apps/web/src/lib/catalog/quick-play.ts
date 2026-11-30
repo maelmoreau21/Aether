@@ -4,7 +4,8 @@ import type { Work } from './api';
 import { tr } from '../i18n';
 /** Lets every poster card start playback through the catalogue's own launcher. */
 const KEY = Symbol('quick-play');
-export type QuickPlay = (work: Work) => Promise<void>;
+/** `startAt` (seconds) resumes at a saved position; without it the player picks its own start. */
+export type QuickPlay = (work: Work, startAt?: number) => Promise<void>;
 export function provideQuickPlay(play: QuickPlay): void { setContext(KEY, play); }
 export function quickPlay(): QuickPlay | undefined { return getContext<QuickPlay | undefined>(KEY); }
 

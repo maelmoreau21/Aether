@@ -332,7 +332,7 @@
     }
   }
 
-  provideQuickPlay(work => handleDirectPlay(work));
+  provideQuickPlay((work, startAt) => handleDirectPlay(work, startAt));
   // "Open" from another device, or "Resume here": plays at the handed-over position.
   onMount(() => { remote.catalogs++; return () => { remote.catalogs--; }; });
   $effect(() => {

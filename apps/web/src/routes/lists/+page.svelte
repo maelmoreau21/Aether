@@ -354,10 +354,9 @@
                 {/if}
               </span>
             </li>
-          {:else}
-            <li class="none">{$t('this_playlist_is_empty_or_its')}</li>
           {/each}
         </ol>
+        {#if !selected.entries.length}<p class="none">{$t('this_playlist_is_empty_or_its')}</p>{/if}
         {#if selected.entries.length > pageSize}
           <nav class="pagination" aria-label={$t('item_pagination')}>
             <button disabled={busy || entryOffset === 0} onclick={() => entryOffset = Math.max(0, entryOffset - pageSize)}>{$t('previous_page')}</button>
@@ -443,6 +442,7 @@
   .card-text small, .entry-text small { display: block; margin-top: 2px; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chevron { display: none; color: var(--mu); }
   .none { padding: 16px 10px; color: var(--mu); font-size: 14px; }
+  .detail > .none { padding: 8px 28px 28px; }
 
   .detail { min-height: 460px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-2); overflow: hidden; }
   .back { display: none; }

@@ -5,7 +5,7 @@ on:
     inputs:
       runner:
         type: choice
-        options: [ubuntu-latest, ubuntu-26.04-arm]
+        options: [ubuntu-latest, ubuntu-24.04-arm]
         default: ubuntu-latest
         description: Native architecture to measure (six isolated builds)
 

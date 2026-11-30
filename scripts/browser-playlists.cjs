@@ -41,11 +41,11 @@ const out=process.env.MEDIA_REPORT_DIR||'target/playlists-browser';fs.mkdirSync(
     await page.getByRole('heading',{name:'Mix browser',exact:true}).waitFor();
     await page.getByLabel('Ajouter des médias',{exact:true}).fill('Song');
     await page.getByRole('button',{name:'Rechercher',exact:true}).click();
-    await page.locator('.results>div').filter({hasText:'Song'}).first().getByRole('button',{name:'Ajouter',exact:true}).click();
+    await page.locator('.results>li').filter({hasText:'Song'}).first().getByRole('button',{name:'Ajouter Song',exact:true}).click();
     await page.locator('.entries li').first().waitFor();
     const created=(await api(page,'/api/v1/lists')).data.lists.find(list=>list.name==='Mix browser');assert.ok(created);
     assert.equal((await api(page,`/api/v1/lists/${created.id}/items/film`,'PUT')).status,204);
-    await page.locator('.collection button').filter({hasText:'Mix browser'}).click();
+    await page.locator('.cards button').filter({hasText:'Mix browser'}).click();
     await page.waitForFunction(()=>document.querySelectorAll('.entries li').length===2);
     assert.equal(await page.locator('.entries li').count(),2);
     assert.equal((await api(page,`/api/v1/playlists/${created.id}/settings`,'PUT',{name:'Mix browser',visibility:'public',userIds:[]})).status,204);

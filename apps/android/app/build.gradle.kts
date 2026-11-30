@@ -21,7 +21,12 @@ val signing = Properties().apply {
 
 android {
     namespace = "app.aether"
-    compileSdk = 37
+    // Compose (BOM 2026.11) needs API 37.1 or later to compile against.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "app.aether"
@@ -57,7 +62,8 @@ android {
     }
     buildFeatures { compose = true }
     // Kotlin bindings generated from the Rust library by scripts/build.sh.
-    sourceSets["main"].java.srcDir("build/generated/uniffi")
+    // AGP 9 compiles Kotlin itself and only reads Kotlin source directories.
+    sourceSets["main"].kotlin.srcDir("build/generated/uniffi")
 }
 
 dependencies {

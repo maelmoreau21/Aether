@@ -3,7 +3,7 @@
 > 7 novembre 2026. Audit du code, correctifs, scénarios réels (Core et Nodes sur TCP local) et
 > mesures **avant / après**. Périmètre : **un seul Core actif**, SQLite conservé. Le multi-Core
 > n'est pas activé ; sa conception est à part dans [`MULTI_CORE_ROADMAP.md`](MULTI_CORE_ROADMAP.md).
-> Preuves brutes : [`evidence/2026-11-07/multi-node-reliability/`](evidence/2026-11-07/multi-node-reliability/).
+> Preuves brutes : `docs/evidence/2026-11-07/multi-node-reliability/`.
 
 ## Résumé
 

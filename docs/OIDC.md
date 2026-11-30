@@ -241,7 +241,7 @@ Les secrets aléatoires du banc restent dans `target/oidcqa-*`, jamais dans Git.
   contrôlé par le provider de test, session HttpOnly/Strict, logout/révocation,
   reconnexion même UUID, secours local, état admin sans secret, compte SSO
   visible pour les permissions, pas de jeton localStorage ni erreur JS/CSP.
-  Rapport durable : [docker-browser.json](evidence/2026-10-18/oidc/docker-browser.json).
+  Rapport durable : `docs/evidence/2026-10-18/oidc/docker-browser.json`.
 - Le premier essai navigateur a révélé que la chaîne de 303 conservait le
   contexte cross-site jusque `/app/` : refus attendu du garde global. Correction
   par document de fin + script externe de même origine, sans assouplir les gardes
@@ -261,7 +261,7 @@ Aucun secret transmis, échange de code, compte utilisateur ou changement fourni
 Le callback enregistré et le groupe utilisateur doivent encore être confirmés.
 Corriger l'application/provider associé au slug `aether` et vérifier le Client ID
 avant un nouvel essai. Ceci ne valide pas le secret ni la connexion SSO réelle.
-Voir [prévalidation sans secrets](evidence/2026-10-18/oidc/real-provider-preflight.json).
+Voir prévalidation sans secrets (`docs/evidence/2026-10-18/oidc/real-provider-preflight.json`).
 
 ## Comptes SSO et identifiants locaux — 25 octobre 2026
 

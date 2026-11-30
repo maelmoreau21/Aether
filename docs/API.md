@@ -467,7 +467,7 @@ installation de paquets signés, consentements par bibliothèque, exécution Was
 propositions de métadonnées et historique. Le catalogue distant a été ajouté le
 21 octobre : [EXTENSION_REPOSITORIES.md](EXTENSION_REPOSITORIES.md). Trickplay et
 Intro Skipper restent absents. Preuves et limites du contrat local initial :
-[evidence/2026-10-20/extensions/README.md](evidence/2026-10-20/extensions/README.md).
+`docs/evidence/2026-10-20/extensions/README.md`.
 
 La rotation native des affiches utilise `artworkRotation` dans les préférences
 du compte (`GET/PUT /api/v1/preferences`) ; la modification exige la session et

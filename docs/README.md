@@ -84,7 +84,7 @@ Point d'entrée thématique de `docs/`. Les documents datés peuvent décrire un
 - [`TEST_PLAN.md`](TEST_PLAN.md) : plan de tests de référence.
 - [`MANUAL_BROWSER_CHECKS.md`](MANUAL_BROWSER_CHECKS.md) : vérifications humaines restantes.
 - [`CI_GHCR.md`](CI_GHCR.md) : CI et publication GHCR.
-- `evidence/` : preuves datées (journaux, captures, rapports) ; **ne pas réorganiser**, des scripts et la CI y écrivent.
+- `evidence/` : sortie locale des bancs navigateur et de la CI (rapports, captures), **ignorée par Git** depuis le 30 novembre 2026. Les preuves d'octobre–novembre 2026 citées par chemin dans les documents restent consultables dans l'historique Git (avant le commit qui les a supprimées).
 
 ## Archive
 
@@ -109,6 +109,6 @@ Rapports datés, missions et expériences terminées, conservés pour l'historiq
 - **Quand archiver** : mission, audit, expérience, correctif ou jalon terminé et dont le contenu utile a été reporté dans un document vivant ; ou document remplacé par un autre. Utiliser `git mv` (historique conservé), jamais de suppression sans trace.
 - **Après un déplacement** : corriger tous les liens entrants (`*.md`, scripts, `.github/`, code) et ajouter le document à l'index ci-dessus. Vérifier que les liens relatifs Markdown résolvent.
 - **Références** : ne déplacer les chemins actifs qu'après vérification de tous leurs consommateurs ; l'historique peut être réorganisé si ses liens sont mis à jour.
-- **Preuves** : les journaux et captures vont dans `evidence/<date>/<sujet>/`, pas dans les documents ; un document cite la preuve, il ne la remplace pas.
+- **Preuves** : les scripts écrivent journaux et captures dans `evidence/<date>/<sujet>/`, non versionné. Un document résume le résultat (commande, date, réussite/échec, limites) ; il ne committe pas les captures.
 - **Secrets** : aucune clé, jeton ni mot de passe réel dans la documentation.
 - **Doublons** : privilégier un renvoi croisé à une fusion risquée ; en cas de contenu réellement redondant, fusionner dans le document vivant et archiver l'ancien avec renvoi.

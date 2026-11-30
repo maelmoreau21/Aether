@@ -203,12 +203,12 @@ Pas une mesure NAS ou de remux à la volée. La vidéo est dupliquée et le
 démuxeur rechargé ; aucune sélection interne comparable n'a été mesurée avec
 l'API par défaut absente. Video.js/Shaka/MSE restent NT et le choix ouvert.
 
-Preuves : [préparation](evidence/2026-10-15/remux/preparation.json),
-[Chrome](evidence/2026-10-15/remux/chrome.json),
-[Edge](evidence/2026-10-15/remux/msedge.json),
-[Firefox](evidence/2026-10-15/remux/firefox.json),
-[résumé calculé](evidence/2026-10-15/remux/summary.json).
-Une [tentative intermédiaire Chrome](evidence/2026-10-15/remux/attempt-1-chrome.json)
+Preuves : préparation (`docs/evidence/2026-10-15/remux/preparation.json`),
+Chrome (`docs/evidence/2026-10-15/remux/chrome.json`),
+Edge (`docs/evidence/2026-10-15/remux/msedge.json`),
+Firefox (`docs/evidence/2026-10-15/remux/firefox.json`),
+résumé calculé (`docs/evidence/2026-10-15/remux/summary.json`).
+Une tentative intermédiaire Chrome (`docs/evidence/2026-10-15/remux/attempt-1-chrome.json`)
 a échoué avant l'essai MP4 : `readyState` prêt avant le traitement de l'événement
 activant le menu. Le harnais attend désormais aussi le contrôle activé ; la
 série finale ci-dessus a ensuite réussi.
@@ -219,13 +219,13 @@ Le [plan initial 10 bits/5.1](archive/player-experiments/NEXT_MEDIA_TESTS.md) a 
 interne, sous-titres, autres profils, moteurs et écoute humaine. Ce résultat
 valide le compromis du changement de source par remux préparé seulement.
 
-Preuves conservées : [rapport navigateur](evidence/2026-10-15/browser.json),
-[génération, SHA-256 et probes](evidence/2026-10-15/generation.json).
+Preuves conservées : rapport navigateur (`docs/evidence/2026-10-15/browser.json`),
+génération, SHA-256 et probes (`docs/evidence/2026-10-15/generation.json`).
 Les captures locales sont dans `artifacts/browser/` (ignoré par Git).
 Nouveau scénario partagé et preuves par navigateur :
-[Chrome](evidence/2026-10-15/native-audio/chrome.json),
-[Edge](evidence/2026-10-15/native-audio/msedge.json),
-[Firefox](evidence/2026-10-15/native-audio/firefox.json).
+Chrome (`docs/evidence/2026-10-15/native-audio/chrome.json`),
+Edge (`docs/evidence/2026-10-15/native-audio/msedge.json`),
+Firefox (`docs/evidence/2026-10-15/native-audio/firefox.json`).
 Leurs captures sont dans `artifacts/browser-{chrome,msedge,firefox}/`.
 Les SHA-256 des quatre fichiers sont identiques avant/après chaque scénario
 et correspondent à ceux du premier jalon ; aucune fixture n'a été régénérée.
@@ -287,12 +287,12 @@ malgré les dispositions `0` demandées ; MKV les conserve. `forced` sur le
 deuxième sous-titre et defaults audio restent corrects. Le rapport conserve
 `strict_disposition_preservation=false`, séparément de la réussite A/V.
 
-Preuves : [préparation](evidence/2026-10-15/representative/preparation.json),
-[Chrome](evidence/2026-10-15/representative/chrome.json),
-[Edge](evidence/2026-10-15/representative/msedge.json),
-[Firefox](evidence/2026-10-15/representative/firefox.json),
-[résumé et contrôle après seek](evidence/2026-10-15/representative/summary.json).
-[Vérification des textes/horodatages](evidence/2026-10-15/representative/subtitle-verification.json).
+Preuves : préparation (`docs/evidence/2026-10-15/representative/preparation.json`),
+Chrome (`docs/evidence/2026-10-15/representative/chrome.json`),
+Edge (`docs/evidence/2026-10-15/representative/msedge.json`),
+Firefox (`docs/evidence/2026-10-15/representative/firefox.json`),
+résumé et contrôle après seek (`docs/evidence/2026-10-15/representative/summary.json`).
+Vérification des textes/horodatages (`docs/evidence/2026-10-15/representative/subtitle-verification.json`).
 [Méthode détaillée](archive/player-experiments/P0C_REPRESENTATIVE_MEDIA.md).
 
 La [comparaison MSE/Video.js/Shaka](archive/player-experiments/PLAYER_COMPARISON_EXPERIMENT.md) est une
@@ -321,10 +321,10 @@ Video.js10 et Shaka : **NT**. CPU/RSS, mono/7.1, sortie physique5.1,
 propre à chaque piste, sans imposer du5.1. Choix définitif ouvert.
 
 [Protocole, échecs, comparaison et recommandation](archive/player-experiments/P0C_MSE_EXPERIMENT.md).
-[Préparation](evidence/2026-10-15/mse/preparation.json),
-[Chrome](evidence/2026-10-15/mse/chrome.json),
-[Edge](evidence/2026-10-15/mse/msedge.json),
-[Firefox](evidence/2026-10-15/mse/firefox.json).
+Préparation (`docs/evidence/2026-10-15/mse/preparation.json`),
+Chrome (`docs/evidence/2026-10-15/mse/chrome.json`),
+Edge (`docs/evidence/2026-10-15/mse/msedge.json`),
+Firefox (`docs/evidence/2026-10-15/mse/firefox.json`).
 
 ## P0C — Shaka DASH comparé au MSE, 2026-10-15
 

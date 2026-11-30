@@ -45,7 +45,7 @@ audio est maintenant affiché dans le dialogue au lieu du texte générique cons
 
 ## Mesures observées
 
-Chrome **155.0.8059.86**, Windows, headless. [Rapport UI](evidence/2026-10-23/navigation/chrome.json).
+Chrome **155.0.8059.86**, Windows, headless. Rapport UI (`docs/evidence/2026-10-23/navigation/chrome.json`).
 UI Svelte réelle via Vite ; API interceptée : catalogue 180 ms, descripteur 300 ms ;
 MP4 synthétique légal. Avant = Catalog/api/ImmersivePlayer de HEAD ; après = fichiers
 modifiés. Les autres corrections de navigation restent communes à cette comparaison.
@@ -64,7 +64,7 @@ Un seul essai comparatif, pas une garantie de latence ; CPU partagé avec des te
 Le heap global ne mesure pas isolément le cache : le parcours après comprend aussi
 série/épisode et deux bibliothèques. Aucune conclusion de baisse de RAM. Les tests
 vérifient séparément éviction, 48 pages, rejet d'une entrée dépassant 4 Mio et purge.
-Le [dernier contrôle du code final](evidence/2026-10-23/navigation/chrome-final-regression.json)
+Le dernier contrôle du code final (`docs/evidence/2026-10-23/navigation/chrome-final-regression.json`)
 confirme aussi le scroll, l'épisode multiversion et l'annulation avant réponse sans
 réouverture tardive. Ses retours sont à 68–87 ms et son dialogue à 10/4 ms ; première
 image à 650/423 ms. La variabilité du premier lancement interdit de promettre un
@@ -74,7 +74,7 @@ sur le retour frais. L'absence de loader bloquant est aussi observée par Mutati
 sur le retour Films connu.
 
 Décodage séparé avec le moteur de production, HTTP local et FFmpeg copie sans
-réencodage : [rapport](evidence/2026-10-23/navigation/decoding.json). AV1 Main 10 bits
+réencodage : rapport (`docs/evidence/2026-10-23/navigation/decoding.json`). AV1 Main 10 bits
 1080p / deux Opus, première image 106 ms, lecture prête 612 ms, réouvertures prêtes
 16 / 46 ms. PCM FR/EN distinct, pause, seeks, restauration après 404 et annulation
 validés. Ce rapport ne compare pas avant/après, ne mesure pas le premier son physique,
@@ -83,12 +83,12 @@ Le temps audio initial exact et sa décomposition réseau/préparation/décodage
 à instrumenter sur l'installation réelle.
 
 Vrai Core/SQLite/Node local, MP4 puis MKV après redémarrage :
-[avant redémarrage](evidence/2026-10-23/navigation/core-scanner.json),
-[après](evidence/2026-10-23/navigation/core-scanner-restart.json).
+avant redémarrage (`docs/evidence/2026-10-23/navigation/core-scanner.json`),
+après (`docs/evidence/2026-10-23/navigation/core-scanner-restart.json`).
 Lecture, PCM, langues, sous-titres, pause/seek, progression et réouvertures réussis.
 Une seconde exécution sur le build suivant réussit également :
-[rapport](evidence/2026-10-23/navigation/core-scanner-final.json),
-[redémarrage](evidence/2026-10-23/navigation/core-scanner-final-restart.json).
+rapport (`docs/evidence/2026-10-23/navigation/core-scanner-final.json`),
+redémarrage (`docs/evidence/2026-10-23/navigation/core-scanner-final-restart.json`).
 Logs de cette exécution : MP4 audio première fenêtre 258 ms de préparation,
 HTTP prêt 260 ms ; MKV/sous-titres déjà préparés : cache 2–5 ms. Ce n'est pas
 une preuve du débit disque NAS ni du délai de bout en bout sur sa bibliothèque.
@@ -215,9 +215,9 @@ Mesures locales, Windows/Chrome 155, une exécution, charge machine variable :
   serveur sous 200 ms démontré. Le contrôle EXPLAIN historique utilise une requête
   simplifiée ; il ne prouve pas le plan exact de catalogue_filtered.
 
-Preuves : [navigation](evidence/2026-10-23/catalog-startup/navigation.json),
-[décodage Ogg](evidence/2026-10-23/catalog-startup/decoding.json),
-[décodage segmenté](evidence/2026-10-23/catalog-startup/segmented.json).
+Preuves : `docs/evidence/2026-10-23/catalog-startup/navigation.json`,
+décodage Ogg (`docs/evidence/2026-10-23/catalog-startup/decoding.json`),
+décodage segmenté (`docs/evidence/2026-10-23/catalog-startup/segmented.json`).
 
 Validation : 106 tests Web, check/lint/build ; 5 tests catalogue, 5 images Node,
 7 scanner Node ; navigateur navigation et les deux modes audio ci-dessus.
@@ -226,7 +226,7 @@ audio concurrent sans activation prématurée, les alias d'affiches et les fonds
 préfixés sans image générique. Pas de déploiement ni modification de médias.
 La cible 200 ms reste ouverte pour le premier chargement et l'installation réelle.
 
-Le [contrôle ciblé de préchargement](evidence/2026-10-23/catalog-startup/navigation-prefetch.json)
+Le contrôle ciblé de préchargement (`docs/evidence/2026-10-23/catalog-startup/navigation-prefetch.json`)
 visite une bibliothèque encore absente du cache : après survol et réception de
 sa page, clic → cartes 111 ms, zéro requête supplémentaire et aucun loader.
 Ce temps exclut volontairement l'anticipation avant clic ; il ne mesure pas un
@@ -266,7 +266,7 @@ Le test HTTP posters_flow réussit : images catalogue, GET/HEAD/Range, miniature
 ETag et permissions/révocation. Format Rust et Clippy all-targets strict réussis.
 
 Contrôle final sur **build de production** servi par `vite preview`, après correction
-des chemins : [rapport](evidence/2026-10-23/catalog-startup/production-final.json).
+des chemins : rapport (`docs/evidence/2026-10-23/catalog-startup/production-final.json`).
 Zéro erreur JS ou image HTTP ; dix retours catalogue 72–104 ms, bibliothèque
 préchargée 122 ms après clic sans nouvelle requête. Dialogue 15/3 ms ; première
 image 644/384 ms avec le descripteur artificiellement retardé de 300 ms. Ces

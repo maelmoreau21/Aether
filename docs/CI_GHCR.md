@@ -488,10 +488,10 @@ recompilation parallèle a manqué de mémoire virtuelle Windows (erreur 1455).
 La suite complète finale ci-dessus passe avec compilation/cas séquentiels,
 sans modifier les timeouts ou assertions de concurrence.
 
-Preuves locales de ce jalon : [Docker et mesures](evidence/2026-10-18/p2-ci/docker.json),
-[Chrome distribué](evidence/2026-10-18/p2-ci/browser-distributed.json),
-[Chrome standalone](evidence/2026-10-18/p2-ci/browser-standalone.json),
-[OIDC synthétique dans les deux modes](evidence/2026-10-18/p2-ci/oidc.json).
+Preuves locales de ce jalon : Docker et mesures (`docs/evidence/2026-10-18/p2-ci/docker.json`),
+Chrome distribué (`docs/evidence/2026-10-18/p2-ci/browser-distributed.json`),
+Chrome standalone (`docs/evidence/2026-10-18/p2-ci/browser-standalone.json`),
+OIDC synthétique dans les deux modes (`docs/evidence/2026-10-18/p2-ci/oidc.json`).
 Les 86 contrôles Docker passent avec deux Nodes et le transport interne HTTPS ;
 Chrome 155.0.8059.40 est exécuté sous Windows 10.0.26300, headless.
 

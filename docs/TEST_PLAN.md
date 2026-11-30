@@ -358,7 +358,7 @@ dans `docs/archive/player-experiments/NEXT_MEDIA_TESTS.md`.
 Régression native Chrome rejouée après P0C : `MEDIA_TEST_SCENARIO=native`,
 `MEDIA_BROWSER_CHANNEL=chrome`, `MEDIA_REPORT_DIR=artifacts/native-after-remux`,
 puis `node scripts/browser-matrix.cjs` : quatre lectures initiales et erreur 404
-réussies. [Rapport](evidence/2026-10-15/remux/native-regression-chrome.json).
+réussies. Rapport (`docs/evidence/2026-10-15/remux/native-regression-chrome.json`).
 Les quatre SHA-256 des dérivés ont aussi été recomparés à leur génération
 après les essais : identiques.
 
@@ -573,7 +573,7 @@ Chrome155.0.8059.40, Windows10.0.26300 headless, 390/1440px : connexion invalide
 puis valide, cookie HttpOnly/Strict, absence de jeton localStorage, identité,
 Administration, catalogue, lecture MP4/seek, rechargement, déconnexion, 401
 catalogue/Range, aucune erreur JS/CSP. Captures de connexion inspectées.
-Preuve : [rapport](evidence/2026-10-16/auth/report.json).
+Preuve : rapport (`docs/evidence/2026-10-16/auth/report.json`).
 Pas de nouvelle validation audio PCM, Firefox/Edge/Safari, HTTPS navigateur,
 NAS, charge ou bibliothèque réelle dans ce jalon.
 
@@ -602,8 +602,8 @@ Aucun NAS ni ingestion/scanner ; pas de nouvelle preuve audio/codec.
   parcours réel décrit dans [LOCAL_FILM_SCANNER.md](LOCAL_FILM_SCANNER.md),
   scan initial puis0 probe/2 réutilisés, une carte/deux versions, lecture MP4,
   pause/seek4s et vrai redémarrage du binaire même base. Chrome155 Windows headless.
-  Preuves [rapport initial](evidence/2026-10-16/scanner/report.json) et
-  [après redémarrage](evidence/2026-10-16/scanner/report-restart.json) (fichiers régénérés par le CI, artefact `browser-evidence-films-series`, non suivis par Git).
+  Preuves rapport initial (`docs/evidence/2026-10-16/scanner/report.json`) et
+  après redémarrage (`docs/evidence/2026-10-16/scanner/report-restart.json`) (fichiers régénérés par le CI, artefact `browser-evidence-films-series`, non suivis par Git).
 - `cargo test --locked --test browser_auth -- --ignored --nocapture` :1/1 réussi,
   non-régression session/administration/lecteur aux largeurs390/1440, aucun JS/CSP.
 - scanner_flow : MKV AV1 10bits/Opus FR5.1+EN2/sous-titres internes, MP4 AV1/Opus,
@@ -635,7 +635,7 @@ Aucun NAS ni ingestion/scanner ; pas de nouvelle preuve audio/codec.
   Chrome155.0.8059.40 Windows10.0.26300 headless1440px : Accueil/Films/Recherche/
   fiche, titre/année/genres/synopsis, HTML échappé, MP4/pause/seek4s après restart,
   aucun nouveau probe lors des rescans éditoriaux, aucune erreur JS/CSP.
-  [Preuve après restart](evidence/2026-10-16/nfo/report-restart.json).
+  Preuve après restart (`docs/evidence/2026-10-16/nfo/report-restart.json`).
 - Migration0004 et13 anciens fichiers de preuve inchangés (SHA256). Mutations NFO
   du test sur copies jetables explicites ; comparaisons sources avant/après.
   Pas de nouvelle preuve mobile/autres navigateurs/PCM/NAS/charge.
@@ -655,7 +655,7 @@ Après build Web et compilation de la fixture SDK pour wasm32-unknown-unknown :
 `cargo test --locked -p aether-core --test extensions -j 1 -- --include-ignored --test-threads=1 --nocapture`.
 Inclut Chrome réel, SDK compilé, signatures, limites runtime, consentements,
 révocation pendant exécution et cycle d'installation/désinstallation.
-Résultats et frontières : [evidence/2026-10-20/extensions/README.md](evidence/2026-10-20/extensions/README.md).
+Résultats et frontières : `docs/evidence/2026-10-20/extensions/README.md`.
 # Lot produit du 20 octobre 2026
 
 Contrats et limites : [PRODUCT_FEATURES.md](PRODUCT_FEATURES.md).

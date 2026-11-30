@@ -106,7 +106,7 @@ synthétique, passage au titre suivant, paroles, navigation persistante, partage
 filtrage des bibliothèques, refus anonyme, révocation et interface mobile vérifiés.
 Le test mesure aussi un signal PCM synthétique ; il ne prouve pas une sortie
 audio physique multicanal. Rapport et captures :
-[preuves locales](evidence/2026-10-22/playlists/local/report.json).
+preuves locales (`docs/evidence/2026-10-22/playlists/local/report.json`).
 Le workflow CI reprend ce scénario mais aucune nouvelle CI distante n'a été
 lancée ici. Aucun déploiement, push, test NAS, fournisseur distant, nouveau test
 PostgreSQL réel ou validation Edge de ces nouveautés n'est revendiqué.

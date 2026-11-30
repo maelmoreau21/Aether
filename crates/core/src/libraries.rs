@@ -1105,7 +1105,7 @@ pub(crate) async fn generate_library_artwork(
             break;
         }
         if let Ok((_, bytes)) = store.assets.read_all(&sha).await
-            && let Ok(decoded) = image::load_from_memory(&bytes)
+            && let Some(decoded) = decode_collage_poster(bytes).await
         {
             posters.push(decoded);
         }
@@ -1133,9 +1133,8 @@ pub(crate) async fn generate_library_artwork(
             if posters.len() >= 4 {
                 break;
             }
-            let full = std::path::Path::new(&root_snap).join(&rel);
-            if let Ok(bytes) = tokio::fs::read(&full).await
-                && let Ok(decoded) = image::load_from_memory(&bytes)
+            if let Some(bytes) = read_local_collage_poster(&root_snap, &rel).await
+                && let Some(decoded) = decode_collage_poster(bytes).await
             {
                 posters.push(decoded);
             }
@@ -1179,6 +1178,60 @@ pub(crate) async fn generate_library_artwork(
     )
     .await?;
     Ok(())
+}
+
+/// Largest local poster file read for a library card; bigger files are skipped.
+const COLLAGE_POSTER_MAX_BYTES: u64 = 16 * 1024 * 1024;
+/// Decoder ceilings for one collage poster (a 4096 x 4096 RGBA bitmap).
+const COLLAGE_POSTER_MAX_SIDE: u32 = 8192;
+const COLLAGE_POSTER_MAX_ALLOC: u64 = 64 * 1024 * 1024;
+/// Every collage tile fits in this box (the widest is a single poster on the 640 px backdrop).
+const COLLAGE_POSTER_BOX: (u32, u32) = (640, 960);
+
+/// Read a library poster the way media are read: confined to the library root, no symbolic
+/// link, regular file only, size bounded before anything is buffered.
+async fn read_local_collage_poster(root: &str, relative: &str) -> Option<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    let opened = media_node::OpenedFile::open_in_root(DiskPath::new(root), DiskPath::new(relative))
+        .await
+        .ok()?;
+    let size = opened.size();
+    if size > COLLAGE_POSTER_MAX_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    opened
+        .into_tokio_file()
+        .take(COLLAGE_POSTER_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .ok()?;
+    (bytes.len() as u64 <= COLLAGE_POSTER_MAX_BYTES).then_some(bytes)
+}
+
+/// Decode one poster off the async runtime with bounded dimensions and allocation, then shrink
+/// it at once to the tile box: the card keeps at most four small bitmaps, never full scans.
+async fn decode_collage_poster(bytes: Vec<u8>) -> Option<image::DynamicImage> {
+    tokio::task::spawn_blocking(move || {
+        let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .ok()?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(COLLAGE_POSTER_MAX_SIDE);
+        limits.max_image_height = Some(COLLAGE_POSTER_MAX_SIDE);
+        limits.max_alloc = Some(COLLAGE_POSTER_MAX_ALLOC);
+        reader.limits(limits);
+        let decoded = reader.decode().ok()?;
+        let (max_w, max_h) = COLLAGE_POSTER_BOX;
+        Some(if decoded.width() > max_w || decoded.height() > max_h {
+            decoded.thumbnail(max_w, max_h)
+        } else {
+            decoded
+        })
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 fn render_library_card(

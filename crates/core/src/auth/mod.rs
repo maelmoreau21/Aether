@@ -9,7 +9,7 @@
 //! - `http`: REST router and handlers.
 
 mod accounts;
-mod client_ip;
+pub(crate) mod client_ip;
 mod config;
 mod grants;
 mod http;

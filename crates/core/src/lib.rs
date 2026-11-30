@@ -852,82 +852,18 @@ fn origin_matches_primary(origin_header: &str, primary_origin: &str) -> bool {
     authority_matches(Some(cand_authority), Some(exp_authority), default_https)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct TrustedProxyCidr {
-    network: std::net::IpAddr,
-    prefix: u8,
-}
-
-impl TrustedProxyCidr {
-    fn parse(raw: &str) -> Option<Self> {
-        let (address, prefix) = match raw.split_once('/') {
-            Some((address, prefix)) => (address, Some(prefix.parse::<u8>().ok()?)),
-            None => (raw, None),
-        };
-        let ip: std::net::IpAddr = address.trim().parse().ok()?;
-        let network = ip.to_canonical();
-        let max = if network.is_ipv4() { 32 } else { 128 };
-        let prefix = prefix.unwrap_or(max);
-        (prefix <= max).then_some(Self { network, prefix })
-    }
-
-    fn contains(&self, ip: std::net::IpAddr) -> bool {
-        match (self.network, ip.to_canonical()) {
-            (std::net::IpAddr::V4(network), std::net::IpAddr::V4(ip)) => {
-                let mask = u32::MAX
-                    .checked_shl(32 - u32::from(self.prefix))
-                    .unwrap_or(0);
-                u32::from(network) & mask == u32::from(ip) & mask
-            }
-            (std::net::IpAddr::V6(network), std::net::IpAddr::V6(ip)) => {
-                let mask = u128::MAX
-                    .checked_shl(128 - u32::from(self.prefix))
-                    .unwrap_or(0);
-                u128::from(network) & mask == u128::from(ip) & mask
-            }
-            _ => false,
-        }
-    }
-}
-
-const DEFAULT_TRUSTED_PROXY_CIDRS: [&str; 7] = [
-    "127.0.0.0/8",
-    "::1/128",
-    "10.0.0.0/8",
-    "172.16.0.0/12",
-    "192.168.0.0/16",
-    "fc00::/7",
-    "fe80::/10",
-];
-
-fn trusted_proxy_cidrs_from(raw: Option<&str>) -> Vec<TrustedProxyCidr> {
-    let Some(raw) = raw.map(str::trim) else {
-        return DEFAULT_TRUSTED_PROXY_CIDRS
-            .iter()
-            .filter_map(|c| TrustedProxyCidr::parse(c))
-            .collect();
-    };
-    if raw.is_empty() || raw.eq_ignore_ascii_case("none") {
-        return Vec::new();
-    }
-    raw.split(',')
-        .map(str::trim)
-        .filter(|entry| !entry.is_empty())
-        .filter_map(TrustedProxyCidr::parse)
-        .collect()
-}
-
-static TRUSTED_PROXY_CIDRS: std::sync::LazyLock<Vec<TrustedProxyCidr>> =
-    std::sync::LazyLock::new(|| {
-        trusted_proxy_cidrs_from(std::env::var("MEDIA_TRUSTED_PROXIES").ok().as_deref())
-    });
+// One trusted-proxy list for the whole Core (`MEDIA_TRUSTED_PROXIES`): forwarded proto here,
+// forwarded client address in `auth::client_ip`.
+use crate::auth::client_ip::Cidr as TrustedProxyCidr;
+#[cfg(test)]
+use crate::auth::client_ip::trusted_from as trusted_proxy_cidrs_from;
 
 fn request_is_https(
     headers: &axum::http::HeaderMap,
     uri: &axum::http::Uri,
     peer_ip: Option<std::net::IpAddr>,
 ) -> bool {
-    request_is_https_with_trusted(headers, uri, peer_ip, &TRUSTED_PROXY_CIDRS)
+    request_is_https_with_trusted(headers, uri, peer_ip, crate::auth::client_ip::trusted())
 }
 
 fn request_is_https_with_trusted(

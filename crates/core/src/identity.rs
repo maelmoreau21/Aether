@@ -168,6 +168,20 @@ fn open_assets(
 
 const MIN_POSTGRES_CONNECTIONS: u32 = 4;
 
+/// Page cache shared out across the SQLite pool. Each connection owns a private cache, so a
+/// fixed per-connection size multiplies with the pool (24 x 32 MB came to about 750 MB of RSS).
+const SQLITE_CACHE_BUDGET_KIB: i64 = 192 * 1024;
+
+/// `PRAGMA cache_size` for one pooled connection: `MEDIA_SQLITE_CACHE_KIB` verbatim when set
+/// (negative = KiB, positive = pages, as SQLite reads it), otherwise the budget divided by
+/// the pool size, kept between 2 MiB and the former 32 MB default.
+fn sqlite_cache_size(configured: Option<&str>, max_connections: u32) -> i64 {
+    if let Some(value) = configured.and_then(|v| v.trim().parse::<i64>().ok()) {
+        return value;
+    }
+    -(SQLITE_CACHE_BUDGET_KIB / i64::from(max_connections.max(1))).clamp(2_048, 32_000)
+}
+
 fn configure_pool_options(is_sqlite: bool) -> Result<AnyPoolOptions, IdentityError> {
     let default_max = if is_sqlite { 24 } else { 16 };
     let default_min = 2;
@@ -359,6 +373,10 @@ impl IdentityStore {
         let mut retries = 0;
         let pool = loop {
             let pool_opts = configure_pool_options(true)?;
+            let cache_kib = sqlite_cache_size(
+                std::env::var("MEDIA_SQLITE_CACHE_KIB").ok().as_deref(),
+                pool_opts.get_max_connections(),
+            );
             match pool_opts
                 .after_connect(move |conn, _| {
                     Box::pin(async move {
@@ -376,10 +394,6 @@ impl IdentityStore {
                         crate::database::query("PRAGMA synchronous = NORMAL")
                             .execute(&mut *conn)
                             .await?;
-                        let cache_kib = std::env::var("MEDIA_SQLITE_CACHE_KIB")
-                            .ok()
-                            .and_then(|v| v.parse::<i64>().ok())
-                            .unwrap_or(-32000);
                         let pragma_cache =
                             sqlx::AssertSqlSafe(format!("PRAGMA cache_size = {cache_kib}"));
                         crate::database::query(pragma_cache)
@@ -586,6 +600,21 @@ mod tests {
     use super::*;
 
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn sqlite_page_cache_is_a_budget_shared_by_the_pool() {
+        // Default pool of 24: 8 MiB each, 192 MiB in all instead of 24 x 32 MB.
+        assert_eq!(sqlite_cache_size(None, 24), -8_192);
+        assert!(sqlite_cache_size(None, 24) * 24 >= -SQLITE_CACHE_BUDGET_KIB);
+        // Small pools keep the former per-connection ceiling, huge ones a 2 MiB floor.
+        assert_eq!(sqlite_cache_size(None, 1), -32_000);
+        assert_eq!(sqlite_cache_size(None, 0), -32_000);
+        assert_eq!(sqlite_cache_size(None, 500), -2_048);
+        // An explicit setting is applied as SQLite reads it, pages or KiB.
+        assert_eq!(sqlite_cache_size(Some("-64000"), 24), -64_000);
+        assert_eq!(sqlite_cache_size(Some(" 2000 "), 24), 2_000);
+        assert_eq!(sqlite_cache_size(Some("lots"), 24), -8_192);
+    }
 
     #[test]
     fn test_pool_configuration_defaults_and_validation() {

@@ -142,31 +142,11 @@ pub fn provider_retry_after(value: Option<&str>, now: std::time::SystemTime) -> 
     seconds.unwrap_or(30).clamp(1, 86_400)
 }
 
+/// Same rule as every other outbound fetch: only global unicast is reachable. A denylist let
+/// IPv6 forms that embed an IPv4 address through (NAT64 `64:ff9b::/96`, 6to4 `2002::/16`,
+/// Teredo, IPv4-compatible `::a.b.c.d`), which reach the local network on some hosts.
 pub(crate) fn is_forbidden_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || v4.is_broadcast()
-                || v4.is_documentation()
-                || v4.is_unspecified()
-                || v4.is_multicast()
-                || v4.octets()[0] == 0
-                || v4.octets()[0] >= 240
-                || (v4.octets()[0] == 100 && (64..=127).contains(&v4.octets()[1]))
-        }
-        IpAddr::V6(v6) => {
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_unique_local()
-                || v6.is_unicast_link_local()
-                || v6.is_multicast()
-                || v6
-                    .to_ipv4_mapped()
-                    .is_some_and(|v4| is_forbidden_ip(IpAddr::V4(v4)))
-        }
-    }
+    !crate::extensions::repositories::public_ip(ip)
 }
 
 pub fn execute_host_http(

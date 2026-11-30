@@ -229,34 +229,11 @@ const IMAGE_HOSTS: [&str; 3] = ["image.tmdb.org", "artworks.thetvdb.com", "thetv
 static IMAGE_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(32);
 
 /// Unlike an administrator-configured connection, a public host must never resolve to a
-/// private, loopback or link-local address (DNS rebinding towards the local network).
+/// private, loopback or link-local address (DNS rebinding towards the local network). Shares
+/// the global-unicast allowlist of the other outbound fetches, which also refuses the IPv6
+/// forms that embed an IPv4 address (NAT64, 6to4, Teredo).
 fn public_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => {
-            let [a, b, ..] = ip.octets();
-            !(ip.is_private()
-                || ip.is_loopback()
-                || ip.is_link_local()
-                || ip.is_unspecified()
-                || ip.is_broadcast()
-                || ip.is_multicast()
-                || ip.is_documentation()
-                || a == 0
-                || a >= 240
-                || (a == 100 && (64..128).contains(&b)))
-        }
-        IpAddr::V6(ip) => {
-            if let Some(v4) = ip.to_ipv4_mapped() {
-                return public_ip(IpAddr::V4(v4));
-            }
-            let first = ip.segments()[0];
-            !(ip.is_unspecified()
-                || ip.is_loopback()
-                || ip.is_multicast()
-                || (first & 0xfe00) == 0xfc00
-                || (first & 0xffc0) == 0xfe80)
-        }
-    }
+    crate::extensions::repositories::public_ip(ip)
 }
 
 /// One small poster from a fixed artwork host: HTTPS only, resolved address pinned and public,
@@ -507,8 +484,16 @@ mod tests {
             "fd00::1",
             "fe80::1",
             "::ffff:192.168.1.4",
+            // IPv6 forms carrying a private IPv4 address: NAT64, 6to4, IPv4-compatible.
+            "64:ff9b::a00:5",
+            "2002:c0a8:104::1",
+            "::7f00:1",
         ] {
             assert!(!public_ip(ip.parse().unwrap()), "{ip}");
+            assert!(
+                crate::extensions::runtime::is_forbidden_ip(ip.parse().unwrap()),
+                "{ip}"
+            );
         }
         for ip in ["8.8.8.8", "104.18.20.1", "2606:4700::1"] {
             assert!(public_ip(ip.parse().unwrap()), "{ip}");

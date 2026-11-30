@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -240,7 +239,7 @@ private fun AuthFrame(name: String, content: @Composable ColumnScope.() -> Unit)
         Spacer(Modifier.height(8.dp))
         Text(stringResource(R.string.brand_tagline), color = Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(24.dp))
-        val shape = RoundedCornerShape(28.dp)
+        val shape = SquircleShape(28.dp)
         Column(
             Modifier.widthIn(max = 440.dp).fillMaxWidth().clip(shape)
                 .background(MaterialTheme.colorScheme.surface).border(1.dp, Line, shape).padding(24.dp),
@@ -274,7 +273,7 @@ private fun LabeledField(
             value = value,
             onValueChange = onChange,
             singleLine = true,
-            shape = RoundedCornerShape(12.dp),
+            shape = SquircleShape(12.dp),
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
             colors = OutlinedTextFieldDefaults.colors(
@@ -294,7 +293,7 @@ internal fun WideButton(text: String, primary: Boolean, enabled: Boolean = true,
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(16.dp),
+        shape = SquircleShape(16.dp),
         colors = if (primary) {
             ButtonDefaults.buttonColors()
         } else {
@@ -317,7 +316,7 @@ private fun Notice(text: String) {
         color = Accent,
         fontSize = 14.sp,
         fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        modifier = Modifier.fillMaxWidth().clip(SquircleShape(12.dp))
             .background(Color(0x29FF7B47)).padding(horizontal = 16.dp, vertical = 12.dp),
     )
 }
@@ -455,7 +454,7 @@ private fun SignInScreen(model: AetherViewModel) {
 @Composable
 private fun SsoButton(label: String, provider: String, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(16.dp)).background(Panel2)
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(SquircleShape(16.dp)).background(Panel2)
             .clickable(onClick = onClick).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -468,7 +467,7 @@ private fun SsoButton(label: String, provider: String, onClick: () -> Unit) {
                     color = Muted,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Panel2).padding(horizontal = 9.dp, vertical = 4.dp),
+                    modifier = Modifier.clip(SquircleShape(8.dp)).background(Panel2).padding(horizontal = 9.dp, vertical = 4.dp),
                 )
             }
             Text("→", fontWeight = FontWeight.Bold)
@@ -481,7 +480,7 @@ private fun SsoButton(label: String, provider: String, onClick: () -> Unit) {
 private fun SsoWait(model: AetherViewModel) {
     val context = LocalContext.current
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Panel).padding(16.dp),
+        Modifier.fillMaxWidth().clip(SquircleShape(16.dp)).background(Panel).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -526,7 +525,7 @@ private fun codeText(code: String) = if (code.length > 4) "${code.take(4)}–${c
 private fun PairingCode(pairing: Pairing) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
         val width = pairing.qrWidth.toInt()
-        Canvas(Modifier.size(220.dp).clip(RoundedCornerShape(12.dp)).background(Color.White).padding(12.dp)) {
+        Canvas(Modifier.size(220.dp).clip(SquircleShape(12.dp)).background(Color.White).padding(12.dp)) {
             val cell = size.minDimension / width
             pairing.qrModules.forEachIndexed { index, dark ->
                 if (dark) {
@@ -586,7 +585,7 @@ private fun CatalogScreen(model: AetherViewModel) {
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         update?.let { latest ->
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Panel2).padding(start = 16.dp, end = 4.dp),
+                Modifier.fillMaxWidth().clip(SquircleShape(12.dp)).background(Panel2).padding(start = 16.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(stringResource(R.string.update_available, latest), fontSize = 14.sp, modifier = Modifier.weight(1f).padding(vertical = 10.dp))
@@ -620,7 +619,7 @@ private fun CatalogScreen(model: AetherViewModel) {
 private fun Modifier.focusRing(): Modifier {
     var focused by remember { mutableStateOf(false) }
     return onFocusChanged { focused = it.isFocused }
-        .border(3.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(12.dp))
+        .border(3.dp, if (focused) Color.White else Color.Transparent, SquircleShape(12.dp))
 }
 
 @Composable

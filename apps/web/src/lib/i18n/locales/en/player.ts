@@ -302,6 +302,8 @@ export const player: Readonly<Record<keyof typeof source, string>> = {
   failure_codec: 'Codec not supported by this browser: the file is readable but a stream cannot be decoded. No transcoding is forced; pick another version or another browser.',
   failure_video_codec_not_decoded: '{codec} video not decoded',
   failure_video_no_decoded_frame: 'no decoded video frame',
+  failure_audio_not_decoded: 'No sound: this browser does not decode the {codec} audio track, so the film would play silently. Choose another track or version, or enable audio encoding on the Media Node.',
+  unsupported_audio_codec: '{codec} audio is not supported by this browser in this {container} container and no conversion is available: choose another track or version, or enable audio encoding on the Media Node.',
   failure_container: 'Container not supported: this browser rejects the file structure. No transcoding is forced; pick another version.',
   failure_network: 'Network: the media data is not arriving (connection dropped or too slow). Check the connection and try again.',
   failure_permission: 'Access denied: your account may not read this media, or the playback link expired. Reload the page or sign in again.',

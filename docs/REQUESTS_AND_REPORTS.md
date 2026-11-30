@@ -172,7 +172,11 @@ de l'administration sont marquées dans le fil.
 Le broker des connexions administrées est distinct du broker HTTPS public des
 fournisseurs. Seuls l'hôte, le port et le préfixe configurés explicitement sont
 joignables ; les adresses DNS sont épinglées et revérifiées, sans proxy implicite
-ni redirection. HTTP est possible sur une connexion locale explicitement
+ni redirection. Une mise à jour de Radarr/Sonarr/Lidarr recrée souvent le
+conteneur avec une nouvelle IP : l'épingle suit ce déplacement tant que la
+nouvelle adresse reste dans la même classe (locale ou publique) que celle
+enregistrée ; un nom public qui pointerait soudain vers le réseau local reste
+refusé (`connection_address_changed`). HTTP est possible sur une connexion locale explicitement
 configurée. Les adresses de métadonnées/link-local sont refusées.
 Les clés restent côté Core, masquées dans les réponses, sans coffre chiffré
 autonome supplémentaire. Sauvegardes et volume applicatif contiennent donc des

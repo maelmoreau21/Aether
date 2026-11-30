@@ -29,6 +29,26 @@ function missingDecodedVideoFailure(source: Source | undefined): PlaybackFailure
   return new PlaybackFailure('codec', failureMessage('codec', detail));
 }
 
+/** Audio tracks the chosen source plays from inside the video element. */
+function selectedAudioTracks(source: Source | undefined) {
+  const audios = source?.tracks?.filter(track => track.codec_type === 'audio') ?? [];
+  const index = /^internal-(\d+)$/.exec(source?.audioTrackId ?? '')?.[1];
+  return index === undefined ? audios : audios.filter(track => track.index === Number(index));
+}
+
+/** Whether the element decoded any sound, or `undefined` when the browser does not say. */
+export function decodedAudio(video: HTMLVideoElement): boolean | undefined {
+  const element = video as HTMLVideoElement & { webkitAudioDecodedByteCount?: number; mozHasAudio?: boolean };
+  if (typeof element.webkitAudioDecodedByteCount === 'number') return element.webkitAudioDecodedByteCount > 0;
+  if (typeof element.mozHasAudio === 'boolean') return element.mozHasAudio;
+  return undefined;
+}
+
+function missingDecodedAudioFailure(source: Source | undefined): PlaybackFailure {
+  const codec = [...new Set(selectedAudioTracks(source).map(track => track.codec_name?.trim().toUpperCase()).filter(Boolean))].join(', ');
+  return new PlaybackFailure('codec', tr('failure_audio_not_decoded', { codec: codec || '?' }));
+}
+
 function assertSafeMediaUrl(url: string): string {
   const trimmed = url.trim();
   if (trimmed.startsWith('/')) return trimmed;
@@ -289,7 +309,7 @@ export class NativePlayer implements Player {
     const reason = media && forced === undefined ? transcodeReason(media, source, this.streamOptions, environment, Boolean(unsupported)) : undefined;
     const plan = forced ?? (media && reason ? planTranscode(media, source, reason, this.streamOptions, environment) : undefined);
     if (unsupported && !plan) {
-      console.info('[media playback]',{stage:'capability-rejected',reason:'unsupported-dts',track: /^internal-(default|\d+)$/.test(source.audioTrackId) ? source.audioTrackId : 'external'});
+      console.info('[media playback]',{stage:'capability-rejected',reason:'unsupported-audio',track: /^internal-(default|\d+)$/.test(source.audioTrackId) ? source.audioTrackId : 'external'});
       throw new Error(unsupported);
     }
     if (source.transcodeOnly && !plan) throw new Error(tr('this_track_needs_transcoding_unavailable'));
@@ -740,6 +760,27 @@ export class NativePlayer implements Player {
       };
       this.video.addEventListener('timeupdate', checkFrames);
       this.startupObservers.push(() => this.video.removeEventListener('timeupdate', checkFrames));
+    }
+    // Chromium and Firefox drop an audio track they cannot decode and keep playing the
+    // picture: without this check the film runs silently with no error at all.
+    const audioInVideo = !this.externalAudio && (this.transcoding ? this.transcoding.audio !== undefined : !this.progressiveVideo);
+    if (audioInVideo && selectedAudioTracks(this.source).length && decodedAudio(this.video) !== undefined) {
+      const startTime = this.video.currentTime;
+      const source = this.source;
+      const checkAudio = () => {
+        if (this.destroyed || this.busy || this.video.paused || this.source !== source) return;
+        if (this.video.currentTime - startTime < 3) return;
+        this.video.removeEventListener('timeupdate', checkAudio);
+        if (decodedAudio(this.video)) return;
+        const failure = missingDecodedAudioFailure(source);
+        console.info('[media playback]', { stage: 'audio-not-decoded', track: source?.audioTrackId });
+        this.pause();
+        this.progressiveVideo?.destroy(); this.progressiveVideo = undefined;
+        this.source = undefined;
+        this.onError(failure.message, failure.kind);
+      };
+      this.video.addEventListener('timeupdate', checkAudio);
+      this.startupObservers.push(() => this.video.removeEventListener('timeupdate', checkAudio));
     }
   }
   pause() { this.pauseRevision++; this.startup?.abort(); this.externalAudio?.pause(); this.pendingAudio?.pause(); this.video.pause(); clearInterval(this.stuckTimer); }

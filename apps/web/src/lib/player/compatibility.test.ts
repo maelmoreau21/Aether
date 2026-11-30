@@ -17,6 +17,16 @@ describe('negative audio capability checks',()=>{
     expect(unsupportedAudio({...mixed,audioTrackId:'internal-1'},()=> '')).toContain('DTS-HD MA');
     expect(unsupportedAudio({...mixed,audioTrackId:'internal-2'},()=> '')).toBeUndefined();
   });
+  it('rejects TrueHD and AC-3 a browser would otherwise drop silently',()=>{
+    const truehd={...dts,tracks:[{index:1,codec_type:'audio',codec_name:'truehd'}]};
+    const capability=vi.fn(()=> '');
+    expect(unsupportedAudio(truehd,capability)).toContain('TrueHD');
+    expect(capability).toHaveBeenCalledWith('video/x-matroska; codecs="mlpa"');
+    const ac3={...dts,mime:'video/mp4',tracks:[{index:1,codec_type:'audio',codec_name:'ac3'}]};
+    expect(unsupportedAudio(ac3,()=> '')).toContain('AC-3');
+    expect(unsupportedAudio(ac3,()=> 'probably')).toBeUndefined();
+    expect(unsupportedAudio({...dts,tracks:[{index:1,codec_type:'audio',codec_name:'aac'}]},()=> '')).toBeUndefined();
+  });
   it('never rejects AV1/Opus on the basis of an incomplete codec string',()=>{
     const capability=vi.fn(()=> '');
     expect(unsupportedAudio({...dts,tracks:[{codec_type:'audio',codec_name:'opus'}]},capability)).toBeUndefined();

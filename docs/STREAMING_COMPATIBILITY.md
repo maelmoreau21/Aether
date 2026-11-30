@@ -214,7 +214,7 @@ activant le menu. Le harnais attend désormais aussi le contrôle activé ; la
 série finale ci-dessus a ensuite réussi.
 
 [Méthode et comparaison détaillées](archive/player-experiments/P0C_AUDIO_SWITCHING.md).
-Le [plan initial 10 bits/5.1](NEXT_MEDIA_TESTS.md) a ensuite donné lieu au
+Le [plan initial 10 bits/5.1](archive/player-experiments/NEXT_MEDIA_TESTS.md) a ensuite donné lieu au
 [jalon représentatif distinct](archive/player-experiments/P0C_REPRESENTATIVE_MEDIA.md). **P0C complet reste ouvert** : sélection
 interne, sous-titres, autres profils, moteurs et écoute humaine. Ce résultat
 valide le compromis du changement de source par remux préparé seulement.

@@ -6,6 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
 <title>Aether</title>
 <style>
+  @supports (corner-shape: squircle) { *, *::before, *::after { corner-shape: squircle; } }
   /* Halo, dark theme (apps/web/src/lib/styles/halo.css): the page shown before the server's own interface. */
   :root { color-scheme: dark; --bg: #0b0e18; --bg-2: #11151f; --pn: rgb(255 255 255 / 0.055); --pn-2: rgb(255 255 255 / 0.09); --line: rgb(255 255 255 / 0.09); --tx: #eef1f8; --mu: #a2a9ba; --mu-2: #8189a0; --ac: #ff7b47; --err: #ff6b6b; --err-soft: rgb(255 107 107 / 0.14); }
   * { box-sizing: border-box; }

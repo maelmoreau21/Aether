@@ -1,4 +1,5 @@
 /* Coquille TV d'Aether : jetons Halo sombres (apps/web/src/lib/styles/halo.css), écran 1920 × 1080. */
+@supports (corner-shape: squircle) { *, *::before, *::after { corner-shape: squircle; } }
 :root {
   color-scheme: dark;
   --bg: #0b0e18;

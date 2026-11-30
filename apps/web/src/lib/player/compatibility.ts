@@ -4,21 +4,35 @@ import type { Source, Subtitle } from './types';
 // Deliberately narrow negative check. A positive capability declaration never
 // proves decoding. Unknown codecs and ambiguous mixed-codec originals still
 // require an actual load; do not manufacture incomplete AV1/HEVC codec strings.
+// Cinema codecs a browser commonly drops without any error, playing the picture silently.
+// Only these are tested; a declared support is trusted (Safari/Edge decode AC-3, for example).
+function cinemaCodec(track:{codec_name?:string;profile?:string}):{codec:string;label:string}|undefined {
+  switch (track.codec_name) {
+  case 'dts': {
+    const ma=track.profile?.includes('MA'), hra=track.profile?.includes('HRA');
+    // ffprobe already names the profile (DTS-HD MA, DTS-HD HRA, DTS-ES...).
+    return {codec:ma ? 'dtsl' : hra ? 'dtsh' : 'dtsc', label:track.profile?.startsWith('DTS') ? track.profile : 'DTS'};
+  }
+  case 'truehd': case 'mlp': return {codec:'mlpa', label:'TrueHD'};
+  case 'eac3': return {codec:'ec-3', label:'E-AC-3'};
+  case 'ac3': return {codec:'ac-3', label:'AC-3'};
+  default: return undefined;
+  }
+}
+
 export function unsupportedAudio(source:Source, canPlay:(mime:string)=>string):string|undefined {
   const tracks=source.tracks?.filter(track=>track.codec_type==='audio') ?? [];
   const selected=/^internal-(\d+)$/.exec(source.audioTrackId);
   const audios=selected ? tracks.filter(track=>track.index===Number(selected[1])) : tracks;
   if (!audios.length) return;
-  const rejected=audios.filter(track=>{
-    if (track.codec_name!=='dts') return false;
-    const codec=track.profile?.includes('MA') ? 'dtsl' : track.profile?.includes('HRA') ? 'dtsh' : 'dtsc';
-    return !canPlay(`${source.mime.split(';')[0]}; codecs="${codec}"`);
+  const mime=source.mime.split(';')[0];
+  const rejected=audios.flatMap(track=>{
+    const cinema=cinemaCodec(track);
+    return cinema && !canPlay(`${mime}; codecs="${cinema.codec}"`) ? [cinema.label] : [];
   });
   if (rejected.length!==audios.length) return;
-  const ma=rejected.some(track=>track.profile?.includes('MA'));
-  const mime=source.mime.split(';')[0];
   const container=({'video/x-matroska':'MKV','video/matroska':'MKV','video/mp4':'MP4','video/webm':'WebM'} as Record<string,string>)[mime] ?? mime;
-  return `Audio ${ma ? 'DTS-HD MA' : 'DTS'} non pris en charge selon les capacités déclarées par ce navigateur dans ce conteneur ${container}. Aucun transcodage serveur : choisissez une autre version ou une piste compatible.`;
+  return tr('unsupported_audio_codec', { codec: [...new Set(rejected)].join(', '), container });
 }
 
 /**

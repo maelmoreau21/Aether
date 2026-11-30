@@ -67,9 +67,9 @@ Il couvre le premier administrateur, le démarrage et l’installation des exten
 - Un dossier de films ou de séries accessible en lecture par le conteneur.
 - Pour l'accès depuis un autre appareil : un **reverse proxy HTTPS** (Traefik, Caddy, Nginx ou Synology DSM).
 
-### 1. Déploiement ultra-simple en 30 secondes (`compose.yaml`)
+### 1. Déploiement ultra-simple en 30 secondes (`compose.standalone.yaml`)
 
-Pour 95 % des utilisateurs (un seul conteneur, base SQLite intégrée, zéro configuration distribuée), utilisez le fichier standard [`compose.yaml`](compose.yaml) :
+Pour 95 % des utilisateurs (un seul conteneur, base SQLite intégrée, zéro configuration distribuée), utilisez le fichier minimal [`compose.standalone.yaml`](compose.standalone.yaml) :
 
 ```yaml
 services:
@@ -92,10 +92,10 @@ volumes:
 Lancez ensuite :
 
 ```bash
-docker compose -f compose.yaml up -d
+docker compose -f compose.standalone.yaml up -d
 ```
 
-> Pour construire depuis les sources ou personnaliser les limites matérielles (Synology DSM, cache de préparation), utilisez `docker-compose.yml` (`cp .env.example .env && docker compose up -d --build`). Les fichiers `compose.distributed.yaml`, `compose.multi-machine.example.yaml` et `compose.postgres-multimachine.example.yaml` sont réservés aux déploiements multi-machines avancés.
+> Pour construire depuis les sources ou personnaliser les limites matérielles (Synology DSM, cache de préparation), utilisez `docker-compose.yml`, le fichier pris par défaut par `docker compose` dans ce dossier (`cp .env.example .env && docker compose up -d --build`) ; il ajoute aussi le volume de sauvegardes. Les fichiers `compose.distributed.yaml`, `compose.multi-machine.example.yaml` et `compose.postgres-multimachine.example.yaml` sont réservés aux déploiements multi-machines avancés.
 
 ### 2. Assistant de premier démarrage (`/setup`)
 

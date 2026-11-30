@@ -119,6 +119,14 @@
   box-sizing: border-box;
 }
 
+/* Every rounded corner is a squircle (continuous corner) where the engine supports it;
+   other browsers keep the circular arc of the same radius. Rotating spinners stay
+   circular, otherwise their corners would visibly wobble. */
+@supports (corner-shape: squircle) {
+  *, *::before, *::after { corner-shape: squircle; }
+  [class*='spinner'] { corner-shape: round; }
+}
+
 html {
   scroll-behavior: smooth;
   scroll-padding-top: 84px;

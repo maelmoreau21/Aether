@@ -1,4 +1,7 @@
-# Aether — Configuration Docker Compose standard (autonome, 1 conteneur)
+# Aether — Configuration Docker Compose minimale (autonome, 1 conteneur) :
+#   docker compose -f compose.standalone.yaml up -d
+# Nom volontairement différent de compose.yaml : sinon Docker Compose le prendrait avant
+# docker-compose.yml (build, sauvegardes, limites de cache) utilisé par la documentation.
 # Pour les architectures distribuées / multi-machines (expérimental), voir compose.distributed.yaml.
 
 services:

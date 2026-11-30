@@ -353,7 +353,7 @@ Commandes : `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warn
 `cargo test --locked`, contrôles `node --check` sur le script de page et les
 scénarios/runner. La CI prépare maintenant les remux avant Cargo, mais n'a pas
 été exécutée à distance. Suite 10 bits/5.1/sous-titres : **plan uniquement**
-dans `NEXT_MEDIA_TESTS.md`.
+dans `docs/archive/player-experiments/NEXT_MEDIA_TESTS.md`.
 
 Régression native Chrome rejouée après P0C : `MEDIA_TEST_SCENARIO=native`,
 `MEDIA_BROWSER_CHANNEL=chrome`, `MEDIA_REPORT_DIR=artifacts/native-after-remux`,

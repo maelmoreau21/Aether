@@ -90,8 +90,15 @@ image de test ou métadonnée fictive n’est ajouté au produit.
 
 ## Source visuelle unique
 
-`apps/web/src/lib/styles/tokens.css` définit couleurs sémantiques, états, ombres,
-polices locales, espacements et rayons 6/10/12/16/20/24 px et pill 9999 px.
+`apps/web/src/lib/styles/halo.css` porte les jetons Halo (dont les rayons
+`--r-xs/sm/md/lg/xl` 8/12/16/22/28 px et pill) ; `tokens.css` les expose sous les
+noms sémantiques (`--radius-*`, couleurs, états, ombres, polices, espacements).
+Tous les coins arrondis sont des **squircles** : `corner-shape: squircle` global
+dans `tokens.css` (repli sur l'arc circulaire si le moteur ne le gère pas, les
+spinners `[class*='spinner']` restent ronds). Même règle dans la coquille desktop
+(`apps/desktop/assets/shell.html`) et TV (`apps/tv/shell/shell.css`) ; Android
+utilise `SquircleShape`, iOS `RoundedRectangle(style: .continuous)`. Ne pas
+réintroduire `RoundedCornerShape` ni désactiver `corner-shape`.
 Fond sombre #09090B, surfaces #121215/#1E1E24 ; fond clair #EFECE6,
 surfaces #FAF9F6/#E5E0D8. Le corail marque la sélection, l’ambre la lecture sombre.
 Le bouton clair utilise #C2410C avec texte blanc pour préserver le contraste ;

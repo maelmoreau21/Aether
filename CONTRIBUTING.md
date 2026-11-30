@@ -97,5 +97,5 @@ npm audit
 ## 4. Documentation
 
 - Toute modification de contrat d'API doit être reflétée dans [`docs/API.md`](docs/API.md).
-- Tout nouveau test ou jalon doit être documenté avec ses preuves d'exécution dans [`.ai/MEMORY.md`](.ai/MEMORY.md) et [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md).
+- Tout nouveau test ou jalon doit être documenté avec ses preuves d'exécution dans le document du domaine concerné et [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md) (le journal `.ai/MEMORY.md` n'existe plus : son contenu jusqu'au 3 novembre 2026 est dans [`docs/archive/MEMORY_2026-11-03.md`](docs/archive/MEMORY_2026-11-03.md)).
 - Consultez [`ARCHITECTURE.md`](ARCHITECTURE.md) et [`AGENTS.md`](AGENTS.md) pour les détails exhaustifs de conception.

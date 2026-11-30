@@ -2,6 +2,7 @@
 use super::{
     config::Config,
     error::{Error, db, deny, invalid},
+    flow,
     types::{AppStart, AppToken, Callback, Link, Oidc, Status},
 };
 use crate::{
@@ -12,7 +13,7 @@ use axum::{
     Json, Router,
     extract::{Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
-    response::{IntoResponse, Response},
+    response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
 use std::{sync::Arc, time::Duration};
@@ -159,7 +160,16 @@ async fn app_start(
     headers: HeaderMap,
     Query(app): Query<AppStart>,
 ) -> Result<Response, Error> {
-    let mut response = s.begin(&headers, None, Some(app)).await?;
+    // The system browser shows whatever comes back: once the redirect is known
+    // to be the application's own, a refusal goes back to it as a reason.
+    let redirect = flow::is_app_redirect(&app.redirect).then(|| app.redirect.clone());
+    let mut response = match (s.begin(&headers, None, Some(app)).await, redirect) {
+        (Ok(response), _) => response,
+        (Err((_, Json(body))), Some(redirect)) => {
+            flow::app_return(&redirect, "error", &error_code(&body))
+        }
+        (Err(e), None) => return Err(e),
+    };
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -245,9 +255,11 @@ async fn callback(
     headers: HeaderMap,
     Query(q): Query<Callback>,
 ) -> Response {
+    // A top-level navigation: a refusal lands on the sign-in page with its
+    // reason (same status), not on a raw JSON document.
     let mut response = match s.finish(&headers, q).await {
         Ok(r) => r,
-        Err(e) => e.into_response(),
+        Err((status, Json(body))) => (status, login_redirect(&error_code(&body))).into_response(),
     };
     if let Ok(v) = HeaderValue::from_str(&s.flow_cookie("", 0)) {
         response.headers_mut().append(header::SET_COOKIE, v);
@@ -260,4 +272,24 @@ async fn callback(
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
+}
+
+/// The error code of a refusal, restricted to the `snake_case` vocabulary the
+/// clients translate: safe in a URL and in HTML.
+fn error_code(body: &serde_json::Value) -> String {
+    body["error"]
+        .as_str()
+        .filter(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
+        .unwrap_or("oidc_invalid_response")
+        .to_owned()
+}
+
+/// Sends the browser to the sign-in page, which explains `code`. A meta
+/// refresh needs no script, so the strict content security policy holds.
+fn login_redirect(code: &str) -> Html<String> {
+    let url = format!("/app/login?error={code}");
+    Html(format!(
+        "<!doctype html>
+<html lang=\"fr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta http-equiv=\"refresh\" content=\"0;url={url}\"><title>Aether</title><link rel=\"stylesheet\" href=\"/app/auth-transition.css\"></head><body><main role=\"alert\"><h1>Connexion impossible</h1><p><a href=\"{url}\">Retour à la connexion</a></p></main></body></html>"
+    ))
 }

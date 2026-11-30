@@ -138,6 +138,15 @@ fn media_routes(inventory: node::Inventory) -> Router {
         )
         .route("/api/v1/experiment/mse/{name}", get(node::mse_content))
         .route(
+            "/bench.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../experiments/bench.js"),
+                )
+            }),
+        )
+        .route(
             "/api/v1/assets",
             get(|State(s): State<Arc<node::Inventory>>| async move { Json(s.descriptors()) }),
         )
@@ -1325,8 +1334,17 @@ pub fn local_security_with_store(
             axum::http::HeaderName::from_static("permissions-policy"),
             HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
         ))
-        .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
-        .route("/bench.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], include_str!("../experiments/bench.js")) }));
+        .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")));
+    // Public origin over HTTPS: browsers never downgrade to plain HTTP again
+    // (no `includeSubDomains`: other hosts of the domain are not ours to bind).
+    let router = if origin_is_https {
+        router.layer(SetResponseHeaderLayer::if_not_present(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000"),
+        ))
+    } else {
+        router
+    };
     if let Some(alt_svc) = layer_alt_svc {
         let h3_layer = SetResponseHeaderLayer::if_not_present(ALT_SVC_HEADER, alt_svc);
         router.layer(h3_layer)

@@ -114,7 +114,17 @@ fn lan(request: &Request) -> bool {
     match request.extensions().get::<ConnectInfo<SocketAddr>>() {
         // In-process calls (tests) carry no peer address.
         None => true,
-        Some(ConnectInfo(address)) => match address.ip().to_canonical() {
+        // Behind a reverse proxy the TCP peer is the proxy, always on a private
+        // network: the client is the address `resolve_client_ip` (outermost
+        // layer whenever there is a peer) wrote in place of X-Forwarded-For.
+        Some(ConnectInfo(address)) => match request
+            .headers()
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<std::net::IpAddr>().ok())
+            .unwrap_or(address.ip())
+            .to_canonical()
+        {
             std::net::IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
             std::net::IpAddr::V6(v6) => {
                 v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local()
@@ -993,6 +1003,26 @@ async fn media(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lan_is_the_client_behind_a_reverse_proxy_not_the_proxy() {
+        let from = |peer: &str, forwarded: Option<&str>| {
+            let mut builder = axum::http::Request::builder();
+            if let Some(client) = forwarded {
+                builder = builder.header("x-forwarded-for", client);
+            }
+            let mut request = builder.body(axum::body::Body::empty()).unwrap();
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+            lan(&request)
+        };
+        assert!(from("192.168.1.20:5000", None));
+        assert!(!from("203.0.113.9:5000", None));
+        // A proxy on the Docker network forwarding an Internet client.
+        assert!(!from("172.18.0.2:5000", Some("203.0.113.9")));
+        assert!(from("172.18.0.2:5000", Some("192.168.1.20")));
+    }
 
     #[test]
     fn objects_arguments_and_didl() {

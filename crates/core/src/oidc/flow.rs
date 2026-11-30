@@ -206,7 +206,7 @@ impl Oidc {
             req = req.basic_auth(&c.client_id, Some(c.secret.as_str()));
         }
 
-        let tokens: Tokens = self.json(req.form(&form_params)).await?;
+        let tokens: Tokens = self.json("token exchange", req.form(&form_params)).await?;
         let claims = self.claims(&d, &tokens.id_token, &flow.nonce).await?;
 
         let extracted_groups = claims.extract_groups(&c.groups_claim);
@@ -458,7 +458,7 @@ fn is_hex64(value: &str) -> bool {
 
 /// Only the application itself can be handed the code: its own scheme on a
 /// phone, a loopback port it listens on for a desktop application.
-fn is_app_redirect(redirect: &str) -> bool {
+pub(super) fn is_app_redirect(redirect: &str) -> bool {
     if redirect == "aether://sso" {
         return true;
     }
@@ -476,7 +476,7 @@ fn is_app_redirect(redirect: &str) -> bool {
 /// redirect; the application scheme goes through a page, because browsers
 /// refuse to leave for another application without a visible link to fall
 /// back on.
-fn app_return(redirect: &str, key: &str, value: &str) -> Response {
+pub(super) fn app_return(redirect: &str, key: &str, value: &str) -> Response {
     let url = format!("{redirect}?{key}={value}");
     if redirect.starts_with("http://") {
         return Redirect::to(&url).into_response();

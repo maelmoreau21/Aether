@@ -190,6 +190,30 @@ le budget persistant du login local (10/min global).
 - Les tests de fournisseur synthétique prouvent le protocole exercé, pas une
   configuration Authentik réelle ni un audit de pénétration externe.
 
+## Dépannage
+
+Une erreur de fournisseur ne s'affiche plus en JSON brut : le navigateur revient
+sur `/app/login?error=<code>` (code de statut inchangé) et une application
+native reçoit `aether://sso?error=<code>` (ou son adresse de bouclage), y compris
+quand le démarrage échoue. `oidc_provider_unavailable` signifie que le Core n'a
+pas obtenu de réponse exploitable du fournisseur ; la cause est écrite dans le
+journal serveur (Administration › Journaux, ou `docker logs`) au niveau WARN :
+
+- `OIDC discovery|token exchange|jwks: <hôte>: connection failed …` : DNS,
+  certificat TLS, pare-feu ou fournisseur arrêté **vus depuis le conteneur Core**
+  (le téléphone peut joindre l'IdP alors que le Core non : résolution DNS interne,
+  hairpin NAT, certificat non reconnu par l'image) ;
+- `… timed out` : plus de 4 s pour se connecter ou 10 s pour répondre ;
+- `… answered HTTP 4xx (invalid_client|invalid_grant|…)` : refus du fournisseur,
+  par exemple secret client erroné, URI de redirection différente ou code déjà
+  utilisé ;
+- `OIDC discovery: the issuer … differs` / `an endpoint is not on the issuer's
+  origin` : `MEDIA_OIDC_ISSUER` ne correspond pas exactement au document de
+  découverte (réponse `oidc_invalid_response`).
+
+Ces lignes contiennent l'hôte et le code d'erreur OAuth, jamais d'URL complète,
+de code d'autorisation, de jeton ni de secret.
+
 ## Vérification reproductible
 
 ```powershell

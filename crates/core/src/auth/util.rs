@@ -16,6 +16,17 @@ pub(super) fn parse_ip_or_socket(raw: &str) -> Option<std::net::IpAddr> {
     None
 }
 
+/// Throttle identity of an address. One IPv6 subscriber or server holds a
+/// whole /64 (2^64 addresses): keyed per address, every budget would be void.
+fn throttle_key(ip: std::net::IpAddr) -> String {
+    match ip {
+        std::net::IpAddr::V4(v4) => format!("ip:{v4}"),
+        std::net::IpAddr::V6(v6) => {
+            let prefix = u128::from(v6) & !u128::from(u64::MAX);
+            format!("ip:{}/64", std::net::Ipv6Addr::from(prefix))
+        }
+    }
+}
 pub fn extract_client_key(headers: &HeaderMap) -> String {
     if let Some(ip) = headers
         .get("x-forwarded-for")
@@ -25,7 +36,7 @@ pub fn extract_client_key(headers: &HeaderMap) -> String {
         .filter(|s| !s.is_empty())
     {
         if let Some(parsed) = parse_ip_or_socket(ip) {
-            return format!("ip:{parsed}");
+            return throttle_key(parsed);
         }
         let sanitized = ip
             .chars()
@@ -43,7 +54,7 @@ pub fn extract_client_key(headers: &HeaderMap) -> String {
         .filter(|s| !s.is_empty())
     {
         if let Some(parsed) = parse_ip_or_socket(real_ip) {
-            return format!("ip:{parsed}");
+            return throttle_key(parsed);
         }
         let sanitized = real_ip
             .chars()
@@ -148,13 +159,18 @@ mod tests {
 
         headers.remove("x-forwarded-for");
         headers.insert("x-real-ip", "2001:db8::1".parse().unwrap());
-        assert_eq!(extract_client_key(&headers), "ip:2001:db8::1");
+        assert_eq!(extract_client_key(&headers), "ip:2001:db8::/64");
+        // Another address of the same /64 spends the same budget.
+        headers.insert("x-real-ip", "2001:db8::abcd:1234:5678:9".parse().unwrap());
+        assert_eq!(extract_client_key(&headers), "ip:2001:db8::/64");
+        headers.insert("x-real-ip", "2001:db8:0:1::1".parse().unwrap());
+        assert_eq!(extract_client_key(&headers), "ip:2001:db8:0:1::/64");
 
         headers.insert("x-forwarded-for", "192.168.1.100:54321".parse().unwrap());
         assert_eq!(extract_client_key(&headers), "ip:192.168.1.100");
 
         headers.remove("x-forwarded-for");
         headers.insert("x-real-ip", "[2001:db8::1]:8080".parse().unwrap());
-        assert_eq!(extract_client_key(&headers), "ip:2001:db8::1");
+        assert_eq!(extract_client_key(&headers), "ip:2001:db8::/64");
     }
 }

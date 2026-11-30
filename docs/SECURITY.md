@@ -214,7 +214,7 @@ Aether applique les exigences du standard **OWASP ASVS 5.0.0 Niveau 2** pour les
 
 1. **V2 — Authentification & Anti-automatisation (Anti-DoS / Brute Force)** :
    - Hachage de mot de passe par **Argon2id** (64 Mio RAM, $t=3$, $p=1$, paramètres conformes OWASP).
-   - Limitation de débit scopée par **adresse IP cliente** (`login_throttle` indexée par clé IP, fenêtre glissante 60 s, budget de 10 tentatives/min par IP).
+   - Limitation de débit scopée par **adresse IP cliente** (`login_throttle` indexée par clé IP, fenêtre glissante 60 s, budget de 10 tentatives/min par IP). Une adresse IPv6 compte pour son préfixe /64 entier : un client qui en change à chaque requête dépense un seul budget. Le démarrage d'un appairage d'appareil est limité à 3/min par adresse, sur 2 048 codes en attente au plus.
    - Protection contre le déni de service (DoS) : les attaques par force brute ou bourrage d'identifiants provenant d'une IP malveillante ne bloquent aucun utilisateur légitime naviguant depuis une autre adresse.
    - Nettoyage opportuniste et mémoire bornée des anciennes fenêtres d'étranglement.
 2. **V3 — Gestion des Sessions** :

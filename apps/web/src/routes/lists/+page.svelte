@@ -294,13 +294,14 @@
           <div class="panel settings">
             <form onsubmit={save}>
               <label>{$t('name')}<input bind:value={editName} maxlength="100" required /></label>
-              <label for="playlist-visibility">{$t('visibility')}
+              <div class="field">
+                <label for="playlist-visibility">{$t('visibility')}</label>
                 <select id="playlist-visibility" bind:value={visibility}>
                   <option value="private">{$t('private')}</option>
                   <option value="shared" disabled={!policy.allowSharing}>{$t('shared_with_people')}</option>
                   <option value="public" disabled={!policy.allowPublic}>{$t('public_on_this_server')}</option>
                 </select>
-              </label>
+              </div>
               <p class="hint">{$t('sharing_grants_no_extra_rights_on')}</p>
               {#if !policy.allowSharing && !policy.allowPublic}<p class="hint">{$t('sharing_is_disabled_by_the_administrator')}</p>{/if}
               <button class="primary" disabled={busy}>{$t('save')}</button>
@@ -404,6 +405,7 @@
   input:hover, select:hover { background: var(--pn-2); }
   input:focus, select:focus { outline: none; border-color: var(--ac); background: var(--bg-3); }
   label { display: flex; flex-direction: column; gap: 8px; font-size: 14px; font-weight: 700; color: var(--tx); }
+  .field { display: grid; gap: 8px; }
 
   button, a.icon, .empty a { display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; min-height: 44px; padding: 0 16px; border: 0; border-radius: var(--r-md); background: var(--pn-2); color: var(--tx); font: inherit; font-size: 14px; font-weight: 700; text-decoration: none; cursor: pointer; transition: background-color var(--t-fast) ease, opacity var(--t-fast) ease, transform var(--t-fast) var(--ease); }
   button:hover:not(:disabled), a.icon:hover, .empty a:hover { background: var(--pn-3); }

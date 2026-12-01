@@ -420,3 +420,170 @@ async fn disabled_watch_together_refuses_every_party_route() {
     }
     server.abort();
 }
+
+/// A private session is offered only to its host, members and the users it invited by name:
+/// a link invitation is redeemed with its token, it is never listed to every account.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_party_link_invites_are_not_listed_to_other_accounts() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = IdentityStore::open(&temp.path().join("private.sqlite"))
+        .await
+        .unwrap();
+    store
+        .bootstrap("host", Zeroizing::new(PASSWORD.into()))
+        .await
+        .unwrap();
+    query("INSERT INTO server_settings (singleton,settings_json) VALUES (1,'{\"serverName\":\"Aether\",\"welcomeMessage\":\"\",\"watchTogetherEnabled\":true}') ON CONFLICT(singleton) DO UPDATE SET settings_json=excluded.settings_json")
+        .execute(store.pool()).await.unwrap();
+    query("INSERT INTO media_nodes (id,name,base_url,status,shared_secret) VALUES ('local','Local','http://127.0.0.1','connected','fixture') ON CONFLICT(id) DO UPDATE SET status='connected'")
+        .execute(store.pool()).await.unwrap();
+    query("INSERT INTO libraries (id,name,kind,node_id,root,enabled) VALUES ('films','Films','films','local','/fixture',1)")
+        .execute(store.pool()).await.unwrap();
+    query("INSERT INTO inventory_works (id,library_id,identity_key,title,external_ids_json) VALUES ('movie','films','fixture','Movie','{}')")
+        .execute(store.pool()).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let auth = AuthState::new(store.clone(), origin.clone()).await.unwrap();
+    let app = auth::router(auth.clone())
+        .merge(admin_users::router(auth.clone()))
+        .merge(parties::router(auth));
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let http = Client::new();
+    let (host_cookie, host_csrf) = login(&http, &origin, "host").await;
+    let created = http
+        .post(format!("{origin}/api/v1/admin/users"))
+        .header("origin", &origin)
+        .header("cookie", &host_cookie)
+        .header("x-csrf-token", &host_csrf)
+        .json(&json!({"login":"outsider","password":PASSWORD,"role":"user","libraryIds":["films"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let outsider_id = created.json::<Value>().await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (cookie, csrf) = login(&http, &origin, "outsider").await;
+    let created = http
+        .post(format!("{origin}/api/v1/parties"))
+        .header("origin", &origin)
+        .header("cookie", &host_cookie)
+        .header("x-csrf-token", &host_csrf)
+        .json(
+            &json!({"name":"Private","mediaId":"movie","controlMode":"host_only","isPublic":false}),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::OK);
+    let party_id = created.json::<Value>().await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // A link invitation (no recipient), with a lifetime far beyond the ceiling.
+    let link = http
+        .post(format!("{origin}/api/v1/parties/{party_id}/invites"))
+        .header("origin", &origin)
+        .header("cookie", &host_cookie)
+        .header("x-csrf-token", &host_csrf)
+        .json(&json!({"expiresInSeconds": i64::MAX}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(link.status(), StatusCode::OK);
+    let link: Value = link.json().await.unwrap();
+    assert!(link["expiresAt"].as_i64().unwrap() <= link_ceiling());
+    let get = |path: String| {
+        http.get(format!("{origin}{path}"))
+            .header("cookie", &cookie)
+            .send()
+    };
+    let invites: Value = get("/api/v1/parties/invites".into())
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        invites["invites"],
+        json!([]),
+        "link token leaked: {invites}"
+    );
+    let listed: Value = get("/api/v1/parties".into())
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        listed["parties"],
+        json!([]),
+        "private party listed: {listed}"
+    );
+    assert_eq!(
+        get(format!("/api/v1/parties/{party_id}"))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let joined = http
+        .post(format!("{origin}/api/v1/parties/{party_id}/join"))
+        .header("origin", &origin)
+        .header("cookie", &cookie)
+        .header("x-csrf-token", &csrf)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(joined.status(), StatusCode::FORBIDDEN);
+    // Invited by name: the invitation is listed and the session shown.
+    let named = http
+        .post(format!("{origin}/api/v1/parties/{party_id}/invites"))
+        .header("origin", &origin)
+        .header("cookie", &host_cookie)
+        .header("x-csrf-token", &host_csrf)
+        .json(&json!({"targetUserId": outsider_id}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(named.status(), StatusCode::OK);
+    let invites: Value = get("/api/v1/parties/invites".into())
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(invites["invites"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        get(format!("/api/v1/parties/{party_id}"))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    // The link itself still works for whoever holds its token.
+    let accepted = http
+        .post(format!(
+            "{origin}/api/v1/parties/invites/{}/accept",
+            link["token"].as_str().unwrap()
+        ))
+        .header("origin", &origin)
+        .header("cookie", &cookie)
+        .header("x-csrf-token", &csrf)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(accepted.status(), StatusCode::OK);
+    server.abort();
+}
+
+fn link_ceiling() -> i64 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    now + 7 * 86_400 + 5
+}

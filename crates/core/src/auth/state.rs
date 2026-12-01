@@ -287,6 +287,15 @@ impl AuthState {
             sso: Some(row.sso != 0),
         })
     }
+    /// For a long-lived connection (WebSocket) opened with this session: `false` once
+    /// the session is revoked or expired, the account disabled or outside its allowed
+    /// hours. A storage error keeps the connection rather than dropping every socket.
+    pub(crate) async fn session_still_valid(&self, token_hash: &str) -> bool {
+        !matches!(
+            self.session_from_hash(token_hash).await,
+            Err(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+        )
+    }
     pub fn require_csrf(
         &self,
         headers: &HeaderMap,

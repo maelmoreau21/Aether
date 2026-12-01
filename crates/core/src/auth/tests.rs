@@ -1359,3 +1359,27 @@ async fn bootstrap_is_rate_limited() {
     .await;
     assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
 }
+/// A WebSocket keeps its session only while that session is still valid.
+#[tokio::test]
+async fn live_connections_lose_a_revoked_or_disabled_session() {
+    let (_temp, state) = setup().await;
+    let (cookie, _) = sign_in(&state).await;
+    let token = cookie.split_once('=').unwrap().1;
+    let token_hash = hash(token);
+    assert!(state.session_still_valid(&token_hash).await);
+    crate::database::query("UPDATE users SET disabled_at=unixepoch()")
+        .execute(&state.store.pool)
+        .await
+        .unwrap();
+    assert!(!state.session_still_valid(&token_hash).await);
+    crate::database::query("UPDATE users SET disabled_at=NULL")
+        .execute(&state.store.pool)
+        .await
+        .unwrap();
+    assert!(state.session_still_valid(&token_hash).await);
+    crate::database::query("DELETE FROM sessions")
+        .execute(&state.store.pool)
+        .await
+        .unwrap();
+    assert!(!state.session_still_valid(&token_hash).await);
+}

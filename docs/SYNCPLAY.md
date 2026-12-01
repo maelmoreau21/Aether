@@ -74,7 +74,9 @@ réussi, 7 tests Web réussis et `svelte-check` sans erreur ni avertissement.
   1. La politique parentale (`parental_allowed`) de l'utilisateur sur l'œuvre ciblée.
   2. Les permissions de bibliothèque (`effective_library_permissions` ou rôle `administrator`).
   3. L'état activé de la bibliothèque et le statut non révoqué du nœud média hébergeant l'œuvre.
-- **Jetons d'invitation éphémères** : jetons aléatoires de 64 caractères hexadécimaux, révocables et expirant par défaut sous 7 jours.
+- **Jetons d'invitation éphémères** : UUID v4 aléatoires, révocables, valables 24 heures par défaut ; une durée demandée (`expiresInSeconds`) est bornée entre 60 secondes et 7 jours.
+- **Séances privées (verrouillées)** : visibles, consultables (`GET /api/v1/parties/{id}`) et rejointes uniquement par l'hôte, les membres et les utilisateurs invités **nommément**. Une invitation par lien (sans destinataire) n'est jamais listée aux autres comptes : elle n'admet que celui qui présente son jeton (`/invites/{token}/accept`).
+- **Sessions révoquées** : le WebSocket d'une séance (comme celui de la télécommande `/api/v1/remote/ws`) revalide sa session toutes les 60 secondes et se ferme si elle a été révoquée ou a expiré, si le compte est désactivé ou hors de ses horaires autorisés.
 - **Rôles autorisés** : conformité stricte avec `AGENTS.md` — uniquement `administrator` et `user`. Aucun rôle `guest` n'est créé.
 
 ---
@@ -108,7 +110,7 @@ réussi, 7 tests Web réussis et `svelte-check` sans erreur ni avertissement.
 | `POST` | `/api/v1/parties/{id}/invites` | Générer une invitation révocable pour un utilisateur. |
 | `GET` | `/api/v1/parties/{id}/invites` | Lister les invitations d'une séance. |
 | `DELETE` | `/api/v1/parties/{id}/invites/{invite_id}` | Révoquer une invitation. |
-| `GET` | `/api/v1/parties/invites` | Lister les invitations reçues par l'utilisateur connecté. |
+| `GET` | `/api/v1/parties/invites` | Lister les invitations adressées nommément à l'utilisateur connecté. |
 | `POST` | `/api/v1/parties/invites/{token}/accept` | Accepter une invitation par son jeton. |
 | `GET` | `/api/v1/parties/eligible-users` | Obtenir la liste des utilisateurs ayant accès au média. |
 

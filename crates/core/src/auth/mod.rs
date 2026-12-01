@@ -33,3 +33,6 @@ pub use state::{AuthConfigError, AuthState, AuthUser, Authenticated};
 pub use touch::SessionTouchStats;
 pub use util::extract_client_key;
 pub(crate) use util::{ABSOLUTE_SECONDS, IDLE_SECONDS, device_label, hash, random_token};
+
+/// How often a WebSocket re-checks the session it was opened with.
+pub(crate) const LIVE_SESSION_RECHECK: std::time::Duration = std::time::Duration::from_secs(60);

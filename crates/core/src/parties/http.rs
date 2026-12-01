@@ -324,7 +324,7 @@ pub(super) async fn list_parties(
            AND (p.host_user_id = ? \
                 OR p.is_locked = 0 \
                 OR EXISTS(SELECT 1 FROM watch_party_members m WHERE m.party_id = p.id AND m.user_id = ?) \
-                OR EXISTS(SELECT 1 FROM watch_party_invites i WHERE i.party_id = p.id AND (i.target_user_id = ? OR i.target_user_id IS NULL) AND i.expires_at > ? AND i.revoked_at IS NULL)) \
+                OR EXISTS(SELECT 1 FROM watch_party_invites i WHERE i.party_id = p.id AND i.target_user_id = ? AND i.expires_at > ? AND i.revoked_at IS NULL)) \
          ORDER BY p.created_at DESC",
     )
     .bind(&actor.user.id)
@@ -359,7 +359,7 @@ pub(super) async fn list_parties(
         // Someone else's open party is only offered while it is being watched.
         let invited = || async {
             let count: i64 = query_scalar(
-                "SELECT COUNT(*) FROM watch_party_invites WHERE party_id = ? AND (target_user_id = ? OR target_user_id IS NULL) AND expires_at > ? AND revoked_at IS NULL",
+                "SELECT COUNT(*) FROM watch_party_invites WHERE party_id = ? AND target_user_id = ? AND expires_at > ? AND revoked_at IS NULL",
             )
             .bind(&id)
             .bind(&actor.user.id)
@@ -423,6 +423,10 @@ pub(super) async fn get_party(
     {
         return Err(StatusCode::FORBIDDEN);
     }
+    // A private session is not shown to someone it would not admit.
+    if !admitted(&auth, &room, &actor.user.id).await {
+        return Err(StatusCode::NOT_FOUND);
+    }
 
     let host_name: String =
         query_scalar("SELECT COALESCE(display_name, sso_username, id) FROM users WHERE id = ?")
@@ -442,6 +446,23 @@ pub(super) async fn get_party(
         "isMember": room.participants.contains_key(&actor.user.id),
         "canControl": room.can_user_control(&actor.user.id)
     })))
+}
+
+/// A private (locked) session admits its host, its members and the users it invited by name.
+/// A link invitation admits through its token (`accept_invite`), never by being listed.
+async fn admitted(auth: &AuthState, room: &PartyRoom, user: &str) -> bool {
+    if !room.is_locked || room.host_user_id == user || room.participants.contains_key(user) {
+        return true;
+    }
+    query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM watch_party_invites WHERE party_id = ? AND target_user_id = ? AND expires_at > ? AND revoked_at IS NULL",
+    )
+    .bind(&room.id)
+    .bind(user)
+    .bind(current_epoch_s())
+    .fetch_one(&auth.store.pool)
+    .await
+    .is_ok_and(|count| count > 0)
 }
 
 pub(super) async fn join_party(
@@ -480,20 +501,7 @@ pub(super) async fn join_party(
         ));
     }
 
-    // A private (locked) session admits its members and the users it invited.
-    let invited = || async {
-        let count: i64 = query_scalar(
-            "SELECT COUNT(*) FROM watch_party_invites WHERE party_id = ? AND target_user_id = ? AND expires_at > ? AND revoked_at IS NULL",
-        )
-        .bind(&id)
-        .bind(&actor.user.id)
-        .bind(current_epoch_s())
-        .fetch_one(&auth.store.pool)
-        .await
-        .unwrap_or(0);
-        count > 0
-    };
-    if room.is_locked && !room.participants.contains_key(&actor.user.id) && !invited().await {
+    if !admitted(&auth, &room, &actor.user.id).await {
         return Err(PartyApiError(
             StatusCode::FORBIDDEN,
             "La séance est verrouillée : demandez une invitation à l'hôte.".to_string(),
@@ -760,7 +768,8 @@ pub(super) async fn create_party_invite(
     let expires = now
         + input
             .expires_in_seconds
-            .unwrap_or(DEFAULT_INVITE_EXPIRY_SECONDS);
+            .unwrap_or(DEFAULT_INVITE_EXPIRY_SECONDS)
+            .clamp(MIN_INVITE_EXPIRY_SECONDS, MAX_INVITE_EXPIRY_SECONDS);
 
     query(
         "INSERT INTO watch_party_invites (id, party_id, token, created_by, target_user_id, created_at, expires_at) \
@@ -884,7 +893,7 @@ pub(super) async fn list_user_invites(
          JOIN watch_parties p ON p.id = i.party_id \
          JOIN users hu ON hu.id = p.host_user_id \
          LEFT JOIN inventory_works w ON w.id = p.media_id \
-         WHERE (i.target_user_id = ? OR i.target_user_id IS NULL) \
+         WHERE i.target_user_id = ? \
            AND i.expires_at > ? \
            AND i.revoked_at IS NULL \
            AND p.ended_at IS NULL \
@@ -1039,6 +1048,9 @@ pub(super) async fn eligible_users(
         .trim()
         .trim_start_matches('@')
         .to_lowercase();
+    if q_filter.len() > 100 {
+        return Err(StatusCode::BAD_REQUEST.into());
+    }
 
     let rows: Vec<(String, String, Option<String>, String)> = if q_filter.is_empty() {
         query_as(
@@ -1085,12 +1097,12 @@ pub(super) async fn eligible_users(
             _ => true,
         };
 
+        // The role is not shown: it would tell every account which ones administer the server.
         if allowed {
             eligible.push(json!({
                 "id": id,
                 "login": login,
                 "displayName": disp.unwrap_or_else(|| login.clone()),
-                "role": role_str
             }));
         }
     }

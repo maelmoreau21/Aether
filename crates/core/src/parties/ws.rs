@@ -54,7 +54,7 @@ pub(super) async fn ws_handler(
         }
     }
 
-    Ok(ws.on_upgrade(move |socket| handle_socket(socket, room_arc, actor, hub)))
+    Ok(ws.on_upgrade(move |socket| handle_socket(socket, room_arc, actor, hub, auth)))
 }
 
 pub(super) async fn handle_socket(
@@ -62,6 +62,7 @@ pub(super) async fn handle_socket(
     room_arc: Arc<RwLock<PartyRoom>>,
     actor: Authenticated,
     hub: WatchPartyHub,
+    auth: AuthState,
 ) {
     let (mut sender, mut receiver) = socket.split();
     let user_id = actor.user.id.clone();
@@ -177,8 +178,23 @@ pub(super) async fn handle_socket(
         }
     });
 
-    // Process incoming client messages
-    while let Some(Ok(raw_msg)) = receiver.next().await {
+    // Process incoming client messages; a revoked session closes the socket.
+    let mut recheck = tokio::time::interval(crate::auth::LIVE_SESSION_RECHECK);
+    recheck.tick().await;
+    loop {
+        let raw_msg = tokio::select! {
+            message = receiver.next() => match message {
+                Some(Ok(message)) => message,
+                _ => break,
+            },
+            _ = recheck.tick() => {
+                if auth.session_still_valid(&actor.token_hash).await {
+                    continue;
+                }
+                let _ = out_tx.send(Message::Close(None)).await;
+                break;
+            }
+        };
         let text = match raw_msg {
             Message::Text(t) => t,
             Message::Ping(p) => {

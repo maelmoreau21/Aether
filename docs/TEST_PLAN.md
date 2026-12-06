@@ -121,7 +121,7 @@ de sélection sont inclus dans `npm test --prefix apps/web`.
 
 Vérifications ciblées : `cargo test --locked -p aether-core --test admin_backups --test backup_bundle --test full_backup_restore_e2e`. Le format courant non chiffré couvre sauvegarde/restauration SQLite, corruption, troncature, ancien format refusé et destination existante. Les tests des autres domaines sont distincts ; le checksum ne prouve pas l'authenticité contre un tiers ayant accès au fichier.
 
-PostgreSQL réel : `pwsh -NoProfile -File scripts/test-admin-postgres.ps1` — base18 jetable, vrais pg_dump/pg_restore, paquet non chiffré, extraction, restauration dans une base vide, comparaison de toutes les tables et des paramètres. Les clients du conteneur sont invoqués via un pont de test, sans identifiants dans les arguments. Ce parcours doit être relancé après le changement de format.
+PostgreSQL réel : `pwsh -NoProfile -File scripts/test-admin-postgres.ps1` — base 19 jetable, vrais pg_dump/pg_restore, paquet non chiffré, extraction, restauration dans une base vide, comparaison de toutes les tables et des paramètres. Les clients du conteneur sont invoqués via un pont de test, sans identifiants dans les arguments. Ce parcours doit être relancé après le changement de format.
 
 Navigateur : build Web puis `cargo test --locked -p aether-core --test browser_admin -- --ignored --nocapture`. Vrai Core/SQLite jetable, création compte/groupe, planification/scan, création/révocation de clé API, sauvegarde/téléchargement et planification, largeur mobile et erreurs JS. Ce scénario ne cible aucun média personnel. `test-admin-ui.mjs` reste un contrôle séparé avec API simulée.
 

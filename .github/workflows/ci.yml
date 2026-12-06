@@ -116,7 +116,7 @@ jobs:
         shard: [0, 1, 2, checks]
     services:
       postgres:
-        image: ${{ matrix.shard == 'checks' && 'postgres:18-alpine' || '' }}
+        image: ${{ matrix.shard == 'checks' && 'postgres:19-alpine' || '' }}
         env:
           POSTGRES_DB: media_test
           POSTGRES_USER: media_test
@@ -245,7 +245,7 @@ jobs:
         if: matrix.shard == 'checks'
         run: python3 scripts/test-ci-integration-shard.py
 
-      - name: Contrats PostgreSQL 18 (HTTP, OIDC, deux Nodes)
+      - name: Contrats PostgreSQL 19 (HTTP, OIDC, deux Nodes)
         if: matrix.shard == 'checks'
         env:
           MEDIA_TEST_POSTGRES_URL: postgres://media_test:ci-only-disposable-password@127.0.0.1:5432/media_test?sslmode=disable
@@ -254,14 +254,14 @@ jobs:
           cargo test --locked --all-features -p aether-core --lib oidc::tests -- --test-threads=1
           cargo test --locked --all-features -p aether-core --test distributed_multi_node -- --test-threads=1
 
-      - name: Sauvegarde et restauration PostgreSQL 18 (pg_dump 18)
+      - name: Sauvegarde et restauration PostgreSQL 19 (pg_dump 19)
         if: matrix.shard == 'checks'
         env:
           MEDIA_TEST_POSTGRES_URL: postgres://media_test:ci-only-disposable-password@127.0.0.1:5432/media_test?sslmode=disable
         run: |
           sudo apt-get install -y postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y postgresql-client-18
+          sudo apt-get install -y postgresql-client-19
           pg_dump --version
           cargo test --locked --all-features -p aether-core --test admin_postgres -- --ignored --test-threads=1
 

@@ -602,7 +602,7 @@ lecture directe sans cache pour les contrôles de sécurité.
   origines CORS et oublie les SHA d'illustration de la base : les copies faites pendant le mode
   multi-Core ne restent pas figées.
 
-Preuves (PostgreSQL 18 jetable, deux `IdentityStore` dans **un seul processus**, noms d'hôte
+Preuves (PostgreSQL 19 jetable, deux `IdentityStore` dans **un seul processus**, noms d'hôte
 distincts, boucles de battement réelles ; build de test non optimisé) :
 `postgres_writes_and_revocations_of_one_core_reach_the_other` (édition et scan de catalogue,
 retrait d'un droit de bibliothèque, révocation de session, compte désactivé, révocation de Node,

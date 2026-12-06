@@ -42,7 +42,7 @@ Le projet privilégie la **lecture directe** et n'impose aucun transcodage vidé
 | **Suivi** | Reprise de lecture, progression par utilisateur, éléments vus/non vus et « Continuer à regarder » |
 | **Administration** | Comptes, groupes, droits par bibliothèque, clés API limitées au catalogue, tâches et scans planifiés |
 | **Authentification** | Comptes locaux et connexion OpenID Connect (OIDC), notamment avec Authentik |
-| **Stockage** | SQLite par défaut, PostgreSQL 18 externe en option pour un Core unique |
+| **Stockage** | SQLite par défaut, PostgreSQL 19 externe en option pour un Core unique |
 | **Sauvegardes** | Sauvegardes administratives planifiables, chiffrées et authentifiées (clé obligatoire, voir le [guide de mise à niveau](docs/UPGRADE_1.0.md)), restauration hors ligne |
 | **Distribution** | Mode autonome avec SQLite (recommandé en v1.0) ou mode distribué Core + Media Nodes en statut **expérimental / bêta (*ready for testing*)** |
 
@@ -52,7 +52,7 @@ Le projet privilégie la **lecture directe** et n'impose aucun transcodage vidé
 
 - **Backend :** Rust (édition 2024), Axum, Tokio, SQLx.
 - **Frontend :** Svelte 5, SvelteKit, TypeScript, Vite ; application compilée et servie par le Core.
-- **Base de données :** SQLite (mode WAL) ou PostgreSQL 18 externe.
+- **Base de données :** SQLite (mode WAL) ou PostgreSQL 19 externe.
 - **Médias :** `ffprobe` pour l'inspection des fichiers ; stratégie de lecture directe et de flux autorisés.
 - **Déploiement :** Docker / Docker Compose, avec images Linux multi-architecture `amd64` et `arm64` (Raspberry Pi, NAS ARM).
 
@@ -219,7 +219,7 @@ L'**index thématique complet** de la documentation (démarrer, architecture, m�
 | Installation Docker | [Guide Docker](docs/DEPLOYMENT_DOCKER.md) |
 | NAS Synology et distribution | [Guide Synology](docs/DEPLOYMENT_SYNOLOGY.md) |
 | Multi-Node et architecture | [Architecture](ARCHITECTURE.md) |
-| PostgreSQL 18 | [Configuration PostgreSQL](docs/POSTGRESQL.md) |
+| PostgreSQL 19 | [Configuration PostgreSQL](docs/POSTGRESQL.md) |
 | Authentification SSO | [OIDC](docs/OIDC.md) |
 | Formats et limites des médias | [Formats médias](docs/MEDIA_FORMATS.md) · [Compatibilité de lecture](docs/STREAMING_COMPATIBILITY.md) |
 | Administration et sauvegardes | [Console](docs/ADMIN_CONSOLE.md) · [Sauvegardes](docs/ADMIN_BACKUPS.md) |

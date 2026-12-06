@@ -424,7 +424,7 @@ async fn list(
     let db_available = state.source.is_some() || state.postgres_url.is_some();
     let (available, reason, archives) = if !db_available {
         let reason = if state.postgres_url.is_some() {
-            "PostgreSQL requires pg_dump 18 on the server."
+            "PostgreSQL requires pg_dump 19 on the server."
         } else {
             "Database is unavailable."
         };
@@ -795,7 +795,7 @@ async fn perform_backup(
             .await
             .map_err(|error| {
                 eprintln!("backup PostgreSQL snapshot failed: {error}");
-                BackupFailure::new(StatusCode::INTERNAL_SERVER_ERROR, "backup_postgres_snapshot_failed", "Le snapshot PostgreSQL a échoué. Vérifiez pg_dump 18 et la connexion du serveur dans les journaux.")
+                BackupFailure::new(StatusCode::INTERNAL_SERVER_ERROR, "backup_postgres_snapshot_failed", "Le snapshot PostgreSQL a échoué. Vérifiez pg_dump 19 et la connexion du serveur dans les journaux.")
             })?;
         "postgres"
     } else if let Some(source) = &state.source {
@@ -1403,10 +1403,10 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires a temporary PostgreSQL 18 server and MEDIA_TEST_POSTGRES_URL"]
+    #[ignore = "requires a temporary PostgreSQL 19 server and MEDIA_TEST_POSTGRES_URL"]
     async fn postgres_a_backup_on_one_core_makes_the_other_busy() {
         let connection = std::env::var("MEDIA_TEST_POSTGRES_URL")
-            .expect("set MEDIA_TEST_POSTGRES_URL to a disposable PostgreSQL 18 server");
+            .expect("set MEDIA_TEST_POSTGRES_URL to a disposable PostgreSQL 19 server");
         let pool = sqlx::PgPool::connect(&connection).await.unwrap();
         let schema = format!("backups_{}", uuid::Uuid::new_v4().simple());
         sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))

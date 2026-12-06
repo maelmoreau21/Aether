@@ -1,4 +1,4 @@
-//! Operator-run PostgreSQL 18 custom archives. Never migrates SQLite data.
+//! Operator-run PostgreSQL 19 custom archives. Never migrates SQLite data.
 use sqlx::{ConnectOptions, Connection, postgres::PgConnectOptions};
 use std::{fs::OpenOptions, path::Path, process::Stdio, str::FromStr};
 use tokio::process::Command;
@@ -13,7 +13,7 @@ pub enum PostgresBackupError {
     TargetExists,
     #[error("backup file operation failed")]
     Io,
-    #[error("PostgreSQL 18 client tools must be installed and available on PATH")]
+    #[error("PostgreSQL 19 client tools must be installed and available on PATH")]
     Client,
     #[error("PostgreSQL archive command failed; no connection details are logged")]
     Command,
@@ -132,7 +132,7 @@ async fn require_client(tool: &str) -> Result<(), PostgresBackupError> {
         .await
         .map_err(|_| PostgresBackupError::Client)?;
     if !output.status.success()
-        || !String::from_utf8_lossy(&output.stdout).contains("(PostgreSQL) 18.")
+        || !String::from_utf8_lossy(&output.stdout).contains("(PostgreSQL) 19.")
     {
         return Err(PostgresBackupError::Client);
     }

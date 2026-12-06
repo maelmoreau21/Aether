@@ -405,7 +405,7 @@ async fn aborted_publication_leaves_nothing_and_the_next_attempt_publishes_once(
 /// Two stores (two Cores) on one isolated PostgreSQL schema, in one process.
 async fn postgres_cores() -> (sqlx::PgPool, String, IdentityStore, IdentityStore) {
     let connection = std::env::var("MEDIA_TEST_POSTGRES_URL")
-        .expect("set MEDIA_TEST_POSTGRES_URL to a disposable PostgreSQL 18 server");
+        .expect("set MEDIA_TEST_POSTGRES_URL to a disposable PostgreSQL 19 server");
     let pool = sqlx::PgPool::connect(&connection).await.unwrap();
     let schema = format!("scan_fence_{}", uuid::Uuid::new_v4().simple());
     sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
@@ -433,7 +433,7 @@ async fn drop_schema(pool: sqlx::PgPool, schema: String, a: IdentityStore, b: Id
 /// Exit proof §6 row 5 (concurrency): the same completion received by two Cores publishes
 /// once; a stale attempt racing the current one publishes nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires a temporary PostgreSQL 18 server and MEDIA_TEST_POSTGRES_URL"]
+#[ignore = "requires a temporary PostgreSQL 19 server and MEDIA_TEST_POSTGRES_URL"]
 async fn postgres_two_cores_publish_one_library_exactly_once() {
     let (pool, schema, a, b) = postgres_cores().await;
     library(&a, "nas").await;
@@ -491,7 +491,7 @@ async fn postgres_two_cores_publish_one_library_exactly_once() {
 /// PostgreSQL connection (as the death of A's process would), then its future is dropped. Its
 /// lease expires and Core B's new attempt publishes the library once and completely.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires a temporary PostgreSQL 18 server and MEDIA_TEST_POSTGRES_URL"]
+#[ignore = "requires a temporary PostgreSQL 19 server and MEDIA_TEST_POSTGRES_URL"]
 async fn postgres_brutal_stop_mid_publication_then_the_other_core_publishes_once() {
     let (pool, schema, a, b) = postgres_cores().await;
     library(&a, "local").await;

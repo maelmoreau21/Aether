@@ -214,7 +214,7 @@ Résultats réellement obtenus et parcours restant :
 
 Les tests ciblés couvrent les calculs de pause/déplacement/répétition/vitesse et
 chargement, les pistes et leur origine, le même contrat HTTP sur SQLite et
-PostgreSQL 18 jetable, les permissions et restrictions parentales, l'isolation des
+PostgreSQL 19 jetable, les permissions et restrictions parentales, l'isolation des
 comptes, la déduplication, la clôture après expiration, la conservation et l'effacement.
 `statistics::aggregate` et `statistics::wrapped_tests` couvrent l'exclusion des
 sessions de moins de 60 s, le filtre d'année et les fuseaux (minuit du Nouvel An

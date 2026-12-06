@@ -115,13 +115,13 @@ effectivement exécutés ; la seule présence des tests ne clôture pas la couve
 
 Le 3 novembre, le parcours HTTP avec worker Wasm signé et réouverture SQLite
 a réussi (1/1), puis le runner PostgreSQL ciblé a réussi (1/1) avec deux pools
-et un conteneur PostgreSQL 18 jetable. Les récupérations réseau de sous-titres
+et un conteneur PostgreSQL 19 jetable. Les récupérations réseau de sous-titres
 étaient synthétiques ; ces résultats ne valident pas un accès OpenSubtitles réel.
 
 Le schéma est additif et idempotent sur SQLite/PostgreSQL. La présence des SQL
 équivalents ne constitue pas une validation PostgreSQL réelle. Le runner ciblé
 `pwsh -NoProfile -File scripts/test-postgres.ps1 -OnlySubtitles` crée une base
-PostgreSQL 18 jetable en tmpfs, un mot de passe aléatoire transmis par
+PostgreSQL 19 jetable en tmpfs, un mot de passe aléatoire transmis par
 environnement et un port lié seulement à la boucle locale, puis supprime
 uniquement son conteneur. Il ne vise aucune base existante. L'ajout d'une
 table ne modifie ni l'inventaire ni les originaux. Le principal risque produit

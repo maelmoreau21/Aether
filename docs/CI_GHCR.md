@@ -513,5 +513,5 @@ Actions/Packages. Les tentatives de lecture des trois manifests `:develop` ont
 pas un package absent d'un package privé. Leur présence/téléchargement et les
 réglages administratifs restent donc non confirmés.
 
-Le jalon CI ne clôture pas P2 : PostgreSQL 18, l'extension du contrat OIDC et
+Le jalon CI ne clôture pas P2 : PostgreSQL 19, l'extension du contrat OIDC et
 Traefik restent à implémenter et valider dans l'ordre demandé.

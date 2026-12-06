@@ -152,7 +152,7 @@ Règles de sécurité :
   demande une URL HLS autorisée par asset : voir [HLS.md](HLS.md).
 
 Vérifié par les tests unitaires `auth::` et par `tests/postgres.rs`, qui rejoue ce
-parcours à travers `secure_app` sur SQLite et sur PostgreSQL 18 (`--include-ignored`).
+parcours à travers `secure_app` sur SQLite et sur PostgreSQL 19 (`--include-ignored`).
 
 ## Plusieurs comptes sur un appareil partagé — 12 novembre 2026
 

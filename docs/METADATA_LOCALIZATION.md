@@ -155,7 +155,7 @@ sur 3 lettres.
 - Une correction manuelle sans `locale` s'applique à toutes les langues, y compris
   quand l'administrateur pensait corriger le titre français.
 - Épisodes TMDb : une requête saison par langue supplémentaire (borné).
-- Validé sur SQLite et PostgreSQL 18 (Docker). Non validé : fournisseurs réels,
+- Validé sur SQLite et PostgreSQL 19 (Docker). Non validé : fournisseurs réels,
   NAS, multi-Core réel (y compris la table de recherche). L'interface (Paramètres → Langues) propose `metadataLocale`.
 
 ## Tests

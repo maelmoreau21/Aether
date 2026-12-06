@@ -576,10 +576,10 @@ async fn another_core_with_a_stale_cache_follows_the_promotion() {
 /// owner, delivers it; the first request signed with the new key (to A) promotes it, and B
 /// refuses the old key at once. A rotation whose key is no longer pending is never delivered.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires a temporary PostgreSQL 18 server and MEDIA_TEST_POSTGRES_URL"]
+#[ignore = "requires a temporary PostgreSQL 19 server and MEDIA_TEST_POSTGRES_URL"]
 async fn postgres_rotation_emitted_by_another_core_is_promoted_on_first_use() {
     let connection = std::env::var("MEDIA_TEST_POSTGRES_URL")
-        .expect("set MEDIA_TEST_POSTGRES_URL to a disposable PostgreSQL 18 server");
+        .expect("set MEDIA_TEST_POSTGRES_URL to a disposable PostgreSQL 19 server");
     let pool = sqlx::PgPool::connect(&connection).await.unwrap();
     let schema = format!("node_rotation_{}", uuid::Uuid::new_v4().simple());
     sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))

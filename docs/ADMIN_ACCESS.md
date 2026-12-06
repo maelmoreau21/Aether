@@ -29,7 +29,7 @@ Contrôles ciblés : `cargo test -p aether-core --test admin_access` couvre les
 comptes bootstrap/locaux, les insertions sans identifiants locaux, les changements
 de rôle, les refus de modification des membres, ainsi que la réouverture d'une
 base avec groupes homonymes et permissions existantes. Un contrôle SQL sur une
-base PostgreSQL 18 jetable a également exécuté la migration deux fois et vérifié
+base PostgreSQL 19 jetable a également exécuté la migration deux fois et vérifié
 l'affectation ainsi que le retrait des droits après changement de rôle.
 
 ## API des groupes

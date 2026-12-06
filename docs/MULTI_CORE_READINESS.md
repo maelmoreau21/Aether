@@ -40,7 +40,7 @@ une limite de capacité multi-Core PostgreSQL.
 
 Le schéma PostgreSQL neuf fournit désormais les fonctions de compatibilité
 `unixepoch`, `instr`, `json_valid` et `json_extract` nécessaires aux parcours
-testés. Les contrats HTTP, OIDC et deux Nodes TCP passent sur PostgreSQL 18.
+testés. Les contrats HTTP, OIDC et deux Nodes TCP passent sur PostgreSQL 19.
 Deux processus Core ont aussi démarré sur la même base et le survivant a servi
 `/api/v1/config` après l'arrêt forcé de l'autre. Ces essais ne couvrent pas
 encore tous les parcours SQL ni les garanties de reprise sous charge.
@@ -72,7 +72,7 @@ les traitements, comptage des effets durables et distribution des temps de
 reprise, CPU et RSS. Le smoke test à deux Core ne mesure ni tâches en vol,
 ni reprise, ni absence de double effet.
 
-## Vérifications PostgreSQL 18 locales
+## Vérifications PostgreSQL 19 locales
 
 - `scripts/test-fresh-schema.py` et `scripts/test-fresh-postgres-schema.ps1` :
   création neuve du schéma unique sur SQLite et PostgreSQL.
@@ -140,7 +140,7 @@ bloqueurs listés plus haut. Deux pools PostgreSQL ne sont pas deux processus Co
 
 Tests ciblés préparés : SQLite avec deux pools, et
 `pwsh -NoProfile -File scripts/test-postgres.ps1 -OnlyExtensionRuns` pour une
-PostgreSQL 18 jetable et deux pools indépendants. Ils couvrent lease vivant,
+PostgreSQL 19 jetable et deux pools indépendants. Ils couvrent lease vivant,
 expiration, refus du jeton périmé, publication unique et conservation du résultat.
 La présence de ces tests ne signifie pas qu'ils ont été exécutés ; les résultats
 réels sont consignés dans la matrice de mission après passage.

@@ -1,4 +1,4 @@
-//! Opt-in proof with real PostgreSQL 18 dump/restore and encrypted (MDBK0003) Core state.
+//! Opt-in proof with real PostgreSQL 19 dump/restore and encrypted (MDBK0003) Core state.
 use aether_core::{
     admin_backups,
     auth::AuthState,
@@ -37,7 +37,7 @@ async fn request(
         .unwrap()
 }
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL 18 and matching pg_dump/pg_restore; scripts/test-admin-postgres.ps1"]
+#[ignore = "requires disposable PostgreSQL 19 and matching pg_dump/pg_restore; scripts/test-admin-postgres.ps1"]
 async fn remote_postgres_full_backup_restores_all_core_tables_and_configuration() {
     let url = zeroize::Zeroizing::new(
         std::env::var("MEDIA_TEST_POSTGRES_URL").expect("disposable PostgreSQL test URL required"),

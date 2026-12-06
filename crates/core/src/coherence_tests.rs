@@ -254,7 +254,7 @@ async fn open_core(url: &str) -> IdentityStore {
 /// An isolated schema on the test server: admin pool, schema name, URL selecting it.
 async fn postgres_schema(prefix: &str) -> (sqlx::PgPool, String, String) {
     let connection = std::env::var("MEDIA_TEST_POSTGRES_URL")
-        .expect("set MEDIA_TEST_POSTGRES_URL to a disposable PostgreSQL 18 server");
+        .expect("set MEDIA_TEST_POSTGRES_URL to a disposable PostgreSQL 19 server");
     let pool = sqlx::PgPool::connect(&connection).await.unwrap();
     let schema = format!("{prefix}_{}", uuid::Uuid::new_v4().simple());
     sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
@@ -519,7 +519,7 @@ async fn hot_path_cost(store: &IdentityStore) -> (Option<u64>, u64) {
 /// with `--features query-metrics` (process-wide counter: run with `--test-threads=1`), not one
 /// statement more per catalogue request than with another Core but its interval re-reads.
 #[tokio::test]
-#[ignore = "requires a temporary PostgreSQL 18 server and MEDIA_TEST_POSTGRES_URL"]
+#[ignore = "requires a temporary PostgreSQL 19 server and MEDIA_TEST_POSTGRES_URL"]
 async fn postgres_a_lone_core_adds_nothing_to_its_hot_path() {
     let (pool, schema, url) = postgres_schema("coherence_alone").await;
     let store = open_core(&url).await;
@@ -572,7 +572,7 @@ async fn postgres_a_lone_core_adds_nothing_to_its_hot_path() {
 
 /// Multi-Core mode: alone, a peer appears, the peer stops (row removed) or dies (silent).
 #[tokio::test]
-#[ignore = "requires a temporary PostgreSQL 18 server and MEDIA_TEST_POSTGRES_URL"]
+#[ignore = "requires a temporary PostgreSQL 19 server and MEDIA_TEST_POSTGRES_URL"]
 async fn postgres_multi_core_mode_follows_the_live_peers() {
     let cores = two_cores("coherence_mode").await;
     let (a, b) = (&cores.a, &cores.b);
@@ -599,7 +599,7 @@ async fn postgres_multi_core_mode_follows_the_live_peers() {
 /// written by Core A,
 /// reach Core B within their bound.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires a temporary PostgreSQL 18 server and MEDIA_TEST_POSTGRES_URL"]
+#[ignore = "requires a temporary PostgreSQL 19 server and MEDIA_TEST_POSTGRES_URL"]
 async fn postgres_writes_and_revocations_of_one_core_reach_the_other() {
     let cores = two_cores("coherence_reach").await;
     let (a, b) = (&cores.a, &cores.b);
@@ -753,7 +753,7 @@ fn percentiles(name: &str, mut samples: Vec<Duration>) -> Duration {
 /// millisecond. `COHERENCE_ITERATIONS` (default 100) per kind; Node revocation and telemetry,
 /// bounded by the registry re-read interval, run `COHERENCE_ITERATIONS / 4` times.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires a temporary PostgreSQL 18 server and MEDIA_TEST_POSTGRES_URL"]
+#[ignore = "requires a temporary PostgreSQL 19 server and MEDIA_TEST_POSTGRES_URL"]
 async fn postgres_cross_core_propagation_latency() {
     let iterations: usize = std::env::var("COHERENCE_ITERATIONS")
         .ok()

@@ -11,7 +11,7 @@ New-Item -ItemType Directory -Path $testStage | Out-Null
 try {
     $env:POSTGRES_PASSWORD = [Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N')
     $testPassword = $env:POSTGRES_PASSWORD
-    $testContainerId = (& docker run -d --name ('media-admin-pg-' + [Guid]::NewGuid().ToString('N')) --tmpfs /var/lib/postgresql -e POSTGRES_PASSWORD -e POSTGRES_DB=media_test -p '127.0.0.1::5432' postgres:18-alpine).Trim()
+    $testContainerId = (& docker run -d --name ('media-admin-pg-' + [Guid]::NewGuid().ToString('N')) --tmpfs /var/lib/postgresql -e POSTGRES_PASSWORD -e POSTGRES_DB=media_test -p '127.0.0.1::5432' postgres:19-alpine).Trim()
     if ($LASTEXITCODE -ne 0 -or $testContainerId -notmatch '^[a-f0-9]{64}$') { throw 'Disposable PostgreSQL startup failed.' }
     for ($i = 0; $i -lt 100; $i++) {
         & docker exec $testContainerId pg_isready -h 127.0.0.1 -U postgres -d media_test *> $null
@@ -45,7 +45,7 @@ fn main(){
     $env:PATH = $testStage + [IO.Path]::PathSeparator + $env:PATH
     & cargo test --locked -p aether-core --test admin_postgres -- --ignored --test-threads=1
     if ($LASTEXITCODE -ne 0) { throw 'Full PostgreSQL backup/restore validation failed.' }
-    Write-Host 'Real PostgreSQL 18 full unencrypted backup and restore passed.'
+    Write-Host 'Real PostgreSQL 19 full unencrypted backup and restore passed.'
 } finally {
     $env:PATH = $savedPath
     $env:POSTGRES_PASSWORD = $savedPgPassword

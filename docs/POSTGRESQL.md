@@ -1,10 +1,10 @@
-# PostgreSQL 18 facultatif
+# PostgreSQL 19 facultatif
 
 SQLite reste le moteur par défaut en standalone et en distribué. Un Core unique
-peut utiliser un PostgreSQL 18 externe ; aucun conteneur de base n'est ajouté aux
+peut utiliser un PostgreSQL 19 externe ; aucun conteneur de base n'est ajouté aux
 Compose de déploiement. Les Media Nodes ne se connectent jamais à cette base.
 
-Les champs de temps Unix du schéma initial PostgreSQL utilisent `bigint` pour représenter les dates au-delà de 2038. Ce changement concerne uniquement les bases vierges ; aucune migration des bases existantes n'est fournie. `scripts/test-fresh-schema.py` et `scripts/test-fresh-postgres-schema.ps1` ont été exécutés avec des dates supérieures à 2³¹. Le parcours `scripts/test-admin-postgres.ps1` a réussi sur un conteneur PostgreSQL 18 jetable : sauvegarde complète non chiffrée et restauration dans une autre base. Il ne prouve pas un déploiement NAS ou une restauration PostgreSQL des fichiers assets.
+Les champs de temps Unix du schéma initial PostgreSQL utilisent `bigint` pour représenter les dates au-delà de 2038. Ce changement concerne uniquement les bases vierges ; aucune migration des bases existantes n'est fournie. `scripts/test-fresh-schema.py` et `scripts/test-fresh-postgres-schema.ps1` ont été exécutés avec des dates supérieures à 2³¹. Le parcours `scripts/test-admin-postgres.ps1` a réussi sur un conteneur PostgreSQL 19 jetable : sauvegarde complète non chiffrée et restauration dans une autre base. Il ne prouve pas un déploiement NAS ou une restauration PostgreSQL des fichiers assets.
 
 ## Configuration
 
@@ -55,7 +55,7 @@ Leur résolution interne est limitée à `pg_catalog`.
 ## Sauvegarde et restauration
 
 SQLite conserve ses snapshots WAL cohérents `VACUUM INTO` et sa restauration
-existante. PostgreSQL utilise les clients **PostgreSQL 18** `pg_dump` et
+existante. PostgreSQL utilise les clients **PostgreSQL 19** `pg_dump` et
 `pg_restore`, installés par l'opérateur sur la machine exécutant les commandes :
 
 ```powershell
@@ -86,7 +86,7 @@ Après génération des fixtures synthétiques AV1/Opus et installation de ffpro
 ./scripts/test-postgres.ps1
 ```
 
-Le script crée une instance PostgreSQL 18 temporaire en RAM, sur un port loopback
+Le script crée une instance PostgreSQL 19 temporaire en RAM, sur un port loopback
 aléatoire, avec un mot de passe aléatoire. Il exécute les contrats HTTP/catalogue,
 OIDC et multi-Node, puis supprime uniquement son propre conteneur.
 `scripts/test-fresh-schema.py` vérifie la section SQLite et

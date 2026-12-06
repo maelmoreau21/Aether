@@ -4,7 +4,7 @@ La console crée, liste et télécharge des archives `.media-backup` **chiffrée
 
 Le format et ses limites sont décrits dans [BACKUP_BUNDLE.md](BACKUP_BUNDLE.md). Réserver le volume d'archives à l'opérateur et conserver la clé séparément des archives ; l'authentification AEAD détecte toute modification hostile d'une archive `MDBK0003`.
 
-SQLite utilise le snapshot WAL cohérent existant, avec contrôle intégrité/tables. PostgreSQL utilise le `pg_dump` 18 existant, avec l'URL de la connexion SQLx réelle, y compris base distante. `pg_dump` 18 doit être installé dans l'environnement du Core ; une absence/erreur échoue explicitement. Ce support de code ne prouve pas une restauration distante réelle.
+SQLite utilise le snapshot WAL cohérent existant, avec contrôle intégrité/tables. PostgreSQL utilise le `pg_dump` 19 existant, avec l'URL de la connexion SQLx réelle, y compris base distante. `pg_dump` 19 doit être installé dans l'environnement du Core ; une absence/erreur échoue explicitement. Ce support de code ne prouve pas une restauration distante réelle.
 
 L'archive regroupe configuration et base avec le format versionné de `backup_bundle`. La création passe par un fichier de base temporaire dans le dossier privé, effacé à la fin/annulation. Aucun fichier temporaire n'est listé. Un arrêt brutal peut laisser un temporaire à nettoyer par l'opérateur. Les médias, montages Docker, configuration du proxy et binaires externes doivent être conservés séparément. Les certificats TLS explicitement pris en charge sont inclus ; les autres fichiers externes ne le sont pas. L'archive conserve les variables de chemin configurées. Ne pas annoncer une copie intégrale de l'hôte.
 

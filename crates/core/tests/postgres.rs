@@ -1,4 +1,4 @@
-//! The same HTTP/storage contract is exercised against SQLite and an isolated PostgreSQL 18 schema.
+//! The same HTTP/storage contract is exercised against SQLite and an isolated PostgreSQL 19 schema.
 //! PostgreSQL: MEDIA_TEST_POSTGRES_URL=... cargo test -p aether-core --test postgres -- --ignored
 use aether_core::{
     auth::AuthState,
@@ -767,11 +767,11 @@ async fn sqlite_http_contract_and_reopen() {
     .await;
 }
 #[tokio::test]
-#[ignore = "requires a temporary PostgreSQL 18 server and MEDIA_TEST_POSTGRES_URL"]
-async fn postgres18_http_contract_and_reopen() {
+#[ignore = "requires a temporary PostgreSQL 19 server and MEDIA_TEST_POSTGRES_URL"]
+async fn postgres19_http_contract_and_reopen() {
     let connection = Zeroizing::new(
         std::env::var("MEDIA_TEST_POSTGRES_URL")
-            .expect("set MEDIA_TEST_POSTGRES_URL to a disposable PostgreSQL 18 server"),
+            .expect("set MEDIA_TEST_POSTGRES_URL to a disposable PostgreSQL 19 server"),
     );
     let pool = sqlx::PgPool::connect(&connection).await.unwrap();
     let version: String = sqlx::query_scalar("SHOW server_version_num")
@@ -779,8 +779,8 @@ async fn postgres18_http_contract_and_reopen() {
         .await
         .unwrap();
     assert!(
-        (180000..190000).contains(&version.parse::<i32>().unwrap()),
-        "PostgreSQL 18 required"
+        (190000..200000).contains(&version.parse::<i32>().unwrap()),
+        "PostgreSQL 19 required"
     );
     let schema = format!("contract_{}", uuid::Uuid::new_v4().simple());
     sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
@@ -812,13 +812,13 @@ async fn postgres18_http_contract_and_reopen() {
 }
 
 #[tokio::test]
-#[ignore = "requires a temporary PostgreSQL 18 server and MEDIA_TEST_POSTGRES_URL"]
-async fn postgres18_v1_to_v2_migration_preserves_data_and_is_idempotent() {
+#[ignore = "requires a temporary PostgreSQL 19 server and MEDIA_TEST_POSTGRES_URL"]
+async fn postgres19_v1_to_v2_migration_preserves_data_and_is_idempotent() {
     use sqlx::Connection;
 
     let connection = Zeroizing::new(
         std::env::var("MEDIA_TEST_POSTGRES_URL")
-            .expect("set MEDIA_TEST_POSTGRES_URL to a disposable PostgreSQL 18 server"),
+            .expect("set MEDIA_TEST_POSTGRES_URL to a disposable PostgreSQL 19 server"),
     );
     let pool = sqlx::PgPool::connect(&connection).await.unwrap();
     let schema = format!("mig_{}", uuid::Uuid::new_v4().simple());

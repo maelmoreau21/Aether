@@ -600,10 +600,10 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires a temporary PostgreSQL 18 server and MEDIA_TEST_POSTGRES_URL"]
+    #[ignore = "requires a temporary PostgreSQL 19 server and MEDIA_TEST_POSTGRES_URL"]
     async fn postgres_second_core_never_reclaims_a_live_cores_work() {
         let connection = std::env::var("MEDIA_TEST_POSTGRES_URL")
-            .expect("set MEDIA_TEST_POSTGRES_URL to a disposable PostgreSQL 18 server");
+            .expect("set MEDIA_TEST_POSTGRES_URL to a disposable PostgreSQL 19 server");
         let pool = sqlx::PgPool::connect(&connection).await.unwrap();
         let schema = format!("core_instances_{}", uuid::Uuid::new_v4().simple());
         sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))

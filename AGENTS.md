@@ -40,6 +40,7 @@ Lire les documents par domaine, et non en bloc :
 - Priorité média : AV1 vidéo et Opus audio, dans MKV/MP4 et avec plusieurs pistes. Distinguer présence d'un codec, compatibilité du conteneur et **décodage réellement observé**. Aucun transcodage vidéo obligatoire.
 - Conserver la distinction œuvre / édition / version / source / asset / piste et leurs identifiants persistants ; préserver les contrats JSON, SQL, HTTP Range/206/416 et protocoles Node lors d'un refactoring.
 - Ne jamais inscrire de clés, tokens, données privées ou secrets dans le dépôt, les logs ou les captures.
+- Cryptographie post-quantique : toute nouvelle cryptographie est post-quantique ou hybride (échange de clés classique + ML-KEM, signatures classique + ML-DSA) ; secrets symétriques et jetons d'au moins 256 bits ; aucun nouvel usage d'échange de clés ou de signature purement classique là où Aether contrôle les deux extrémités. État et travaux : docs/ROADMAP.md, phase 1.
 
 ## 4. Qualité et méthode
 

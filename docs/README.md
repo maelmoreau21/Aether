@@ -7,6 +7,7 @@ Point d'entrée thématique de `docs/`. Les documents datés peuvent décrire un
 | Document | Rôle |
 | --- | --- |
 | [`../AGENTS.md`](../AGENTS.md) | Invariants et méthode de contribution des agents ; pas de mission par défaut |
+| [`ROADMAP.md`](ROADMAP.md) | Feuille de route vers une version aboutie (6 décembre 2026), dont la cryptographie post-quantique |
 | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) | Composants et frontières |
 | [`archive/MEMORY_2026-11-03.md`](archive/MEMORY_2026-11-03.md) | Archive historique des décisions |
 | [`archive/SPECIFICATION.md`](archive/SPECIFICATION.md) | Périmètre historique du premier démonstrateur P0/P1 |

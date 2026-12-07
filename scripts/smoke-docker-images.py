@@ -144,7 +144,7 @@ def main():
                 if role != "core":
                     result["ffmpeg"] = command(["docker", "run", "--rm", "--network", "none", "--platform", platform, "--entrypoint", "ffmpeg", image, "-version"]).splitlines()[0]
                     result["ffprobe"] = command(["docker", "run", "--rm", "--network", "none", "--platform", platform, "--entrypoint", "ffprobe", image, "-version"]).splitlines()[0]
-                    if "9.0.2" not in result["ffmpeg"] or "9.0.2" not in result["ffprobe"]:
+                    if "9.1" not in result["ffmpeg"] or "9.1" not in result["ffprobe"]:
                         raise ValueError("Embedded FFmpeg version mismatch")
                     encoders = command(["docker", "run", "--rm", "--network", "none", "--platform", platform, "--entrypoint", "ffmpeg", image, "-hide_banner", "-encoders"])
                     if "libwebp" not in encoders:

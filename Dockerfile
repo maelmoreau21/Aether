@@ -140,7 +140,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
         target/release/media-recover \
         target/release/media-extension-worker
 
-# FFmpeg/ffprobe 9.0.2: same verified source as CI. Packet copy by default, plus the
+# FFmpeg/ffprobe 9.1: same verified source as CI. Packet copy by default, plus the
 # optional fallback transcoding encoders (x264, NVENC, VAAPI) and filters.
 FROM debian:trixie-slim AS probe-runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \

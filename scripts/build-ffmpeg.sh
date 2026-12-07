@@ -1,8 +1,8 @@
 #!/bin/sh
 # Shared, reproducible FFmpeg release for CI fixtures and Docker media runtimes.
 set -eu
-version=9.0.2
-sha256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
+version=9.1
+sha256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 prefix=${1:?absolute installation prefix required}
 profile=${2:-runtime}
 case "$prefix" in /*) ;; *) exit 2 ;; esac

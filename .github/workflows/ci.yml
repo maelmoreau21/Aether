@@ -163,7 +163,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: tests/fixtures/generated
-          key: fixtures-p0-full-v2-ffmpeg-9.0.2-${{ hashFiles('scripts/build-ffmpeg.sh', 'scripts/generate-fixtures.ps1', 'scripts/prepare-language-remux.ps1', 'scripts/generate-representative-fixtures.py', 'scripts/prepare-mse.py', 'scripts/prepare-dash.py', 'scripts/prepare-p1.py', 'scripts/validate-prepared-fixtures.py') }}
+          key: fixtures-p0-full-v2-ffmpeg-9.1-${{ hashFiles('scripts/build-ffmpeg.sh', 'scripts/generate-fixtures.ps1', 'scripts/prepare-language-remux.ps1', 'scripts/generate-representative-fixtures.py', 'scripts/prepare-mse.py', 'scripts/prepare-dash.py', 'scripts/prepare-p1.py', 'scripts/validate-prepared-fixtures.py') }}
 
       - name: Installer FFmpeg (requis par les tests unitaires et intégration media-node)
         uses: ./.github/actions/setup-ffmpeg
@@ -262,7 +262,11 @@ jobs:
           sudo apt-get install -y postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y postgresql-client-19
-          pg_dump --version
+          # Le runner embarque déjà PostgreSQL 18 : pg_wrapper choisirait
+          # pg_dump 18. On place explicitement les clients 19 en tête du PATH.
+          export PATH="/usr/lib/postgresql/19/bin:$PATH"
+          pg_dump --version | grep -E ' 19(\.|$)'
+          pg_restore --version | grep -E ' 19(\.|$)'
           cargo test --locked --all-features -p aether-core --test admin_postgres -- --ignored --test-threads=1
 
       - name: Conserver les temps de compilation Cargo
@@ -457,7 +461,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: tests/fixtures/generated
-          key: fixtures-p1-browser-v2-ffmpeg-9.0.2-${{ hashFiles('scripts/build-ffmpeg.sh', 'scripts/generate-fixtures.ps1', 'scripts/prepare-language-remux.ps1', 'scripts/generate-representative-fixtures.py', 'scripts/generate-dual-opus-fixture.py', 'scripts/prepare-p1.py') }}
+          key: fixtures-p1-browser-v2-ffmpeg-9.1-${{ hashFiles('scripts/build-ffmpeg.sh', 'scripts/generate-fixtures.ps1', 'scripts/prepare-language-remux.ps1', 'scripts/generate-representative-fixtures.py', 'scripts/generate-dual-opus-fixture.py', 'scripts/prepare-p1.py') }}
 
       - name: Générer les fixtures synthétiques P0 (MKV / MP4 AV1+Opus)
         if: steps.cache-fixtures.outputs.cache-hit != 'true'
@@ -591,8 +595,8 @@ jobs:
           set -euo pipefail
           # Same checks, but each failure says what it found (annotations are public).
           docker run --rm --entrypoint sh media-ci:runtime-node -ec '
-            ffprobe -version | head -n 1 | grep -F "ffprobe version 9.0.2"
-            ffmpeg -version | head -n 1 | grep -F "ffmpeg version 9.0.2"
+            ffprobe -version | head -n 1 | grep -F "ffprobe version 9.1"
+            ffmpeg -version | head -n 1 | grep -F "ffmpeg version 9.1"
             found=$(find /usr/lib -name "libav*.so*" -print | tr "\n" " ")
             if [ -n "$found" ]; then
               echo "::error::runtime-node contains libav* libraries: $found"
@@ -610,7 +614,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: tests/fixtures/generated
-          key: fixtures-p0-full-v2-ffmpeg-9.0.2-${{ hashFiles('scripts/build-ffmpeg.sh', 'scripts/generate-fixtures.ps1', 'scripts/prepare-language-remux.ps1', 'scripts/generate-representative-fixtures.py', 'scripts/prepare-mse.py', 'scripts/prepare-dash.py', 'scripts/prepare-p1.py', 'scripts/validate-prepared-fixtures.py') }}
+          key: fixtures-p0-full-v2-ffmpeg-9.1-${{ hashFiles('scripts/build-ffmpeg.sh', 'scripts/generate-fixtures.ps1', 'scripts/prepare-language-remux.ps1', 'scripts/generate-representative-fixtures.py', 'scripts/prepare-mse.py', 'scripts/prepare-dash.py', 'scripts/prepare-p1.py', 'scripts/validate-prepared-fixtures.py') }}
       - name: Préparer un générateur seulement si les fixtures ne sont pas en cache
         if: steps.image-fixtures.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-ffmpeg

@@ -33,7 +33,7 @@ ou seulement atteignable ainsi, sous-titre image à incruster, ou conversion HDR
 
 Vérifié le 9 novembre 2026 : 13 tests unitaires Rust (grammaire, plan d'encodeur, arguments,
 configuration, contrôles du Core), 256 tests web du lecteur et la construction réelle de l'étape
-FFmpeg 9.0.2 de l'image (libx264, AAC, NVENC, VAAPI, zscale, tonemap, overlay, muxer `sup`
+FFmpeg 9.1 de l'image (libx264, AAC, NVENC, VAAPI, zscale, tonemap, overlay, muxer `sup`
 contrôlés à la construction). Avec ce FFmpeg, un MKV HEVC 10 bits HDR10 + AC3 5.1 synthétique
 a été transcodé en H.264 480p BT.709 + AAC 5.1 normalisé, en 720p mode nuit stéréo, et en HEVC
 copié + AAC (test ignoré `transcodes_a_real_file_to_fragmented_mp4`, variable
@@ -97,7 +97,7 @@ via HTTP local Axum, **sans append MSE, Video.js, Shaka ou transcodage**.
 
 Même vidéo synthétique dans tous les cas : AV1 Main, `av01.0.00M.08`, 8 bits,
 YUV420p, 320×180, 24 fps, 8 secondes ; deux pistes Opus mono 48 kHz FR/EN.
-FFmpeg/ffprobe 9.0.2. Les remuxes conservent chaque paquet vidéo et audio
+FFmpeg/ffprobe 9.1. Les remuxes conservent chaque paquet vidéo et audio
 (SHA-256 comparés par piste), et les quatre fichiers sont décodables hors navigateur.
 
 | Source réelle | Chrome natif headless | Pause / seek 4 s / reprise / fin | Audio PCM / pixels | Edge | Firefox | Safari |

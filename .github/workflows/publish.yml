@@ -145,8 +145,8 @@ jobs:
             fi
             if [ "$target" = "runtime-node" ]; then
               docker run --rm --entrypoint sh "$target_ref" -ec '
-                ffprobe -version | head -n 1 | grep -F "ffprobe version 9.0.2"
-                ffmpeg -version | head -n 1 | grep -F "ffmpeg version 9.0.2"
+                ffprobe -version | head -n 1 | grep -F "ffprobe version 9.1"
+                ffmpeg -version | head -n 1 | grep -F "ffmpeg version 9.1"
                 test -z "$(find /usr/lib -name "libav*.so*" -print -quit)"
               '
               test "$(docker inspect --format '{{.Size}}' "$target_ref")" -lt 200000000

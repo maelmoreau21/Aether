@@ -101,7 +101,8 @@ pub(super) fn provider_cache_context(
 ) -> Result<Value, serde_json::Error> {
     static KEY: std::sync::OnceLock<ring::hmac::Key> = std::sync::OnceLock::new();
     let key = KEY.get_or_init(|| {
-        ring::hmac::Key::new(ring::hmac::HMAC_SHA256, uuid::Uuid::new_v4().as_bytes())
+        ring::hmac::Key::generate(ring::hmac::HMAC_SHA256, &ring::rand::SystemRandom::new())
+            .expect("operating-system random generator unavailable")
     });
     let tag = ring::hmac::sign(key, &serde_json::to_vec(config)?);
     Ok(

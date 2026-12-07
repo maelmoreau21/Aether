@@ -98,7 +98,7 @@ sudo chown -R 10001:10001 \
   /volume1/docker/aether-node
 ```
 
-Créez un fichier `.env` avec le secret d'appairage aléatoire (`openssl rand -hex 24`) :
+Créez un fichier `.env` avec le secret d'appairage aléatoire (`openssl rand -hex 32`) :
 
 ```dotenv
 MEDIA_PUBLIC_URL=http://127.0.0.1:3000
@@ -110,7 +110,7 @@ MEDIA_SERIES_DIR=/volume1/video/Series
 MEDIA_NODE_NAME=Node Principal Synology
 MEDIA_NODE_PORT=4101
 MEDIA_NODE_PUBLIC_URL=http://127.0.0.1:4101
-MEDIA_NODE_PAIRING_TOKEN=remplacer_par_secret_aleatoire_hex_48_caracteres
+MEDIA_NODE_PAIRING_TOKEN=remplacer_par_secret_aleatoire_hex_64_caracteres
 ```
 
 ### 3.2 Démarrage des conteneurs et bootstrap administrateur
@@ -201,7 +201,8 @@ unset node_secret
 
 Ne pas activer `set -x`. Régler ensuite les deux chemins médias et l'origine publique
 dans ce fichier privé. Le Compose exige le secret, le Node refuse un secret non
-hexadécimal ou trop court (< 24 octets).
+hexadécimal ou trop court (< 24 octets) et signale par un avertissement un secret
+de moins de 32 octets.
 
 ```sh
 docker compose -f compose.distributed.yaml up -d

@@ -79,7 +79,8 @@ jamais la partie classique tant que les implémentations post-quantiques sont je
 
 ### Travaux
 
-- [ ] **1.1 Audit** : longueur de toutes les clés, jetons et sels ; aucun secret symétrique < 256 bits.
+- [x] **1.1 Audit** : longueur de toutes les clés, jetons et sels ; aucun secret symétrique < 256 bits.
+      Fait le 7 décembre 2026 (branche `claude/pq-1.1-secret-lengths`), bilan ci-dessous.
 - [ ] **1.2 TLS hybride côté Aether** : un seul fournisseur crypto (aws-lc-rs) dans le Core, le Node
       et `crates/client`, `X25519MLKEM768` en premier choix ; test qui échoue si le groupe négocié
       n'est pas hybride face à un serveur qui le propose.
@@ -93,6 +94,30 @@ jamais la partie classique tant que les implémentations post-quantiques sont je
 - [ ] **1.7 Documentation** : section post-quantique dans [`SECURITY.md`](SECURITY.md), avec ce qui
       est garanti par Aether et ce qui dépend de tiers (fournisseur OIDC, authentificateurs,
       proxy, serveurs externes, PKI).
+
+### Bilan de l'audit 1.1 (7 décembre 2026)
+
+Corrigé : `random_secret_hex` (`crates/shared`) et `random_token` (Core) concaténaient deux
+UUIDv4, soit 244 bits aléatoires seulement (6 bits fixes par UUID). Ils tirent désormais 32 octets
+du générateur du système (même format : 64 caractères hexadécimaux, aucun changement de contrat).
+Cela couvre les sessions, clés d'API, jetons OIDC (`state`, `nonce`, PKCE), Quick Connect, défis
+MFA, jeton d'initialisation du premier administrateur, moitiés de secret et secrets
+Core ↔ Node (rotation comprise) et jetons d'enrôlement `mnet_`. La clé HMAC du cache des réglages
+d'extensions venait d'un seul UUID (122 bits) : elle est maintenant générée sur 256 bits. Test :
+`random_secrets_carry_256_random_bits` (`crates/shared/src/protocol.rs`).
+
+| Secret | Taille | Verdict |
+| --- | --- | --- |
+| Clé de sauvegarde, sel, clé dérivée HKDF | 32 octets chacun | Conforme |
+| Défis WebAuthn, vérificateur PKCE des applications (`crates/client`) | 32 octets | Conforme |
+| Secret Core ↔ Node dérivé (HMAC-SHA256) | 256 bits | Conforme ; sa force dépend aussi du secret d'appairage ci-dessous |
+| Secret d'appairage Node `MEDIA_NODE_PAIRING_TOKEN` (choisi par l'administrateur) | ≥ 24 octets exigés | 24 à 31 octets encore acceptés pour ne pas bloquer les Nodes déjà appairés, avec avertissement au démarrage ; la documentation demande désormais `openssl rand -hex 32`. Refus sous 32 octets à décider pour une version annoncée |
+| `MEDIA_BOOTSTRAP_TOKEN` fourni par l'administrateur | non borné | Usage unique, limité en débit ; la valeur générée par défaut fait 256 bits |
+| Secret de webhook sortant (choisi par l'administrateur) | ≥ 32 caractères | Secret partagé avec un tiers, laissé à l'administrateur |
+| Nonces anti-rejeu Core ↔ Node (`random_nonce_hex`), jetons de bail et de verrou | 122 bits (UUIDv4) | Unicité seulement, pas un secret : conforme |
+| Codes de secours MFA (56 bits), code Quick Connect (8 caractères hex) | courts | Saisis à la main, à usage unique, expirants et limités en débit : la recherche est en ligne, Grover ne s'applique pas. Conservés |
+| Secret TOTP | 20 octets | Format RFC 6238 imposé par les applications d'authentification |
+| Coffre hors ligne du navigateur | AES-GCM 256, PBKDF2-SHA256 310 000 itérations, sel 16 octets | Conforme (le sel n'est pas un secret) |
 
 **Limite honnête :** Aether peut rendre post-quantique tout ce qu'il contrôle des deux côtés
 (Core, Node, applications, extensions, sauvegardes). Il ne peut pas l'imposer aux tiers : il

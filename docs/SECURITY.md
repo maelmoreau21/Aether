@@ -196,6 +196,19 @@ autorisée dans un réseau déclaré fiable. Les URL publiques porteuses de capa
 refusent HTTP hors loopback. Aucun suivi de redirection ; DNS contrôlé puis
 connexion à l'adresse contrôlée. Les réseaux physiques/DSM restent à tester.
 
+Depuis le 7 décembre 2026 (roadmap 1.3), les connexions HTTPS internes dans les deux
+sens, Node → Core et Core → Node (`crates/node/src/transport.rs`, réutilisé par
+`crates/core/src/nodes/`), passent par rustls avec le seul fournisseur aws-lc-rs, en TLS 1.2 ou 1.3, au lieu
+d'OpenSSL système. Le groupe hybride post-quantique `X25519MLKEM768` (ML-KEM-768,
+FIPS 203) est proposé en premier ; un serveur qui le prend en charge le négocie
+(test `node_to_core_tls_negotiates_the_hybrid_post_quantum_group`), un proxy
+seulement classique reste joignable en X25519. L'hybride n'est donc effectif que si
+le proxy HTTPS placé devant le Core ou le Node le propose aussi. Racines de confiance : magasin
+système plus tous les certificats PEM de `MEDIA_INTERNAL_CA_FILE` (une valeur vide
+vaut absence) ; ces racines sont lues à la première connexion HTTPS, un changement
+de CA demande donc un redémarrage du Node ou du Core. Le protocole Node, ses signatures et ses
+en-têtes sont inchangés.
+
 Le MAC de contrôle lie désormais les octets des réponses JSON. Le relais lie ses
 métadonnées par signature et ses octets par TLS sur les liens non fiables. Ne pas
 confondre cela avec un MAC de contenu indépendant du transport sur un bridge HTTP.

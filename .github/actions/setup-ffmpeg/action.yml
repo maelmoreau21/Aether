@@ -27,11 +27,9 @@ runs:
           echo 'Cached FFmpeg is executable; no apt installation needed.'
         else
           # Shared codec libraries are not part of the binary cache. Restore
-          # only their runtime packages if this runner does not provide them.
+          # the runtime dependencies FFmpeg 9.1 was linked against.
           sudo apt-get update
-          mapfile -t codecs < <(apt-cache pkgnames | grep -E '^lib(aom[0-9]+|opus0|x264-[0-9]+|x265-[0-9]+|webp[0-9]+|webpmux[0-9]+)$' | sort -u)
-          test "${#codecs[@]}" -ge 4
-          sudo apt-get install -y --no-install-recommends "${codecs[@]}"
+          sudo apt-get install -y --no-install-recommends libaom-dev libopus-dev libx264-dev libx265-dev libwebp-dev
         fi
     - name: Build FFmpeg 9.1
       if: steps.ffmpeg.outputs.cache-hit != 'true'

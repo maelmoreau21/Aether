@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 media-contracts = { path = "../shared" }
 axum = "0.8.9"
+base64 = "0.23.1"
 bytes = "1"
 http = "1"
 http-body = "1"

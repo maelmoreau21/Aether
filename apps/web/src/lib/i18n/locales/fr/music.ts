@@ -39,6 +39,4 @@ export const music = {
   play_the_music: 'Lire la musique',
   pause_the_music: 'Mettre la musique en pause',
   up_next_label: 'À suivre',
-  no_album_on_page: 'Aucun album renseigné sur cette page. Retrouvez ces titres dans Morceaux.',
-  no_artist_on_page: 'Aucun artiste renseigné sur cette page. Retrouvez ces titres dans Morceaux.',
 } as const;

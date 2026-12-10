@@ -1,15 +1,20 @@
 <script lang="ts">
   import {onMount} from 'svelte';
   import {get} from 'svelte/store';
-  import {musicQueue,nextMusic,removeMusic,shuffleMusic,clearMusic} from './queue';
+  import {musicQueue,nextMusic,removeMusic,moveMusic,shuffleMusic,clearMusic} from './queue';
   import {parseLyrics,type LyricLine} from './lyrics';
   import {onSessionGenerationChange} from '../auth/session';
   import {PlaybackCollector} from '../statistics/collector';
+  import {imagePreviewUrl} from '../catalog/image-url';
   import Icon from '../ui/Icon.svelte';
   import MusicArtwork from './MusicArtwork.svelte';
   import ReportButton from '../applications/ReportButton.svelte';
   import { t } from '../i18n';
-  let audio:HTMLAudioElement;let position=$state(0);let duration=$state(0);let paused=$state(true);let error=$state('');let panel=$state<'queue'|'lyrics'|null>(null);let lyrics=$state<LyricLine[]>([]);let lyricsLoading=$state(false);let volume=$state(1);
+  const VOLUME_KEY='aether.music.volume';
+  function loadVolume(){if(typeof localStorage==='undefined')return 1;const raw=Number(localStorage.getItem(VOLUME_KEY));return Number.isFinite(raw)&&raw>=0&&raw<=1?raw:1;}
+  function setVolume(next:number){volume=Math.max(0,Math.min(1,next));if(audio)audio.volume=volume;if(typeof localStorage!=='undefined'){try{localStorage.setItem(VOLUME_KEY,String(volume));}catch{/* Ignore storage errors. */}}}
+  function cycleRepeat(){musicQueue.update(q=>({...q,repeat:q.repeat==='off'?'all':q.repeat==='all'?'one':'off'}));}
+  let audio:HTMLAudioElement;let preloadAudio:HTMLAudioElement;let position=$state(0);let duration=$state(0);let paused=$state(true);let error=$state('');let panel=$state<'queue'|'lyrics'|null>(null);let lyrics=$state<LyricLine[]>([]);let lyricsLoading=$state(false);let volume=$state(loadVolume());
   const current=$derived($musicQueue.tracks[$musicQueue.index]);
   let collector:PlaybackCollector|undefined;
   function beginStatistics(track=current){
@@ -49,8 +54,10 @@
         void fetch(`/api/v1/music/tracks/${encodeURIComponent(track.id)}/lyrics`,{signal:controller.signal,cache:'no-store'}).then(async response=>{
           if(!response.ok)throw new Error();const data=await response.json();if(epoch===generation)lyrics=parseLyrics(data.text);
         }).catch(()=>{}).finally(()=>{clearTimeout(timeout);if(epoch===generation)lyricsLoading=false;});
-        audio.src=`/api/v1/music/tracks/${encodeURIComponent(track.id)}/content`;audio.load();
-        if('mediaSession' in navigator){navigator.mediaSession.metadata=new MediaMetadata({title:track.title,artist:track.artist,album:track.album});}
+        audio.src=`/api/v1/music/tracks/${encodeURIComponent(track.id)}/content`;audio.volume=volume;audio.load();
+        const upcoming=q.tracks[q.index+1]??(q.repeat==='all'&&q.tracks.length>1?q.tracks[0]:undefined);
+        if(preloadAudio){if(upcoming){preloadAudio.src=`/api/v1/music/tracks/${encodeURIComponent(upcoming.id)}/content`;preloadAudio.load();}else{preloadAudio.removeAttribute('src');preloadAudio.load();}}
+        if('mediaSession' in navigator){const artwork=track.coverUrl?[{src:imagePreviewUrl(track.coverUrl,640)}]:[];navigator.mediaSession.metadata=new MediaMetadata({title:track.title,artist:track.artist,album:track.album,artwork});}
       }
       if(q.playing&&audio.ended&&!collector)beginStatistics(track);
       if(q.playing&&audio.paused&&!starting){const generation=epoch;starting=true;void audio.play().catch(()=>{if(epoch===generation){error=$t('playback_unavailable_check_the_format_the');musicQueue.update(q=>({...q,playing:false}));}}).finally(()=>{starting=false;if(epoch!==generation&&get(musicQueue).playing){void audio.play().catch(()=>{});}});}
@@ -64,6 +71,7 @@
   });
 </script>
 <audio bind:this={audio} ontimeupdate={()=>position=audio.currentTime} ondurationchange={()=>duration=Number.isFinite(audio.duration)?audio.duration:0} onplay={()=>{if(!$musicQueue.playing){audio.pause();return;}paused=false;document.querySelectorAll('video').forEach(video=>video.pause());}} onpause={()=>paused=true} onended={musicEnded} onerror={()=>{if(current){error=$t('playback_unavailable_undecodable_format');musicQueue.update(q=>({...q,playing:false}));}}}></audio>
+<audio bind:this={preloadAudio} preload="auto" muted aria-hidden="true" tabindex="-1" style="display:none"></audio>
 {#snippet controls()}
   <div class="buttons"><button onclick={previous} aria-label={$t('previous_track')}><Icon name="chapter-prev" size={20} /></button><button class="play" onclick={toggle} aria-label={paused?$t('play_the_music'):$t('pause_the_music')}><Icon name={paused?'play':'pause'} size={20} /></button><button onclick={skipMusic} aria-label={$t('next_track')}><Icon name="chapter-next" size={20} /></button></div>
   <label class="timeline"><span>{time(position)}</span><input aria-label={$t('position_in_the_track')} aria-valuetext={`${time(position)} sur ${time(duration)}`} type="range" min="0" max={duration||1} step="0.1" value={position} oninput={event=>musicSeek(Number(event.currentTarget.value))} /><span>{time(duration)}</span></label>
@@ -72,16 +80,16 @@
   <section class="music-player" aria-label={$t('music_player')} bind:this={playerElement}>
     <div class="bar"><button class="now" aria-label={$t('up_next', { count: $musicQueue.tracks.length })} aria-haspopup="dialog" onclick={()=>panel='queue'}><span class="art"><MusicArtwork src={current.coverUrl} label={current.album||current.title} /></span><span class="now-copy"><strong>{current.title}</strong><small>{$t('up_next_label')} · {current.artist||$t('unknown_artist')}</small></span></button>
       <div class="transport">{@render controls()}</div>
-      <div class="extras"><ReportButton variant="bar" trackId={current.id} title={current.title} positionSeconds={position} context={{ engine: 'direct' }} /><button aria-haspopup="dialog" onclick={()=>panel='lyrics'}>{$t('lyrics')}</button><label class="volume"><Icon name="volume" size={18} /><input aria-label={$t('music_volume')} type="range" min="0" max="1" step="0.01" value={volume} oninput={event=>{volume=Number(event.currentTarget.value);audio.volume=volume;}} /></label><button onclick={clearMusic} aria-label={$t('stop_and_clear_the_queue')}><Icon name="close" size={20} /></button></div>
+      <div class="extras"><ReportButton variant="bar" trackId={current.id} title={current.title} positionSeconds={position} context={{ engine: 'direct' }} /><button onclick={shuffleMusic} aria-label={$t('shuffle_the_queue')} title={$t('shuffle_the_queue')}><Icon name="shuffle" size={18} /></button><button class="repeat-btn" class:active={$musicQueue.repeat!=='off'} onclick={cycleRepeat} aria-label={$t('music_repeat')} title={$musicQueue.repeat==='one'?$t('this_track'):$t('music_repeat')}><Icon name="repeat" size={18} />{#if $musicQueue.repeat==='one'}<span class="repeat-one">1</span>{/if}</button><button aria-haspopup="dialog" onclick={()=>panel='lyrics'}>{$t('lyrics')}</button><label class="volume"><Icon name="volume" size={18} /><input aria-label={$t('music_volume')} type="range" min="0" max="1" step="0.01" value={volume} oninput={event=>setVolume(Number(event.currentTarget.value))} /></label><button onclick={clearMusic} aria-label={$t('stop_and_clear_the_queue')}><Icon name="close" size={20} /></button></div>
     </div>
     {#if error}<p class="playback-error" role="alert">{error}</p>{/if}
     <dialog class="music-dialog" bind:this={panelDialog} aria-labelledby="music-panel-title" oncancel={()=>panel=null} onclose={()=>panel=null}>
       <header class="panel-heading"><div><h2 id="music-panel-title">{$t('now_playing')}</h2><p>{current.title}</p></div><button onclick={()=>panel=null} aria-label={$t('close_the_music_panel')}><Icon name="close" size={20} /></button></header>
       <div class="panel-tabs" role="group" aria-label={$t('music_panel')}><button aria-pressed={panel==='queue'} onclick={()=>panel='queue'}>{$t('up_next', { count: $musicQueue.tracks.length })}</button><button aria-pressed={panel==='lyrics'} onclick={()=>panel='lyrics'}>{$t('lyrics')}</button></div>
       <div class="panel-body">
-        {#if panel==='queue'}<ol>{#each $musicQueue.tracks as track,i (`${i}-${track.id}`)}<li class:current={i===$musicQueue.index}><button class="queue-title" aria-current={i===$musicQueue.index?'true':undefined} onclick={()=>musicQueue.update(q=>({...q,index:i,playing:true}))}><strong>{track.title}</strong><small>{track.artist}</small></button><button onclick={()=>removeMusic(i)} aria-label={$t('remove_from_the_queue', { title: track.title })}><Icon name="close" size={18} /></button></li>{/each}</ol>
+        {#if panel==='queue'}<ol>{#each $musicQueue.tracks as track,i (`${i}-${track.id}`)}<li class:current={i===$musicQueue.index}><button class="queue-title" aria-current={i===$musicQueue.index?'true':undefined} onclick={()=>musicQueue.update(q=>({...q,index:i,playing:true}))}><strong>{track.title}</strong><small>{track.artist}</small></button><button class="queue-move" disabled={i===0} onclick={()=>moveMusic(i,i-1)} aria-label={$t('previous_track')}><Icon name="chevron-up" size={16} /></button><button class="queue-move" disabled={i===$musicQueue.tracks.length-1} onclick={()=>moveMusic(i,i+1)} aria-label={$t('next_track')}><Icon name="chevron-down" size={16} /></button><button onclick={()=>removeMusic(i)} aria-label={$t('remove_from_the_queue', { title: track.title })}><Icon name="close" size={18} /></button></li>{/each}</ol>
         {:else if lyricsLoading}<p role="status">{$t('loading_lyrics')}</p>{:else if lyrics.length}<div class="lyrics" bind:this={lyricsBox}>{#each lyrics as line,i (i)}<p data-line={i} class:active={i===activeLine}>{#if line.time!==null}<button onclick={()=>audio.currentTime=line.time!}>{line.text||'♪'}</button>{:else}{line.text}{/if}</p>{/each}</div>{:else}<p>{$t('no_lyrics_available_add_a_lrc')}</p>{/if}
-        <details class="playback-settings"><summary>{$t('playback_options')}</summary><div><button onclick={shuffleMusic}>{$t('shuffle_the_queue')}</button><label>{$t('music_repeat')}<select aria-label={$t('music_repeat')} value={$musicQueue.repeat} onchange={event=>musicQueue.update(q=>({...q,repeat:event.currentTarget.value as 'off'|'all'|'one'}))}><option value="off">{$t('disabled_state')}</option><option value="all">{$t('whole_queue')}</option><option value="one">{$t('this_track')}</option></select></label><label>{$t('volume')}<input aria-label={$t('panel_music_volume')} type="range" min="0" max="1" step="0.01" value={volume} oninput={event=>{volume=Number(event.currentTarget.value);audio.volume=volume;}} /></label><button onclick={()=>{panel=null;clearMusic();}}>{$t('stop_and_clear_the_queue')}</button></div></details>
+        <details class="playback-settings"><summary>{$t('playback_options')}</summary><div><button onclick={shuffleMusic}>{$t('shuffle_the_queue')}</button><label>{$t('music_repeat')}<select aria-label={$t('music_repeat')} value={$musicQueue.repeat} onchange={event=>musicQueue.update(q=>({...q,repeat:event.currentTarget.value as 'off'|'all'|'one'}))}><option value="off">{$t('disabled_state')}</option><option value="all">{$t('whole_queue')}</option><option value="one">{$t('this_track')}</option></select></label><label>{$t('volume')}<input aria-label={$t('panel_music_volume')} type="range" min="0" max="1" step="0.01" value={volume} oninput={event=>setVolume(Number(event.currentTarget.value))} /></label><button onclick={()=>{panel=null;clearMusic();}}>{$t('stop_and_clear_the_queue')}</button></div></details>
       </div>
       <div class="panel-transport">{@render controls()}{#if error}<p class="playback-error" role="alert">{error}</p>{/if}</div>
     </dialog>
@@ -135,7 +143,11 @@
   .panel-body > p { font-size: 14px; line-height: 1.7; color: var(--mu); }
   ol { padding: 0; margin: 0; list-style: none; }
   li { display: flex; align-items: center; gap: 8px; padding: 2px 0; min-width: 0; }
-  li > button:last-child { flex: none; width: 44px; padding: 0; color: var(--mu); }
+  li > button:last-child, .queue-move { flex: none; width: 44px; padding: 0; color: var(--mu); }
+  .queue-move:disabled { opacity: 0.3; cursor: default; }
+  .repeat-btn { position: relative; color: var(--mu); }
+  .repeat-btn.active { color: var(--ac); }
+  .repeat-one { position: absolute; font-size: 9px; font-weight: 800; bottom: 8px; right: 6px; line-height: 1; }
   .queue-title { display: block; flex: 1; min-width: 0; text-align: left; padding: 8px 12px; }
   .queue-title strong, .queue-title small { display: block; overflow-wrap: anywhere; font-size: 14px; line-height: 1.4; }
   .queue-title small { font-size: 12px; }

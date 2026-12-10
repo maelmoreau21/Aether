@@ -11,13 +11,16 @@ use axum::{
     response::Response,
     routing::get,
 };
+use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
-use std::{path::Path as DiskPath, sync::atomic::AtomicBool};
+use std::{collections::HashMap, path::Path as DiskPath, sync::atomic::AtomicBool};
 pub fn router(auth: AuthState) -> Router {
     Router::new()
         .route("/api/v1/music", get(list))
+        .route("/api/v1/music/albums", get(list_albums))
+        .route("/api/v1/music/artists", get(list_artists))
         .route("/api/v1/music/tracks/{id}", get(read_detail))
         .route("/api/v1/music/tracks/{id}/lyrics", get(lyrics))
         .route("/api/v1/music/tracks/{id}/cover", get(cover).head(cover))
@@ -47,6 +50,8 @@ pub async fn detail(auth: &AuthState, headers: &HeaderMap, id: &str) -> Result<V
         "artist": row.get::<String, _>("artist"),
         "album": row.get::<String, _>("album"),
         "albumArtist": row.get::<String, _>("album_artist"),
+        "trackNumber": row.get::<Option<i64>, _>("track_number"),
+        "discNumber": row.get::<Option<i64>, _>("disc_number"),
         "mime": row.get::<String, _>("mime"),
         "codec": row.get::<String, _>("codec"),
         "duration": row.get::<Option<f64>, _>("duration"),
@@ -164,8 +169,30 @@ async fn has_music_tracks_fts(store: &IdentityStore) -> bool {
 struct Filter {
     library: Option<String>,
     q: Option<String>,
+    album: Option<String>,
+    artist: Option<String>,
     offset: Option<i64>,
     limit: Option<i64>,
+}
+
+const MUSIC_ACCESS_WHERE: &str = "t.available=1 AND t.root_snapshot=l.root AND l.kind='music' AND l.enabled=1 \
+    AND n.status!='revoked' AND NOT EXISTS(SELECT 1 FROM parental_policies policy \
+    WHERE policy.user_id=? AND policy.allow_unrated=0) AND ((?='administrator' \
+    AND NOT EXISTS(SELECT 1 FROM libraries hx LEFT JOIN library_folders hxf \
+    ON hxf.library_id=hx.id AND hxf.active=1 LEFT JOIN libraries hxp \
+    ON hxp.id=hxf.parent_id WHERE hx.id=l.id \
+    AND COALESCE(hxp.options_json,hx.options_json) LIKE '%adminAccess__false%')) \
+    OR EXISTS(SELECT 1 FROM effective_library_permissions p WHERE p.library_id=l.id \
+    AND p.user_id=?)) AND (?='' OR COALESCE((SELECT f.parent_id FROM library_folders f \
+    WHERE f.library_id=l.id AND f.active=1),l.id)=?)";
+
+fn like_pattern(q: &str) -> String {
+    format!(
+        "%{}%",
+        q.replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    )
 }
 async fn list(
     State(auth): State<AuthState>,
@@ -175,7 +202,11 @@ async fn list(
     let actor = auth.authenticate(&headers).await?;
     let limit = filter.limit.unwrap_or(100);
     let offset = filter.offset.unwrap_or(0);
-    if !(1..=200).contains(&limit) || offset < 0 || filter.q.as_ref().is_some_and(|q| q.len() > 256)
+    if !(1..=200).contains(&limit)
+        || offset < 0
+        || filter.q.as_ref().is_some_and(|q| q.len() > 256)
+        || filter.album.as_ref().is_some_and(|a| a.len() > 512)
+        || filter.artist.as_ref().is_some_and(|a| a.len() > 512)
     {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -184,6 +215,8 @@ async fn list(
     if library.len() > 128 {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let album_filter = filter.album.unwrap_or_default();
+    let artist_filter = filter.artist.unwrap_or_default();
     let q_clean = filter.q.unwrap_or_default().trim().to_lowercase();
     let use_fts = !q_clean.is_empty()
         && q_clean.chars().count() >= 3
@@ -193,43 +226,34 @@ async fn list(
     } else if use_fts {
         Some(format!("\"{}\"", q_clean.replace('"', "\"\"")))
     } else {
-        Some(format!(
-            "%{}%",
-            q_clean
-                .replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_")
-        ))
+        Some(like_pattern(&q_clean))
     };
     let search_clause = if q_clean.is_empty() {
         ""
     } else if use_fts {
         " AND t.id IN (SELECT track_id FROM music_tracks_fts WHERE music_tracks_fts.search_text MATCH ?)"
     } else {
-        " AND lower(t.title || ' ' || t.artist || ' ' || t.album) LIKE ? ESCAPE '\\'"
+        " AND lower(t.title || ' ' || t.artist || ' ' || t.album || ' ' || t.album_artist) LIKE ? ESCAPE '\\'"
     };
     let count_sql = format!(
         "SELECT COUNT(*) \
             FROM music_tracks t \
             JOIN libraries l ON l.id=t.library_id \
             JOIN media_nodes n ON n.id=l.node_id \
-            WHERE t.available=1 AND t.root_snapshot=l.root AND l.kind='music' AND l.enabled=1 \
-            AND n.status!='revoked' AND NOT EXISTS(SELECT 1 FROM parental_policies policy \
-            WHERE policy.user_id=? AND policy.allow_unrated=0) AND ((?='administrator' \
-            AND NOT EXISTS(SELECT 1 FROM libraries hx LEFT JOIN library_folders hxf \
-            ON hxf.library_id=hx.id AND hxf.active=1 LEFT JOIN libraries hxp \
-            ON hxp.id=hxf.parent_id WHERE hx.id=l.id \
-            AND COALESCE(hxp.options_json,hx.options_json) LIKE '%adminAccess__false%')) \
-            OR EXISTS(SELECT 1 FROM effective_library_permissions p WHERE p.library_id=l.id \
-            AND p.user_id=?)) AND (?='' OR COALESCE((SELECT f.parent_id FROM library_folders f \
-            WHERE f.library_id=l.id AND f.active=1),l.id)=?){search_clause}"
+            WHERE {MUSIC_ACCESS_WHERE} \
+            AND (?='' OR t.album=?) \
+            AND (?='' OR (CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)=?){search_clause}"
     );
     let mut count_q = query_scalar(sqlx::AssertSqlSafe(count_sql))
         .bind(&actor.user.id)
         .bind(actor.user.role.as_str())
         .bind(&actor.user.id)
         .bind(&library)
-        .bind(&library);
+        .bind(&library)
+        .bind(&album_filter)
+        .bind(&album_filter)
+        .bind(&artist_filter)
+        .bind(&artist_filter);
     if let Some(ref bind_val) = search_bind {
         count_q = count_q.bind(bind_val);
     }
@@ -247,16 +271,9 @@ async fn list(
             FROM music_tracks t \
             JOIN libraries l ON l.id=t.library_id \
             JOIN media_nodes n ON n.id=l.node_id \
-            WHERE t.available=1 AND t.root_snapshot=l.root AND l.kind='music' AND l.enabled=1 \
-            AND n.status!='revoked' AND NOT EXISTS(SELECT 1 FROM parental_policies policy \
-            WHERE policy.user_id=? AND policy.allow_unrated=0) AND ((?='administrator' \
-            AND NOT EXISTS(SELECT 1 FROM libraries hx LEFT JOIN library_folders hxf \
-            ON hxf.library_id=hx.id AND hxf.active=1 LEFT JOIN libraries hxp \
-            ON hxp.id=hxf.parent_id WHERE hx.id=l.id \
-            AND COALESCE(hxp.options_json,hx.options_json) LIKE '%adminAccess__false%')) \
-            OR EXISTS(SELECT 1 FROM effective_library_permissions p WHERE p.library_id=l.id \
-            AND p.user_id=?)) AND (?='' OR COALESCE((SELECT f.parent_id FROM library_folders f \
-            WHERE f.library_id=l.id AND f.active=1),l.id)=?){search_clause} \
+            WHERE {MUSIC_ACCESS_WHERE} \
+            AND (?='' OR t.album=?) \
+            AND (?='' OR (CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)=?){search_clause} \
             ORDER BY t.album_artist,t.album,t.disc_number,t.track_number,t.title,t.id \
             LIMIT ? OFFSET ?"
     );
@@ -265,7 +282,11 @@ async fn list(
         .bind(actor.user.role.as_str())
         .bind(&actor.user.id)
         .bind(&library)
-        .bind(&library);
+        .bind(&library)
+        .bind(&album_filter)
+        .bind(&album_filter)
+        .bind(&artist_filter)
+        .bind(&artist_filter);
     if let Some(bind_val) = search_bind {
         rows_q = rows_q.bind(bind_val);
     }
@@ -293,9 +314,202 @@ async fn list(
                 "albumArtist": r.get::<String, _>("album_artist"),
                 "album": r.get::<String, _>("album"),
                 "trackNumber": r.get::<Option<i64>, _>("track_number"),
+                "discNumber": r.get::<Option<i64>, _>("disc_number"),
                 "duration": r.get::<Option<f64>, _>("duration"),
                 "codec": r.get::<String, _>("codec"),
                 "mime": r.get::<String, _>("mime"),
+                "coverUrl": cover_url,
+            })
+        })
+        .collect();
+    Ok(Json(
+        json!({"items":items,"total":total,"offset":offset,"limit":limit}),
+    ))
+}
+
+async fn list_albums(
+    State(auth): State<AuthState>,
+    headers: HeaderMap,
+    Query(filter): Query<Filter>,
+) -> Result<Json<Value>, StatusCode> {
+    let actor = auth.authenticate(&headers).await?;
+    let limit = filter.limit.unwrap_or(100);
+    let offset = filter.offset.unwrap_or(0);
+    if !(1..=200).contains(&limit)
+        || offset < 0
+        || filter.q.as_ref().is_some_and(|q| q.len() > 256)
+        || filter.artist.as_ref().is_some_and(|a| a.len() > 512)
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let library = filter.library.unwrap_or_default();
+    if library.len() > 128 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let artist_filter = filter.artist.unwrap_or_default();
+    let q_clean = filter.q.unwrap_or_default().trim().to_lowercase();
+    let search_bind = (!q_clean.is_empty()).then(|| like_pattern(&q_clean));
+    let search_clause = if search_bind.is_some() {
+        " AND lower(t.album || ' ' || t.album_artist || ' ' || t.artist) LIKE ? ESCAPE '\\'"
+    } else {
+        ""
+    };
+    let count_sql = format!(
+        "SELECT COUNT(*) FROM (SELECT 1 FROM music_tracks t JOIN libraries l ON l.id=t.library_id \
+        JOIN media_nodes n ON n.id=l.node_id WHERE {MUSIC_ACCESS_WHERE} AND t.album!='' \
+        AND (?='' OR (CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)=?){search_clause} \
+        GROUP BY CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END, t.album) sub"
+    );
+    let mut count_q = query_scalar(sqlx::AssertSqlSafe(count_sql))
+        .bind(&actor.user.id)
+        .bind(actor.user.role.as_str())
+        .bind(&actor.user.id)
+        .bind(&library)
+        .bind(&library)
+        .bind(&artist_filter)
+        .bind(&artist_filter);
+    if let Some(ref bind_val) = search_bind {
+        count_q = count_q.bind(bind_val);
+    }
+    let total: i64 = count_q
+        .fetch_one(&auth.store.pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if total == 0 || offset >= total {
+        return Ok(Json(
+            json!({"items":[],"total":total,"offset":offset,"limit":limit}),
+        ));
+    }
+    let rows_sql = format!(
+        "SELECT CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END AS group_artist, \
+        t.album, COUNT(*) AS track_count, COALESCE(SUM(t.duration), 0.0) AS total_duration, \
+        MAX(CASE WHEN t.cover_path IS NOT NULL THEN t.id ELSE NULL END) AS cover_track_id \
+        FROM music_tracks t JOIN libraries l ON l.id=t.library_id JOIN media_nodes n ON n.id=l.node_id \
+        WHERE {MUSIC_ACCESS_WHERE} AND t.album!='' \
+        AND (?='' OR (CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)=?){search_clause} \
+        GROUP BY CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END, t.album \
+        ORDER BY group_artist, t.album LIMIT ? OFFSET ?"
+    );
+    let mut rows_q = query(sqlx::AssertSqlSafe(rows_sql))
+        .bind(&actor.user.id)
+        .bind(actor.user.role.as_str())
+        .bind(&actor.user.id)
+        .bind(&library)
+        .bind(&library)
+        .bind(&artist_filter)
+        .bind(&artist_filter);
+    if let Some(bind_val) = search_bind {
+        rows_q = rows_q.bind(bind_val);
+    }
+    let rows = rows_q
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&auth.store.pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            let cover_url = r
+                .get::<Option<String>, _>("cover_track_id")
+                .map(|id| format!("/api/v1/music/tracks/{id}/cover"));
+            json!({
+                "album": r.get::<String, _>("album"),
+                "albumArtist": r.get::<String, _>("group_artist"),
+                "trackCount": r.get::<i64, _>("track_count"),
+                "totalDuration": r.get::<f64, _>("total_duration"),
+                "coverUrl": cover_url,
+            })
+        })
+        .collect();
+    Ok(Json(
+        json!({"items":items,"total":total,"offset":offset,"limit":limit}),
+    ))
+}
+
+async fn list_artists(
+    State(auth): State<AuthState>,
+    headers: HeaderMap,
+    Query(filter): Query<Filter>,
+) -> Result<Json<Value>, StatusCode> {
+    let actor = auth.authenticate(&headers).await?;
+    let limit = filter.limit.unwrap_or(100);
+    let offset = filter.offset.unwrap_or(0);
+    if !(1..=200).contains(&limit) || offset < 0 || filter.q.as_ref().is_some_and(|q| q.len() > 256)
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let library = filter.library.unwrap_or_default();
+    if library.len() > 128 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let q_clean = filter.q.unwrap_or_default().trim().to_lowercase();
+    let search_bind = (!q_clean.is_empty()).then(|| like_pattern(&q_clean));
+    let search_clause = if search_bind.is_some() {
+        " AND lower(CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END) LIKE ? ESCAPE '\\'"
+    } else {
+        ""
+    };
+    let count_sql = format!(
+        "SELECT COUNT(*) FROM (SELECT 1 FROM music_tracks t JOIN libraries l ON l.id=t.library_id \
+        JOIN media_nodes n ON n.id=l.node_id WHERE {MUSIC_ACCESS_WHERE} \
+        AND (CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)!=''{search_clause} \
+        GROUP BY CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END) sub"
+    );
+    let mut count_q = query_scalar(sqlx::AssertSqlSafe(count_sql))
+        .bind(&actor.user.id)
+        .bind(actor.user.role.as_str())
+        .bind(&actor.user.id)
+        .bind(&library)
+        .bind(&library);
+    if let Some(ref bind_val) = search_bind {
+        count_q = count_q.bind(bind_val);
+    }
+    let total: i64 = count_q
+        .fetch_one(&auth.store.pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if total == 0 || offset >= total {
+        return Ok(Json(
+            json!({"items":[],"total":total,"offset":offset,"limit":limit}),
+        ));
+    }
+    let rows_sql = format!(
+        "SELECT CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END AS group_artist, \
+        COUNT(DISTINCT CASE WHEN t.album!='' THEN t.album END) AS album_count, \
+        COUNT(*) AS track_count, \
+        MAX(CASE WHEN t.cover_path IS NOT NULL THEN t.id ELSE NULL END) AS cover_track_id \
+        FROM music_tracks t JOIN libraries l ON l.id=t.library_id JOIN media_nodes n ON n.id=l.node_id \
+        WHERE {MUSIC_ACCESS_WHERE} \
+        AND (CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)!=''{search_clause} \
+        GROUP BY CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END \
+        ORDER BY group_artist LIMIT ? OFFSET ?"
+    );
+    let mut rows_q = query(sqlx::AssertSqlSafe(rows_sql))
+        .bind(&actor.user.id)
+        .bind(actor.user.role.as_str())
+        .bind(&actor.user.id)
+        .bind(&library)
+        .bind(&library);
+    if let Some(bind_val) = search_bind {
+        rows_q = rows_q.bind(bind_val);
+    }
+    let rows = rows_q
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&auth.store.pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            let cover_url = r
+                .get::<Option<String>, _>("cover_track_id")
+                .map(|id| format!("/api/v1/music/tracks/{id}/cover"));
+            json!({
+                "artist": r.get::<String, _>("group_artist"),
+                "albumCount": r.get::<i64, _>("album_count"),
+                "trackCount": r.get::<i64, _>("track_count"),
                 "coverUrl": cover_url,
             })
         })
@@ -480,21 +694,61 @@ pub(crate) async fn scan_fenced(
         .map(str::to_owned)
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let fenced = run.is_some();
-    let count = media_node::music::scan_with_exclusions(root, cancel, &patterns, |track| {
-        let store = store.clone();
-        let library = library.to_owned();
-        let root = root_snapshot.clone();
-        let scan = scan.clone();
-        async move {
-            let _effects = crate::task_engine::EFFECT_GATE.lock().await;
-            if fenced && !crate::nodes::scan_run_authorized(&store, &library, "local", &scan).await
-            {
-                return Err(std::io::Error::other("Scan attempt fenced"));
+    let cached_rows = query(
+        "SELECT relative_path,size,modified_ns,title,artist,album,album_artist,track_number,disc_number,duration,codec,mime,cover_path,cover_size,cover_mime \
+        FROM music_tracks WHERE library_id=? AND root_snapshot=? AND available=1 AND lyrics=''",
+    )
+    .bind(library)
+    .bind(&root_snapshot)
+    .fetch_all(&store.pool)
+    .await?;
+    let mut scan_cache = HashMap::with_capacity(cached_rows.len());
+    for row in cached_rows {
+        let rel: String = row.get("relative_path");
+        scan_cache.insert(
+            rel,
+            media_node::music::CachedMusicTrack {
+                size: row.get::<i64, _>("size").max(0) as u64,
+                modified_ns: row.get("modified_ns"),
+                title: row.get("title"),
+                artist: row.get("artist"),
+                album: row.get("album"),
+                album_artist: row.get("album_artist"),
+                track_number: row.get("track_number"),
+                disc_number: row.get("disc_number"),
+                duration: row.get("duration"),
+                codec: row.get("codec"),
+                mime: row.get("mime"),
+                cover_path: row.get("cover_path"),
+                cover_size: row
+                    .get::<Option<i64>, _>("cover_size")
+                    .map(|s| s.max(0) as u64),
+                cover_mime: row.get("cover_mime"),
+            },
+        );
+    }
+    let count = media_node::music::scan_with_exclusions_and_cache(
+        root,
+        cancel,
+        &patterns,
+        &scan_cache,
+        |track| {
+            let store = store.clone();
+            let library = library.to_owned();
+            let root = root_snapshot.clone();
+            let scan = scan.clone();
+            async move {
+                let _effects = crate::task_engine::EFFECT_GATE.lock().await;
+                if fenced
+                    && !crate::nodes::scan_run_authorized(&store, &library, "local", &scan).await
+                {
+                    return Err(std::io::Error::other("Scan attempt fenced"));
+                }
+                publish_track(&store, &library, &root, &scan, track).await?;
+                Ok(())
             }
-            publish_track(&store, &library, &root, &scan, track).await?;
-            Ok(())
-        }
-    })
+        },
+    )
     .await?;
     let _effects = crate::task_engine::EFFECT_GATE.lock().await;
     if cancel.load(std::sync::atomic::Ordering::Acquire) {
@@ -542,13 +796,32 @@ pub async fn publish_track(
     library: &str,
     root: &str,
     scan: &str,
-    track: media_node::music::MusicTrack,
+    mut track: media_node::music::MusicTrack,
 ) -> std::io::Result<()> {
     if track.lyrics.len() > 32768 {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "lyrics exceed snapshot limit",
         ));
+    }
+    if track.cover_path.is_none()
+        && let Some(b64) = track.cover_bytes_b64.take()
+        && b64.len() <= 3 * 1024 * 1024
+        && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&b64)
+        && !bytes.is_empty()
+        && bytes.len() <= 2 * 1024 * 1024
+        && let Ok(format) = image::guess_format(&bytes)
+    {
+        let mime = match format {
+            image::ImageFormat::Png => "image/png",
+            image::ImageFormat::WebP => "image/webp",
+            _ => "image/jpeg",
+        };
+        if let Ok(meta) = store.assets.put_bytes(&bytes, mime).await {
+            track.cover_path = Some(format!("asset:{}", meta.sha256));
+            track.cover_size = Some(bytes.len() as u64);
+            track.cover_mime = Some(mime.to_owned());
+        }
     }
     // Preserve an externally supplied value only when its stored provenance still
     // describes the current text. The upsert rechecks this snapshot atomically.

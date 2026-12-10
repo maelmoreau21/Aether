@@ -200,6 +200,8 @@ const ROUTES: &[&str] = &[
     "/api/v1/admin/assets/{asset}/regenerate-trickplay",
     "/api/v1/admin/assets/{asset}/refresh-chapters",
     "/api/v1/music",
+    "/api/v1/music/albums",
+    "/api/v1/music/artists",
     "/api/v1/music/tracks/{id}",
     "/api/v1/music/tracks/{id}/lyrics",
     "/api/v1/music/tracks/{id}/cover",

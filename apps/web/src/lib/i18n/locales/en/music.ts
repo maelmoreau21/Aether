@@ -41,6 +41,4 @@ export const music: Readonly<Record<keyof typeof source, string>> = {
   play_the_music: 'Play the music',
   pause_the_music: 'Pause the music',
   up_next_label: 'Up next',
-  no_album_on_page: 'No album is set on this page. Find these tracks under Tracks.',
-  no_artist_on_page: 'No artist is set on this page. Find these tracks under Tracks.',
 };

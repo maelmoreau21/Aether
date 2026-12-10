@@ -1,6 +1,30 @@
 import {get,writable} from 'svelte/store';
 export interface MusicTrack {id:string;title:string;artist:string;album:string;albumArtist?:string;mime:string;codec:string;duration:number|null;coverUrl?:string|null}
-export const musicQueue=writable<{tracks:MusicTrack[];index:number;playing:boolean;repeat:'off'|'all'|'one'}>({tracks:[],index:0,playing:false,repeat:'off'});
+export interface MusicQueueState {tracks:MusicTrack[];index:number;playing:boolean;repeat:'off'|'all'|'one'}
+const STORAGE_KEY='aether.music.queue';
+function loadInitialQueue():MusicQueueState{
+  const empty:MusicQueueState={tracks:[],index:0,playing:false,repeat:'off'};
+  if(typeof localStorage==='undefined')return empty;
+  try{
+    const raw=localStorage.getItem(STORAGE_KEY);
+    if(!raw)return empty;
+    const parsed=JSON.parse(raw) as Partial<MusicQueueState>;
+    if(!Array.isArray(parsed.tracks))return empty;
+    const tracks=parsed.tracks.slice(0,500).filter((t):t is MusicTrack=>Boolean(t&&typeof t.id==='string'&&typeof t.title==='string'));
+    if(!tracks.length)return empty;
+    const index=typeof parsed.index==='number'&&Number.isInteger(parsed.index)?Math.max(0,Math.min(parsed.index,tracks.length-1)):0;
+    const repeat=parsed.repeat==='all'||parsed.repeat==='one'?parsed.repeat:'off';
+    return {tracks,index,playing:false,repeat};
+  }catch{return empty;}
+}
+export const musicQueue=writable<MusicQueueState>(loadInitialQueue());
+musicQueue.subscribe(q=>{
+  if(typeof localStorage==='undefined')return;
+  try{
+    if(!q.tracks.length)localStorage.removeItem(STORAGE_KEY);
+    else localStorage.setItem(STORAGE_KEY,JSON.stringify({tracks:q.tracks,index:q.index,repeat:q.repeat}));
+  }catch{/* Ignore storage quota errors. */}
+});
 export function playMusic(tracks:MusicTrack[],index=0){if(!tracks.length)return;const start=Math.max(0,Math.min(index,tracks.length-1));const first=Math.max(0,start-100);musicQueue.set({tracks:tracks.slice(first,first+500),index:start-first,playing:true,repeat:get(musicQueue).repeat});}
 export function enqueueMusic(track:MusicTrack){musicQueue.update(q=>q.tracks.length>=500?q:{...q,tracks:[...q.tracks,track]});}
 export function nextMusic(ended=false){musicQueue.update(q=>{
@@ -9,5 +33,14 @@ export function nextMusic(ended=false){musicQueue.update(q=>{
   return q.repeat==='all'?{...q,index:0,playing:true}:{...q,playing:false};
 });}
 export function removeMusic(index:number){musicQueue.update(q=>{const tracks=q.tracks.filter((_,i)=>i!==index);return {...q,tracks,index:Math.max(0,Math.min(q.index-(index<q.index?1:0),tracks.length-1)),playing:tracks.length>0&&q.playing};});}
+export function moveMusic(from:number,to:number){musicQueue.update(q=>{
+  if(from<0||to<0||from>=q.tracks.length||to>=q.tracks.length||from===to)return q;
+  const tracks=[...q.tracks];const [moved]=tracks.splice(from,1);tracks.splice(to,0,moved);
+  let index=q.index;
+  if(q.index===from)index=to;
+  else if(from<q.index&&to>=q.index)index=q.index-1;
+  else if(from>q.index&&to<=q.index)index=q.index+1;
+  return {...q,tracks,index};
+});}
 export function shuffleMusic(){musicQueue.update(q=>{if(!q.tracks.length)return q;const current=q.tracks[q.index],rest=q.tracks.filter((_,i)=>i!==q.index);for(let i=rest.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[rest[i],rest[j]]=[rest[j],rest[i]];}return {...q,tracks:[current,...rest],index:0};});}
 export function clearMusic(){musicQueue.set({tracks:[],index:0,playing:false,repeat:'off'});}

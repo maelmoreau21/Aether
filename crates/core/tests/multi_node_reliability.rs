@@ -1003,11 +1003,14 @@ async fn a_real_node_never_executes_a_command_of_a_former_channel_owner() {
     let mut c = Cluster::start_with(&mp4, &mp4, 0, false).await;
     let worker = media_node::server::start_channel_worker(c.node1_state.clone());
     let node = c.node1.id.clone();
+    let allowed_root = c.node1_state.config.allowed_roots[0]
+        .to_string_lossy()
+        .to_string();
     let sync = |library: &str| {
         command(
             &format!("sync-{library}"),
             "sync_inventory",
-            json!({"payload": {"libraryId": library, "rootSnapshot": "/fence", "assets": [], "images": []}}),
+            json!({"payload": {"libraryId": library, "rootSnapshot": &allowed_root, "assets": [], "images": []}}),
         )
     };
     let applied = |library: &'static str| {
@@ -1575,11 +1578,14 @@ async fn a_real_node_executes_an_outbox_command_once_and_acknowledges_it() {
     let mut c = Cluster::start_with(&mp4, &mp4, 0, false).await;
     let worker = media_node::server::start_channel_worker(c.node1_state.clone());
     let node = c.node1.id.clone();
+    let allowed_root = c.node1_state.config.allowed_roots[0]
+        .to_string_lossy()
+        .to_string();
     let sync = |library: &str| {
         command(
             &format!("sync-{library}"),
             "sync_inventory",
-            json!({"payload": {"libraryId": library, "rootSnapshot": "/outbox", "assets": [], "images": []}}),
+            json!({"payload": {"libraryId": library, "rootSnapshot": &allowed_root, "assets": [], "images": []}}),
         )
     };
     let has_library = |library: &str| {
@@ -1664,8 +1670,7 @@ async fn a_real_node_executes_an_outbox_command_once_and_acknowledges_it() {
         .unwrap()
         .libraries
         .remove("outbox-lib");
-    let payload =
-        json!({"libraryId": "outbox-lib", "rootSnapshot": "/outbox", "assets": [], "images": []});
+    let payload = json!({"libraryId": "outbox-lib", "rootSnapshot": &allowed_root, "assets": [], "images": []});
     query("UPDATE node_commands SET state='queued', payload_json=? WHERE id=?")
         .bind(payload.to_string())
         .bind(&id)
@@ -1817,10 +1822,13 @@ async fn a_rotation_over_the_channel_is_promoted_by_the_nodes_first_use_of_the_n
     assert_eq!(status, StatusCode::OK);
 
     // The Node kept polling with the new key: a later command still reaches it.
+    let allowed_root = c.node1_state.config.allowed_roots[0]
+        .to_string_lossy()
+        .to_string();
     let sync = command(
         "sync-after-rotation",
         "sync_inventory",
-        json!({"payload": {"libraryId": "after-rotation", "rootSnapshot": "/rotation", "assets": [], "images": []}}),
+        json!({"payload": {"libraryId": "after-rotation", "rootSnapshot": allowed_root, "assets": [], "images": []}}),
     );
     aether_core::nodes::outbox::enqueue(&c.store, &node, sync)
         .await

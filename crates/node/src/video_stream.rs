@@ -1,7 +1,7 @@
 //! Confined, cancellable AV1 packet-copy streaming with bounded backpressure.
 //! A single fragmented MP4 timeline avoids independent GOP overlap at joins.
 use crate::{BoxStreamBody, OpenedFile};
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use http::{Method, Request, Response, StatusCode, header};
 use http_body_util::BodyExt;
 use std::{io, process::Stdio, sync::Arc, time::Duration};
@@ -54,7 +54,7 @@ impl VideoStreams {
                     "video position out of bounds",
                 ));
             }
-            opened.verify_unchanged_sync()?;
+            opened.verify_unchanged_sync_async().await?;
             let response = Response::builder()
                 .header(header::CONTENT_TYPE, "video/mp4")
                 .header(header::CACHE_CONTROL, "private, no-store")
@@ -215,7 +215,7 @@ pub(crate) async fn spawn_pipe(
         return Err(io::Error::new(io::ErrorKind::Unsupported, labels.failed));
     }
     first.truncate(read);
-    opened.verify_unchanged_sync()?;
+    opened.verify_unchanged_sync_async().await?;
     let (sender, receiver) = mpsc::channel(1);
     let interrupted = labels.interrupted;
     let stalled = labels.stalled;
@@ -226,10 +226,10 @@ pub(crate) async fn spawn_pipe(
             return;
         }
         loop {
-            let mut bytes = vec![0; 65_536];
+            let mut bytes = BytesMut::with_capacity(65_536);
             let result = tokio::select! {
                 _ = sender.closed() => return,
-                result = tokio::time::timeout(Duration::from_secs(30), stdout.read(&mut bytes)) => result,
+                result = tokio::time::timeout(Duration::from_secs(30), stdout.read_buf(&mut bytes)) => result,
             };
             match result {
                 Ok(Ok(0)) => {
@@ -242,9 +242,8 @@ pub(crate) async fn spawn_pipe(
                     }
                     return;
                 }
-                Ok(Ok(read)) => {
-                    bytes.truncate(read);
-                    if sender.send(Ok(Bytes::from(bytes))).await.is_err() {
+                Ok(Ok(_read)) => {
+                    if sender.send(Ok(bytes.split().freeze())).await.is_err() {
                         return;
                     }
                 }

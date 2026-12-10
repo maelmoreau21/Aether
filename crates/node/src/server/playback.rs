@@ -283,7 +283,7 @@ pub(super) async fn internal_stream_asset(
         };
     let grant = {
         let inv = state.inventory.read().unwrap_or_else(|e| e.into_inner());
-        inv.grant_for_asset(&identity.node_id, &id)
+        inv.grant_for_asset_in_roots(&identity.node_id, &id, &state.config.allowed_roots)
     };
     let Some(grant) = grant else {
         return sign_stream_response(
@@ -353,7 +353,7 @@ pub(super) async fn internal_stream_image(
         };
     let grant = {
         let inv = state.inventory.read().unwrap_or_else(|e| e.into_inner());
-        inv.grant_for_image(&identity.node_id, &id)
+        inv.grant_for_image_in_roots(&identity.node_id, &id, &state.config.allowed_roots)
     };
     let Some(grant) = grant else {
         return sign_stream_response(
@@ -611,7 +611,7 @@ pub(super) async fn direct_stream_asset(
 
     let grant = {
         let inv = state.inventory.read().unwrap_or_else(|e| e.into_inner());
-        inv.grant_for_asset(&identity.node_id, &id)
+        inv.grant_for_asset_in_roots(&identity.node_id, &id, &state.config.allowed_roots)
     };
     let Some(grant) = grant else {
         return node_error_response(NodeErrorCode::UnknownAsset, true);
@@ -679,7 +679,7 @@ pub(super) async fn direct_stream_image(
 
     let grant = {
         let inv = state.inventory.read().unwrap_or_else(|e| e.into_inner());
-        inv.grant_for_image(&identity.node_id, &id)
+        inv.grant_for_image_in_roots(&identity.node_id, &id, &state.config.allowed_roots)
     };
     let Some(grant) = grant else {
         return node_error_response(NodeErrorCode::UnknownImage, true);

@@ -43,10 +43,25 @@
   const ordered=$derived([...sessions].sort((a,b)=>Number(!!b.playbackId)-Number(!!a.playbackId)||b.lastSeenAt-a.lastSeenAt));
   async function refresh(){if(!active||loading)return;loading=true;try{sessions=(await adminRequest<{sessions:Activity[]}>('/api/v1/admin/activity')).sessions;activityError='';updated=$fmt.time(new Date());for(const item of sessions)if(item.workId)void loadArt(item);}catch{activityError=$t('activity_unavailable_try_again');sessions=[];}finally{loading=false;}}
   const keyOf=(item:Activity)=>item.workId?`${item.workId}:${item.seriesId??''}`:'';
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  const workCache = new Map<string, Promise<Work | null>>();
+  function fetchWork(id: string): Promise<Work | null> {
+    let entry = workCache.get(id);
+    if (!entry) {
+      entry = adminRequest<Work>(`/api/v1/catalog/${encodeURIComponent(id)}?episodeLimit=1`).catch(() => {
+        workCache.delete(id);
+        return null;
+      });
+      workCache.set(id, entry);
+    }
+    return entry;
+  }
   async function images(id:string|null|undefined,kinds:string[]):Promise<{urls:string[];logo:string|null}>{
     if(!id)return{urls:[],logo:null};
-    try{const chosen=selectArtwork(await adminRequest<Work>(`/api/v1/catalog/${encodeURIComponent(id)}?episodeLimit=1`),$session);return{urls:kinds.map(kind=>chosen[kind]).filter((url):url is string=>!!url),logo:chosen.logo??null};}
-    catch{return{urls:[],logo:null};}
+    const work = await fetchWork(id);
+    if (!work) return { urls: [], logo: null };
+    const chosen = selectArtwork(work, $session);
+    return { urls: kinds.map(kind => chosen[kind]).filter((url): url is string => !!url), logo: chosen.logo ?? null };
   }
   async function loadArt(item:Activity){
     const key=keyOf(item);
@@ -60,7 +75,7 @@
   const heading=(item:Activity)=>item.seriesTitle?`${item.seriesTitle}`:item.title??'Œuvre indisponible';
   const episodeLine=(item:Activity)=>item.seriesTitle?`${item.seasonNumber!=null&&item.episodeNumber!=null?`S${item.seasonNumber} · É${item.episodeNumber} — `:''}${item.title??''}`:'';
   $effect(()=>{if(active)untrack(()=>void refresh());});
-  onMount(()=>{const timer=setInterval(()=>void refresh(),10000);return()=>clearInterval(timer);});
+  onMount(()=>{const timer=setInterval(()=>{if(document.visibilityState!=='visible')return;void refresh();},10000);return()=>clearInterval(timer);});
   const percent=(item:Activity)=>item.duration?Math.min(100,Math.max(0,((item.position??0)/item.duration)*100)):0;
   const ago=(seconds:number)=>{const delta=Math.max(0,Math.floor(Date.now()/1000-seconds));return delta<60?$t('sched_ago_now'):`il y a ${Math.floor(delta/60)} min`;};
 </script>

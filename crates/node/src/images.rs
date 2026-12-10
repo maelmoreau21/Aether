@@ -264,7 +264,11 @@ pub async fn discover_cached_with_folder(
             continue;
         }
         for (format_index, extension) in ["jpg", "jpeg", "png", "webp"].iter().enumerate() {
-            let relative = parent.join(format!("{name}.{extension}"));
+            let file_name = format!("{name}.{extension}");
+            if !videos.has_image(std::ffi::OsStr::new(&file_name)) {
+                continue;
+            }
+            let relative = parent.join(&file_name);
             if tokio::fs::symlink_metadata(root.join(&relative))
                 .await
                 .as_ref()
@@ -349,9 +353,16 @@ pub async fn discover_named(
     cache: &std::collections::HashMap<String, LocalImage>,
     names: &[&str],
 ) -> (Option<LocalImage>, Option<String>) {
+    let Ok(videos) = FolderVideos::load(root, series_dir).await else {
+        return (None, None);
+    };
     for (name_index, name) in names.iter().enumerate() {
         for (format_index, extension) in ["jpg", "jpeg", "png", "webp"].iter().enumerate() {
-            let relative = series_dir.join(format!("{name}.{extension}"));
+            let file_name = format!("{name}.{extension}");
+            if !videos.has_image(std::ffi::OsStr::new(&file_name)) {
+                continue;
+            }
+            let relative = series_dir.join(&file_name);
             if tokio::fs::symlink_metadata(root.join(&relative))
                 .await
                 .as_ref()

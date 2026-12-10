@@ -19,23 +19,16 @@
   import { DEFAULT_NAME } from '../../../lib/config/brand';
 
   import AdminOverview from '../../../lib/admin/AdminOverview.svelte';
-  import Statistics from '../../../lib/statistics/Statistics.svelte';
   import { defaultLibraryOptions } from '../../../lib/admin/types';
   import AdminLibraries from '../../../lib/admin/AdminLibraries.svelte';
   import AdminNodes from '../../../lib/admin/AdminNodes.svelte';
   import AdminUsers from '../../../lib/admin/AdminUsers.svelte';
   import AdminTasks from '../../../lib/admin/AdminTasks.svelte';
   import AdminMaintenance from '../../../lib/admin/AdminMaintenance.svelte';
-  import AdminServerLogs from '../../../lib/admin/AdminServerLogs.svelte';
-  import AdminLogFiles from '../../../lib/admin/AdminLogFiles.svelte';
   import AutomationTasks from '../../../lib/admin/AutomationTasks.svelte';
   import AdminCapabilities from '../../../lib/admin/AdminCapabilities.svelte';
-  import Requests from '../../../lib/applications/Requests.svelte';
-  import Reports from '../../../lib/applications/Reports.svelte';
-  import AcquisitionAdmin from '../../../lib/applications/AcquisitionAdmin.svelte';
   import AdminGroups from '../../../lib/admin/AdminGroups.svelte';
   import AdminApiKeys from '../../../lib/admin/AdminApiKeys.svelte';
-  import AvatarCollections from '../../../lib/admin/AvatarCollections.svelte';
   import type { UserGroup } from '../../../lib/admin/request';
   import { t } from '../../../lib/i18n';
 
@@ -172,7 +165,7 @@
       nodes = nodeList.nodes;
       reset();
       // Scan status fills in after the forms are usable, without repeating access queries.
-      void refreshScans();
+      void refreshScans(true);
     } catch (failure) {
       error = failure instanceof Error ? failure.message : $t('loading_impossible');
     } finally {
@@ -287,13 +280,18 @@
     }
   }
 
-  async function refreshScans() {
+  async function refreshScans(includeAll = false) {
     if (polling || !administrator) return;
     polling = true;
     try {
       const scannable = libraries.filter(
-        library => (library.kind === 'films' || library.kind === 'series' || library.kind === 'music') && library.enabled && !library.id.startsWith('fixture-')
+        library =>
+          (library.kind === 'films' || library.kind === 'series' || library.kind === 'music') &&
+          library.enabled &&
+          !library.id.startsWith('fixture-') &&
+          (includeAll || scans[library.id]?.status === 'queued' || scans[library.id]?.status === 'running')
       );
+      if (scannable.length === 0) return;
       const results = await Promise.all(
         scannable.map(async library => [
           library.id,
@@ -371,6 +369,7 @@
     };
     window.addEventListener('hashchange', hashHandler);
     const timer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
       if (Object.values(scans).some(scan => scan.status === 'queued' || scan.status === 'running')) {
         void refreshScans();
       }
@@ -433,7 +432,13 @@
           {#if currentHash === '#playback-section'}<AdminPlayback />{/if}
 
           <!-- Section 1: Dashboard Overview -->
-          <div hidden={currentHash !== '#statistics-section'}><Statistics administrator embedded active={currentHash === '#statistics-section'} /></div>
+          {#if currentHash === '#statistics-section'}
+            <div>
+              {#await import('../../../lib/statistics/Statistics.svelte') then { default: Statistics }}
+                <Statistics administrator embedded active={true} />
+              {/await}
+            </div>
+          {/if}
           <div hidden={currentHash !== "#overview"}>
           <AdminOverview active={currentHash === "#overview"}
             {coreHealth}
@@ -504,10 +509,14 @@
             <AdminTasks {libraries} {nodes} {scans} {pending} onscan={scan} selectedId={selectedTaskId} active={currentHash === '#tasks-section'} />
           </div>
           {#if currentHash === '#logs-section'}
-            <AdminLogFiles active={true} />
+            {#await import('../../../lib/admin/AdminLogFiles.svelte') then { default: AdminLogFiles }}
+              <AdminLogFiles active={true} />
+            {/await}
           {/if}
           {#if currentHash === '#logs-live-section'}
-            <AdminServerLogs active={true} />
+            {#await import('../../../lib/admin/AdminServerLogs.svelte') then { default: AdminServerLogs }}
+              <AdminServerLogs active={true} />
+            {/await}
           {/if}
           {#if currentHash === '#automation-section'}
             <AutomationTasks active={true} {libraries} />
@@ -525,13 +534,33 @@
           </div>
           {#if currentHash === '#avatars-section'}
             <div>
-              <AvatarCollections />
+              {#await import('../../../lib/admin/AvatarCollections.svelte') then { default: AvatarCollections }}
+                <AvatarCollections />
+              {/await}
             </div>
           {/if}
           <AdminCapabilities section={currentHash.slice(1)} />
-          {#if currentHash === '#requests-section'}<div class="extension-application"><Requests embedded /></div>{/if}
-          {#if currentHash === '#reports-section'}<div class="extension-application"><Reports embedded /></div>{/if}
-          {#if currentHash === '#acquisition-section'}<div class="extension-application"><AcquisitionAdmin embedded /></div>{/if}
+          {#if currentHash === '#requests-section'}
+            <div class="extension-application">
+              {#await import('../../../lib/applications/Requests.svelte') then { default: Requests }}
+                <Requests embedded />
+              {/await}
+            </div>
+          {/if}
+          {#if currentHash === '#reports-section'}
+            <div class="extension-application">
+              {#await import('../../../lib/applications/Reports.svelte') then { default: Reports }}
+                <Reports embedded />
+              {/await}
+            </div>
+          {/if}
+          {#if currentHash === '#acquisition-section'}
+            <div class="extension-application">
+              {#await import('../../../lib/applications/AcquisitionAdmin.svelte') then { default: AcquisitionAdmin }}
+                <AcquisitionAdmin embedded />
+              {/await}
+            </div>
+          {/if}
     {/if}
   {/if}
 </AdminShell>

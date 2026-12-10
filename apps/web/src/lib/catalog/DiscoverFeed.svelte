@@ -129,15 +129,7 @@
   }
 
   function fetchFeedPage(url: string, signal: AbortSignal): Promise<{ items: Work[] }> {
-    if (signal.aborted) return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
-    return new Promise((resolve, reject) => {
-      const onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
-      signal.addEventListener('abort', onAbort, { once: true });
-      void loadCatalog(url, url).then(
-        data => { signal.removeEventListener('abort', onAbort); resolve(data); },
-        err => { signal.removeEventListener('abort', onAbort); reject(err); }
-      );
-    });
+    return loadCatalog(url, url, signal);
   }
 
   /** Pré-charge le prochain lot de rangées (ou la page de grille suivante) en arrière-plan. */

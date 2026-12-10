@@ -101,7 +101,10 @@ async fn read_lyrics_sidecar(root: &Path, path: &Path) -> io::Result<String> {
                 .take(32769)
                 .read_to_string(&mut text)
                 .await;
-            if read.is_ok() && text.len() <= 32768 && sidecar.verify_unchanged_sync().is_ok() {
+            if read.is_ok()
+                && text.len() <= 32768
+                && sidecar.verify_unchanged_sync_async().await.is_ok()
+            {
                 return Ok(text);
             }
         }
@@ -217,7 +220,7 @@ where
                 continue;
             }
             if kind.is_dir() {
-                if crate::scanner::directory_is_ignored(&root.join(&path)) {
+                if crate::scanner::directory_is_ignored(&root.join(&path)).await {
                     continue;
                 }
                 if directories.len() >= 10000 {
@@ -256,6 +259,9 @@ where
                     &["folder", "cover", "album", "poster", "front"],
                 )
                 .await;
+                if cover_cache.len() >= 512 {
+                    cover_cache.clear();
+                }
                 cover_cache.insert(parent_dir, discovered.clone());
                 discovered
             };
@@ -397,7 +403,7 @@ where
                     cover_bytes_b64,
                 }
             };
-            opened.verify_unchanged_sync()?;
+            opened.verify_unchanged_sync_async().await?;
             publish(track).await?;
             count += 1;
         }

@@ -478,6 +478,22 @@ impl OpenedFile {
         Ok(())
     }
 
+    /// Async wrapper for `verify_unchanged` running on `tokio::task::spawn_blocking`.
+    pub async fn verify_unchanged_async(&self) -> io::Result<()> {
+        let cloned = self.try_clone()?;
+        tokio::task::spawn_blocking(move || cloned.verify_unchanged())
+            .await
+            .map_err(io::Error::other)?
+    }
+
+    /// Async wrapper for `verify_unchanged_sync` running on `tokio::task::spawn_blocking`.
+    pub async fn verify_unchanged_sync_async(&self) -> io::Result<()> {
+        let cloned = self.try_clone()?;
+        tokio::task::spawn_blocking(move || cloned.verify_unchanged_sync())
+            .await
+            .map_err(io::Error::other)?
+    }
+
     pub fn try_clone_std(&self) -> io::Result<File> {
         self.file.try_clone()
     }

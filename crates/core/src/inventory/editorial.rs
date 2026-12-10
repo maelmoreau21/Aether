@@ -140,21 +140,15 @@ pub async fn refresh_editorial_for_works(
 
     crate::automation::reapply_results(tx, &work_ids.iter().cloned().collect::<Vec<_>>()).await?;
 
+    let wid_refs: Vec<&str> = work_ids.iter().map(String::as_str).collect();
+    let series_by_work = super::publication::batch_series_by_work(tx, &wid_refs).await?;
     let mut parent_series = std::collections::BTreeSet::new();
     for wid in work_ids {
         crate::consolidation::consolidate_work_tx(tx, wid).await?;
-        let s_id: Option<String> = query_scalar(
-            "SELECT s.series_id FROM inventory_episodes ep \
-             JOIN inventory_seasons s ON s.id = ep.season_id \
-             WHERE ep.work_id = ?",
-        )
-        .bind(wid)
-        .fetch_optional(&mut **tx)
-        .await?;
-        if let Some(sid) = s_id
-            && !work_ids.contains(&sid)
+        if let Some(sid) = series_by_work.get(wid.as_str())
+            && !work_ids.contains(sid)
         {
-            parent_series.insert(sid);
+            parent_series.insert(sid.clone());
         }
     }
     for sid in parent_series {

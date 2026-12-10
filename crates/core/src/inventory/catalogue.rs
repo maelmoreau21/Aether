@@ -566,46 +566,39 @@ async fn compute_state_fingerprints(
     // The process-wide epoch (`invalidate_catalogue_cache`) and this database's own epoch
     // (`catalogue_changed`): a write to one database never invalidates another's pages.
     let epoch = cache::catalogue_epoch() ^ store.coherence.catalogue_epoch().rotate_left(32);
-    let has_user = i64::from(user_id.is_some());
-    let uid = user_id.unwrap_or("");
-    let check_progress = i64::from(include_progress && user_id.is_some());
+    let Some(uid) = user_id else {
+        let Ok(Some(cache_gen)) = crate::database::query_scalar::<_, i64>(
+            "SELECT CAST(COALESCE((SELECT gen FROM inventory_cache_generation WHERE id = 1), 0) AS BIGINT)",
+        )
+        .fetch_optional(&store.pool)
+        .await
+        else {
+            return StateFingerprints::default();
+        };
+        if cache_gen <= 0 {
+            return StateFingerprints::default();
+        }
+        let mut inv_h = mix64(0xcbf2_9ce4_8422_2325_u64, epoch);
+        inv_h = mix64(inv_h, cache_gen as u64);
+        let fp = to_positive_fp(inv_h);
+        return StateFingerprints {
+            inv_fp: fp,
+            meta_fp: fp,
+            page_fp: fp,
+        };
+    };
+
+    let check_progress = i64::from(include_progress);
     let mut stmt = query(
         "SELECT
            CAST(COALESCE((SELECT gen FROM inventory_cache_generation WHERE id = 1), 0) AS BIGINT),
-           (SELECT COUNT(*) FROM libraries),
-           CAST(COALESCE((SELECT SUM(enabled) FROM libraries), 0) AS BIGINT),
-           CAST(COALESCE((SELECT SUM(length(root) + length(node_id) + length(kind) + CASE WHEN COALESCE(options_json, '') LIKE '%adminAccess__false%' THEN 29 ELSE 0 END) FROM libraries), 0) AS BIGINT),
-           (SELECT COUNT(*) FROM media_nodes),
-           CAST(COALESCE((SELECT SUM(CASE status WHEN 'revoked' THEN 7 WHEN 'connected' THEN 1 ELSE 3 END) FROM media_nodes), 0) AS BIGINT),
-           (SELECT COUNT(*) FROM library_folders),
-           CAST(COALESCE((SELECT SUM(active * 17 + length(parent_id)) FROM library_folders), 0) AS BIGINT),
-           (SELECT COUNT(*) FROM work_image_order),
-           CAST(COALESCE((SELECT SUM(position) FROM work_image_order), 0) AS BIGINT),
-           (SELECT COUNT(*) FROM work_image_hidden),
-           (SELECT COUNT(*) FROM artwork_annotations),
-           CAST(COALESCE((SELECT SUM(pinned) FROM artwork_annotations), 0) AS BIGINT),
-           (SELECT COUNT(*) FROM inventory_works),
-           (SELECT COUNT(*) FROM inventory_assets),
-           (SELECT COUNT(*) FROM inventory_images),
-           (SELECT COUNT(*) FROM media_group_members),
-           CAST(COALESCE((SELECT SUM(length(work_id) * 13 + length(group_id) * 17) FROM media_group_members), 0) AS BIGINT),
-           (SELECT COUNT(*) FROM work_translations),
-           CAST(COALESCE((SELECT MAX(updated_at) FROM work_translations), 0) AS BIGINT),
-           CAST(COALESCE((SELECT SUM(length(root_snapshot) + length(library_id)) FROM inventory_sources), 0) AS BIGINT),
-           CASE WHEN ? = 1 THEN (SELECT COUNT(*) FROM parental_policies WHERE user_id = ?) ELSE CAST(0 AS BIGINT) END,
-           CASE WHEN ? = 1 THEN CAST(COALESCE((SELECT SUM(maximum_age * 7 + allow_unrated * 3 + length(blocked_tags_json) * 19) FROM parental_policies WHERE user_id = ?), 0) AS BIGINT) ELSE CAST(0 AS BIGINT) END,
-           CASE WHEN ? = 1 THEN (SELECT COUNT(*) FROM parental_blocked_tags WHERE user_id = ?) ELSE CAST(0 AS BIGINT) END,
-           CASE WHEN ? = 1 THEN CAST(COALESCE((SELECT SUM(length(tag_json)) FROM parental_blocked_tags WHERE user_id = ?), 0) AS BIGINT) ELSE CAST(0 AS BIGINT) END,
-           CASE WHEN ? = 1 THEN CAST(COALESCE((SELECT CASE role WHEN 'administrator' THEN 2 ELSE 1 END FROM users WHERE id = ?), 0) AS BIGINT) ELSE CAST(0 AS BIGINT) END,
-           (SELECT COUNT(*) FROM user_groups),
-           (SELECT COUNT(*) FROM user_group_members),
-           (SELECT COUNT(*) FROM user_group_libraries),
-           (SELECT COUNT(*) FROM account_profiles),
-           (SELECT COUNT(*) FROM user_media_kind_denials),
-           (SELECT COUNT(*) FROM group_media_kind_denials),
-           (SELECT COUNT(*) FROM library_permissions),
-           CASE WHEN ? = 1 THEN COALESCE((SELECT preferences_json FROM user_preferences WHERE user_id = ?), '') ELSE '' END,
-           CASE WHEN ? = 1 THEN COALESCE((SELECT MIN(tag_json) || '|' || MAX(tag_json) FROM parental_blocked_tags WHERE user_id = ?), '') ELSE '' END,
+           (SELECT COUNT(*) FROM parental_policies WHERE user_id = ?),
+           CAST(COALESCE((SELECT SUM(maximum_age * 7 + allow_unrated * 3 + length(blocked_tags_json) * 19) FROM parental_policies WHERE user_id = ?), 0) AS BIGINT),
+           (SELECT COUNT(*) FROM parental_blocked_tags WHERE user_id = ?),
+           CAST(COALESCE((SELECT SUM(length(tag_json)) FROM parental_blocked_tags WHERE user_id = ?), 0) AS BIGINT),
+           CAST(COALESCE((SELECT CASE role WHEN 'administrator' THEN 2 ELSE 1 END FROM users WHERE id = ?), 0) AS BIGINT),
+           COALESCE((SELECT preferences_json FROM user_preferences WHERE user_id = ?), ''),
+           COALESCE((SELECT MIN(tag_json) || '|' || MAX(tag_json) FROM parental_blocked_tags WHERE user_id = ?), ''),
            pp.cnt,
            pp.ws,
            pp.rv,
@@ -625,7 +618,7 @@ async fn compute_state_fingerprints(
          ) pp",
     );
     for _ in 0..7 {
-        stmt = stmt.bind(has_user).bind(uid);
+        stmt = stmt.bind(uid);
     }
     stmt = stmt.bind(check_progress).bind(uid);
     let Ok(Some(row)) = stmt.fetch_optional(&store.pool).await else {
@@ -636,24 +629,22 @@ async fn compute_state_fingerprints(
         return StateFingerprints::default();
     }
     let mut inv_h = mix64(0xcbf2_9ce4_8422_2325_u64, epoch);
-    for idx in 0..=20 {
-        inv_h = mix64(inv_h, row.try_get::<i64, usize>(idx).unwrap_or(0) as u64);
-    }
+    inv_h = mix64(inv_h, cache_gen as u64);
     let mut meta_h = inv_h;
-    for idx in 21..=32 {
+    for idx in 1..=5 {
         meta_h = mix64(meta_h, row.try_get::<i64, usize>(idx).unwrap_or(0) as u64);
     }
-    let prefs_json = row.try_get::<String, usize>(33).unwrap_or_default();
-    let tag_bounds = row.try_get::<String, usize>(34).unwrap_or_default();
+    let prefs_json = row.try_get::<String, usize>(6).unwrap_or_default();
+    let tag_bounds = row.try_get::<String, usize>(7).unwrap_or_default();
     meta_h = mix_str64(meta_h, &prefs_json);
     meta_h = mix_str64(meta_h, &tag_bounds);
     let mut page_h = meta_h;
     if check_progress == 1 {
-        for idx in 35..=38 {
+        for idx in 8..=11 {
             page_h = mix64(page_h, row.try_get::<i64, usize>(idx).unwrap_or(0) as u64);
         }
-        let min_id = row.try_get::<String, usize>(39).unwrap_or_default();
-        let max_id = row.try_get::<String, usize>(40).unwrap_or_default();
+        let min_id = row.try_get::<String, usize>(12).unwrap_or_default();
+        let max_id = row.try_get::<String, usize>(13).unwrap_or_default();
         page_h = mix_str64(page_h, &min_id);
         page_h = mix_str64(page_h, &max_id);
     }

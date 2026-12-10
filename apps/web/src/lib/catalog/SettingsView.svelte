@@ -12,9 +12,6 @@
   import AvatarEditor from './AvatarEditor.svelte';
   import OidcSettings from '../auth/OidcSettings.svelte';
   import AccountSecurity from '../auth/AccountSecurity.svelte';
-  import Requests from '../applications/Requests.svelte';
-  import Reports from '../applications/Reports.svelte';
-  import Statistics from '../statistics/Statistics.svelte';
   import LanguagePreferences from './LanguagePreferences.svelte';
   import Icon from '../ui/Icon.svelte';
   import type { IconName } from '../ui/Icon.svelte';
@@ -34,7 +31,7 @@
     const refresh=async()=>{const request=++revision;if(!$session){statisticsVisible=false;return;}try{const response=await fetch('/api/v1/playback/statistics',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(5000)});if(!response.ok)return;const value=await response.json();if(!disposed&&request===revision){statisticsVisible=value.canView===true;if(!statisticsVisible&&current==='statistics')current='account';}}catch{/* Optional feature stays hidden. */}};
     void refresh();const off=onSessionGenerationChange(()=>{statisticsVisible=false;void refresh();});
     window.addEventListener('statistics-settings-changed',refresh);
-    const timer=setInterval(()=>void refresh(),60000);
+    const timer=setInterval(()=>{if(document.visibilityState!=='visible')return;void refresh();},60000);
     return()=>{disposed=true;revision++;off();clearInterval(timer);window.removeEventListener('statistics-settings-changed',refresh);};
   });
 
@@ -277,7 +274,7 @@
         </div>
       </section>
       </div>
-            <div hidden={current !== 'display'}>
+      {#if current === 'display'}<div>
         <AppearanceCustomization />
         <RecommendationSettings />
         <section class="card" aria-labelledby="home-preferences-heading">
@@ -304,15 +301,35 @@
           <button type="submit" disabled={artworkSaving}>{artworkSaving ? $t('loading') : $t('save_display')}</button>
           {#if artworkError}<p role="alert">{artworkError}</p>{/if}
         </form>
-      </div>
-      <div hidden={current !== 'languages'}><LanguagePreferences /></div>
+      </div>{/if}
+      {#if current === 'languages'}<div><LanguagePreferences /></div>{/if}
       <!-- Data panels mount only while shown: nothing is fetched for hidden pages. -->
-      <div class="embedded-panel" hidden={current !== 'requests'}>{#if current === 'requests'}<h2>{$t('settings_requests')}</h2><Requests embedded />{/if}</div>
-      <div class="embedded-panel" hidden={current !== 'reports'}>{#if current === 'reports'}<h2>{$t('settings_reports')}</h2><Reports embedded />{/if}</div>
-      <div class="embedded-panel" hidden={current !== 'statistics'}>{#if current === 'statistics' && statisticsVisible}<Statistics embedded />{/if}</div>
-      <div hidden={current !== 'security'}><section class="card"><h2>{$t('security')}</h2><AccountSecurity mode="security" /><h3>{$t('sso_connection')}</h3><OidcSettings embedded /></section><section class="card"><NotificationSettings /></section></div>
-      <div hidden={current !== 'devices'}><section class="card"><h2>{$t('settings_nav_devices')}</h2><AccountSecurity mode="devices" /></section></div>
-      <div hidden={current !== 'playback'}><section class="card" aria-labelledby="playback-heading"><h2 id="playback-heading">{$t('playback')}</h2><p class="muted">{$t('playback_account_note')}</p>
+      {#if current === 'requests'}
+        <div class="embedded-panel">
+          <h2>{$t('settings_requests')}</h2>
+          {#await import('../applications/Requests.svelte') then { default: Requests }}
+            <Requests embedded />
+          {/await}
+        </div>
+      {/if}
+      {#if current === 'reports'}
+        <div class="embedded-panel">
+          <h2>{$t('settings_reports')}</h2>
+          {#await import('../applications/Reports.svelte') then { default: Reports }}
+            <Reports embedded />
+          {/await}
+        </div>
+      {/if}
+      {#if current === 'statistics' && statisticsVisible}
+        <div class="embedded-panel">
+          {#await import('../statistics/Statistics.svelte') then { default: Statistics }}
+            <Statistics embedded />
+          {/await}
+        </div>
+      {/if}
+      {#if current === 'security'}<div><section class="card"><h2>{$t('security')}</h2><AccountSecurity mode="security" /><h3>{$t('sso_connection')}</h3><OidcSettings embedded /></section><section class="card"><NotificationSettings /></section></div>{/if}
+      {#if current === 'devices'}<div><section class="card"><h2>{$t('settings_nav_devices')}</h2><AccountSecurity mode="devices" /></section></div>{/if}
+      {#if current === 'playback'}<div><section class="card" aria-labelledby="playback-heading"><h2 id="playback-heading">{$t('playback')}</h2><p class="muted">{$t('playback_account_note')}</p>
       <div class="pref-fields">
         <label>
           <span>{$t('settings_pref_subtitles')}</span>
@@ -529,8 +546,8 @@
             </label>
           </div>
         </section>
-      </section></div>
-      <div hidden={current !== 'about'}>
+      </section></div>{/if}
+      {#if current === 'about'}<div>
         <section class="card" aria-labelledby="about-heading">
           <h2 id="about-heading" class="card-title">{$t('about_server', { name: serverConfig?.name || 'Aether' })}</h2>
           <div class="profile-info-list">
@@ -574,7 +591,7 @@
             </div>
           </div>
         </section>
-      </div>
+      </div>{/if}
     </div>
   </div>
 </div>

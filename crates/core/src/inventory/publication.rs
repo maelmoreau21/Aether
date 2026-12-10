@@ -722,113 +722,28 @@ async fn publish(
                     let parsed_probe = decode(&probe_json).unwrap_or_default();
                     let version_spec =
                         crate::consolidation::derive_version_spec(&parsed_probe, &mime);
-                    let edition_id = query_scalar::<_, String>(
-                        "SELECT e.id FROM inventory_editions e \
-                         LEFT JOIN inventory_edition_metadata em ON em.edition_id=e.id \
-                         WHERE e.work_id=? AND COALESCE(em.edition_key,'standard')=? LIMIT 1",
+                    let version_id = ensure_edition_and_version(
+                        &mut tx,
+                        &ep_work_id,
+                        &edition_spec,
+                        &version_spec,
+                        true,
                     )
-                    .bind(&ep_work_id)
-                    .bind(&edition_spec.key)
-                    .fetch_optional(&mut *tx)
                     .await?;
-                    let edition_id = if let Some(edition_id) = edition_id {
-                        query(
-                            "INSERT INTO inventory_edition_metadata(edition_id,edition_key,label) VALUES(?,?,?) \
-                             ON CONFLICT(edition_id) DO UPDATE SET edition_key=excluded.edition_key,label=excluded.label",
-                        )
-                        .bind(&edition_id)
-                        .bind(&edition_spec.key)
-                        .bind(&edition_spec.label)
-                        .execute(&mut *tx)
-                        .await?;
-                        edition_id
-                    } else {
-                        let edition_id = id();
-                        query("INSERT INTO inventory_editions VALUES(?,?)")
-                            .bind(&edition_id)
-                            .bind(&ep_work_id)
-                            .execute(&mut *tx)
-                            .await?;
-                        query(
-                            "INSERT INTO inventory_edition_metadata(edition_id,edition_key,label) VALUES(?,?,?) \
-                             ON CONFLICT(edition_id) DO UPDATE SET edition_key=excluded.edition_key,label=excluded.label",
-                        )
-                        .bind(&edition_id)
-                        .bind(&edition_spec.key)
-                        .bind(&edition_spec.label)
-                        .execute(&mut *tx)
-                        .await?;
-                        edition_id
-                    };
-
-                    let existing_version_id = query_scalar::<_, String>(
-                        "SELECT v.id FROM inventory_versions v \
-                         LEFT JOIN inventory_version_metadata vm ON vm.version_id=v.id \
-                         WHERE v.edition_id=? AND COALESCE(vm.version_key,'default')=? LIMIT 1",
-                    )
-                    .bind(&edition_id)
-                    .bind(&version_spec.key)
-                    .fetch_optional(&mut *tx)
-                    .await?;
-                    let version_id = if let Some(version_id) = existing_version_id {
-                        query(
-                            "INSERT INTO inventory_version_metadata(version_id,version_key,label) VALUES(?,?,?) \
-                             ON CONFLICT(version_id) DO UPDATE SET version_key=excluded.version_key,label=excluded.label",
-                        )
-                        .bind(&version_id)
-                        .bind(&version_spec.key)
-                        .bind(&version_spec.label)
-                        .execute(&mut *tx)
-                        .await?;
-                        version_id
-                    } else {
-                        let version_id = id();
-                        query("INSERT INTO inventory_versions VALUES(?,?)")
-                            .bind(&version_id)
-                            .bind(&edition_id)
-                            .execute(&mut *tx)
-                            .await?;
-                        query(
-                            "INSERT INTO inventory_version_metadata(version_id,version_key,label) VALUES(?,?,?) \
-                             ON CONFLICT(version_id) DO UPDATE SET version_key=excluded.version_key,label=excluded.label",
-                        )
-                        .bind(&version_id)
-                        .bind(&version_spec.key)
-                        .bind(&version_spec.label)
-                        .execute(&mut *tx)
-                        .await?;
-                        version_id
-                    };
-                    let source_id = id();
                     let is_new_asset = previous_asset_id.is_none();
-                    let asset_id = previous_asset_id.unwrap_or_else(id);
-                    if !is_new_asset {
-                        query("DELETE FROM inventory_editorial WHERE asset_id=?")
-                            .bind(&asset_id)
-                            .execute(&mut *tx)
-                            .await?;
-                    }
-                    query(
-                        "INSERT INTO inventory_sources(id,version_id,library_id,root_snapshot) VALUES(?,?,?,?)",
+                    let asset_id = upsert_source_and_asset(
+                        &mut tx,
+                        &version_id,
+                        library_id,
+                        &root_snapshot,
+                        &relative_path,
+                        size,
+                        &modified_ns,
+                        &mime,
+                        &probe_json,
+                        previous_asset_id,
+                        !is_new_asset,
                     )
-                    .bind(&source_id)
-                    .bind(&version_id)
-                    .bind(library_id)
-                    .bind(&root_snapshot)
-                    .execute(&mut *tx)
-                    .await?;
-                    query(
-                        "INSERT INTO inventory_assets VALUES(?,?,?,?,?,?,?,?,1) ON CONFLICT(id) DO UPDATE SET source_id=excluded.source_id,size=excluded.size,modified_ns=excluded.modified_ns,mime=excluded.mime,probe_json=excluded.probe_json,available=1",
-                    )
-                    .bind(&asset_id)
-                    .bind(source_id)
-                    .bind(library_id)
-                    .bind(&relative_path)
-                    .bind(size)
-                    .bind(&modified_ns)
-                    .bind(&mime)
-                    .bind(&probe_json)
-                    .execute(&mut *tx)
                     .await?;
 
                     (asset_id, ep_work_id)
@@ -837,33 +752,7 @@ async fn publish(
                 affected_work_ids.insert(ep_work_id.clone());
 
                 if let Ok(probe) = decode(&probe_json) {
-                    let indexes: Vec<i64> =
-                        probe.streams.iter().map(|t| i64::from(t.index)).collect();
-                    let previous =
-                        query("SELECT id,stream_index FROM inventory_tracks WHERE asset_id=?")
-                            .bind(&asset_id)
-                            .fetch_all(&mut *tx)
-                            .await?;
-                    for r in previous {
-                        if !indexes.contains(&r.get("stream_index")) {
-                            query("DELETE FROM inventory_tracks WHERE id=?")
-                                .bind(r.get::<String, _>("id"))
-                                .execute(&mut *tx)
-                                .await?;
-                        }
-                    }
-                    for track in &probe.streams {
-                        query(
-                            "INSERT INTO inventory_tracks VALUES(?,?,?,?) 
-                             ON CONFLICT(asset_id,stream_index) DO UPDATE SET metadata_json=excluded.metadata_json",
-                        )
-                        .bind(id())
-                        .bind(&asset_id)
-                        .bind(i64::from(track.index))
-                        .bind(json!(track).to_string())
-                        .execute(&mut *tx)
-                        .await?;
-                    }
+                    sync_asset_tracks(&mut tx, &asset_id, &probe).await?;
                 }
             }
 
@@ -990,85 +879,22 @@ async fn publish(
                     let parsed_probe = decode(&existing_probe_json).unwrap_or_default();
                     let version_spec =
                         crate::consolidation::derive_version_spec(&parsed_probe, &mime);
-                    let edition_id = query_scalar::<_, String>(
-                        "SELECT e.id FROM inventory_editions e \
-                         LEFT JOIN inventory_edition_metadata em ON em.edition_id=e.id \
-                         WHERE e.work_id=? AND COALESCE(em.edition_key,'standard')=? LIMIT 1",
+                    let version_id = ensure_edition_and_version(
+                        &mut tx,
+                        &target_work_id,
+                        &edition_spec,
+                        &version_spec,
+                        false,
                     )
-                    .bind(&target_work_id)
-                    .bind(&edition_spec.key)
-                    .fetch_optional(&mut *tx)
                     .await?;
-                    let edition_id = if let Some(edition_id) = edition_id {
-                        edition_id
-                    } else {
-                        let edition_id = id();
-                        query("INSERT INTO inventory_editions VALUES(?,?)")
-                            .bind(&edition_id)
-                            .bind(&target_work_id)
-                            .execute(&mut *tx)
-                            .await?;
-                        query(
-                            "INSERT INTO inventory_edition_metadata(edition_id,edition_key,label) VALUES(?,?,?) \
-                             ON CONFLICT(edition_id) DO UPDATE SET edition_key=excluded.edition_key,label=excluded.label",
-                        )
-                        .bind(&edition_id)
-                        .bind(&edition_spec.key)
-                        .bind(&edition_spec.label)
-                        .execute(&mut *tx)
-                        .await?;
-                        edition_id
-                    };
-
-                    let existing_version_id = query_scalar::<_, String>(
-                        "SELECT v.id FROM inventory_versions v \
-                         LEFT JOIN inventory_version_metadata vm ON vm.version_id=v.id \
-                         WHERE v.edition_id=? AND COALESCE(vm.version_key,'default')=? LIMIT 1",
+                    reattach_existing_asset(
+                        &mut tx,
+                        &version_id,
+                        library_id,
+                        &root_snapshot,
+                        &existing_asset_id,
                     )
-                    .bind(&edition_id)
-                    .bind(&version_spec.key)
-                    .fetch_optional(&mut *tx)
                     .await?;
-                    let version_id = if let Some(version_id) = existing_version_id {
-                        version_id
-                    } else {
-                        let version_id = id();
-                        query("INSERT INTO inventory_versions VALUES(?,?)")
-                            .bind(&version_id)
-                            .bind(&edition_id)
-                            .execute(&mut *tx)
-                            .await?;
-                        query(
-                            "INSERT INTO inventory_version_metadata(version_id,version_key,label) VALUES(?,?,?) \
-                             ON CONFLICT(version_id) DO UPDATE SET version_key=excluded.version_key,label=excluded.label",
-                        )
-                        .bind(&version_id)
-                        .bind(&version_spec.key)
-                        .bind(&version_spec.label)
-                        .execute(&mut *tx)
-                        .await?;
-                        version_id
-                    };
-
-                    let source_id = id();
-                    query("DELETE FROM inventory_editorial WHERE asset_id=?")
-                        .bind(&existing_asset_id)
-                        .execute(&mut *tx)
-                        .await?;
-                    query(
-                        "INSERT INTO inventory_sources(id,version_id,library_id,root_snapshot) VALUES(?,?,?,?)",
-                    )
-                    .bind(&source_id)
-                    .bind(&version_id)
-                    .bind(library_id)
-                    .bind(&root_snapshot)
-                    .execute(&mut *tx)
-                    .await?;
-                    query("UPDATE inventory_assets SET source_id=?, available=1 WHERE id=?")
-                        .bind(&source_id)
-                        .bind(&existing_asset_id)
-                        .execute(&mut *tx)
-                        .await?;
 
                     affected_work_ids.insert(existing_work_id);
                 }
@@ -1182,113 +1008,28 @@ async fn publish(
                     let parsed_probe = decode(&probe_json).unwrap_or_default();
                     let version_spec =
                         crate::consolidation::derive_version_spec(&parsed_probe, &mime);
-                    let edition_id = query_scalar::<_, String>(
-                        "SELECT e.id FROM inventory_editions e \
-                         LEFT JOIN inventory_edition_metadata em ON em.edition_id=e.id \
-                         WHERE e.work_id=? AND COALESCE(em.edition_key,'standard')=? LIMIT 1",
+                    let version_id = ensure_edition_and_version(
+                        &mut tx,
+                        &work_id,
+                        &edition_spec,
+                        &version_spec,
+                        true,
                     )
-                    .bind(&work_id)
-                    .bind(&edition_spec.key)
-                    .fetch_optional(&mut *tx)
                     .await?;
-                    let edition_id = if let Some(edition_id) = edition_id {
-                        query(
-                            "INSERT INTO inventory_edition_metadata(edition_id,edition_key,label) VALUES(?,?,?) \
-                             ON CONFLICT(edition_id) DO UPDATE SET edition_key=excluded.edition_key,label=excluded.label",
-                        )
-                        .bind(&edition_id)
-                        .bind(&edition_spec.key)
-                        .bind(&edition_spec.label)
-                        .execute(&mut *tx)
-                        .await?;
-                        edition_id
-                    } else {
-                        let edition_id = id();
-                        query("INSERT INTO inventory_editions VALUES(?,?)")
-                            .bind(&edition_id)
-                            .bind(&work_id)
-                            .execute(&mut *tx)
-                            .await?;
-                        query(
-                            "INSERT INTO inventory_edition_metadata(edition_id,edition_key,label) VALUES(?,?,?) \
-                             ON CONFLICT(edition_id) DO UPDATE SET edition_key=excluded.edition_key,label=excluded.label",
-                        )
-                        .bind(&edition_id)
-                        .bind(&edition_spec.key)
-                        .bind(&edition_spec.label)
-                        .execute(&mut *tx)
-                        .await?;
-                        edition_id
-                    };
-
-                    let existing_version_id = query_scalar::<_, String>(
-                        "SELECT v.id FROM inventory_versions v \
-                         LEFT JOIN inventory_version_metadata vm ON vm.version_id=v.id \
-                         WHERE v.edition_id=? AND COALESCE(vm.version_key,'default')=? LIMIT 1",
-                    )
-                    .bind(&edition_id)
-                    .bind(&version_spec.key)
-                    .fetch_optional(&mut *tx)
-                    .await?;
-                    let version_id = if let Some(version_id) = existing_version_id {
-                        query(
-                            "INSERT INTO inventory_version_metadata(version_id,version_key,label) VALUES(?,?,?) \
-                             ON CONFLICT(version_id) DO UPDATE SET version_key=excluded.version_key,label=excluded.label",
-                        )
-                        .bind(&version_id)
-                        .bind(&version_spec.key)
-                        .bind(&version_spec.label)
-                        .execute(&mut *tx)
-                        .await?;
-                        version_id
-                    } else {
-                        let version_id = id();
-                        query("INSERT INTO inventory_versions VALUES(?,?)")
-                            .bind(&version_id)
-                            .bind(&edition_id)
-                            .execute(&mut *tx)
-                            .await?;
-                        query(
-                            "INSERT INTO inventory_version_metadata(version_id,version_key,label) VALUES(?,?,?) \
-                             ON CONFLICT(version_id) DO UPDATE SET version_key=excluded.version_key,label=excluded.label",
-                        )
-                        .bind(&version_id)
-                        .bind(&version_spec.key)
-                        .bind(&version_spec.label)
-                        .execute(&mut *tx)
-                        .await?;
-                        version_id
-                    };
-                    let source_id = id();
                     let is_new_asset = previous_asset_id.is_none();
-                    let asset_id = previous_asset_id.unwrap_or_else(id);
-                    if !is_new_asset {
-                        query("DELETE FROM inventory_editorial WHERE asset_id=?")
-                            .bind(&asset_id)
-                            .execute(&mut *tx)
-                            .await?;
-                    }
-                    query(
-                        "INSERT INTO inventory_sources(id,version_id,library_id,root_snapshot) VALUES(?,?,?,?)",
+                    let asset_id = upsert_source_and_asset(
+                        &mut tx,
+                        &version_id,
+                        library_id,
+                        &root_snapshot,
+                        &relative_path,
+                        size,
+                        &modified_ns,
+                        &mime,
+                        &probe_json,
+                        previous_asset_id,
+                        !is_new_asset,
                     )
-                    .bind(&source_id)
-                    .bind(&version_id)
-                    .bind(library_id)
-                    .bind(&root_snapshot)
-                    .execute(&mut *tx)
-                    .await?;
-                    query(
-                        "INSERT INTO inventory_assets VALUES(?,?,?,?,?,?,?,?,1) ON CONFLICT(id) DO UPDATE SET source_id=excluded.source_id,size=excluded.size,modified_ns=excluded.modified_ns,mime=excluded.mime,probe_json=excluded.probe_json,available=1",
-                    )
-                    .bind(&asset_id)
-                    .bind(source_id)
-                    .bind(library_id)
-                    .bind(&relative_path)
-                    .bind(size)
-                    .bind(&modified_ns)
-                    .bind(&mime)
-                    .bind(&probe_json)
-                    .execute(&mut *tx)
                     .await?;
 
                     (asset_id, work_id)
@@ -1297,33 +1038,7 @@ async fn publish(
                 affected_work_ids.insert(work_id.clone());
 
                 if let Ok(probe) = decode(&probe_json) {
-                    let indexes: Vec<i64> =
-                        probe.streams.iter().map(|t| i64::from(t.index)).collect();
-                    let previous =
-                        query("SELECT id,stream_index FROM inventory_tracks WHERE asset_id=?")
-                            .bind(&asset_id)
-                            .fetch_all(&mut *tx)
-                            .await?;
-                    for r in previous {
-                        if !indexes.contains(&r.get("stream_index")) {
-                            query("DELETE FROM inventory_tracks WHERE id=?")
-                                .bind(r.get::<String, _>("id"))
-                                .execute(&mut *tx)
-                                .await?;
-                        }
-                    }
-                    for track in &probe.streams {
-                        query(
-                            "INSERT INTO inventory_tracks VALUES(?,?,?,?) 
-                             ON CONFLICT(asset_id,stream_index) DO UPDATE SET metadata_json=excluded.metadata_json",
-                        )
-                        .bind(id())
-                        .bind(&asset_id)
-                        .bind(i64::from(track.index))
-                        .bind(json!(track).to_string())
-                        .execute(&mut *tx)
-                        .await?;
-                    }
+                    sync_asset_tracks(&mut tx, &asset_id, &probe).await?;
                 }
             }
 
@@ -1364,19 +1079,37 @@ async fn publish(
             break;
         }
 
-        for row in &chunk {
-            let work_id: String = row.get("work_id");
-            let artwork: std::collections::BTreeMap<String, media_contracts::media::LocalImage> =
-                serde_json::from_str(row.get("artwork_json")).unwrap_or_default();
+        let parsed_artwork: Vec<(
+            String,
+            std::collections::BTreeMap<String, media_contracts::media::LocalImage>,
+        )> = chunk
+            .iter()
+            .map(|row| {
+                let work_id: String = row.get("work_id");
+                let artwork: std::collections::BTreeMap<
+                    String,
+                    media_contracts::media::LocalImage,
+                > = serde_json::from_str(row.get("artwork_json")).unwrap_or_default();
+                (work_id, artwork)
+            })
+            .collect();
+        let series_work_ids: Vec<&str> = parsed_artwork
+            .iter()
+            .filter(|(_, art)| art.keys().any(|k| k.starts_with("series/")))
+            .map(|(wid, _)| wid.as_str())
+            .collect();
+        let series_by_work = batch_series_by_work(&mut tx, &series_work_ids).await?;
+
+        for (idx, row) in chunk.iter().enumerate() {
+            let (work_id, artwork) = &parsed_artwork[idx];
             for (role, image) in artwork {
                 let (owner, role) = if let Some(role) = role.strip_prefix("series/") {
-                    let owner: Option<String> = query_scalar("SELECT s.series_id FROM inventory_seasons s JOIN inventory_episodes ep ON ep.season_id=s.id WHERE ep.work_id=?").bind(&work_id).fetch_optional(&mut *tx).await?;
-                    let Some(owner) = owner else {
+                    let Some(owner) = series_by_work.get(work_id.as_str()) else {
                         continue;
                     };
-                    (owner, role.to_owned())
+                    (owner.clone(), role.to_owned())
                 } else {
-                    (work_id.clone(), role)
+                    (work_id.clone(), role.clone())
                 };
                 query("INSERT INTO inventory_images(id,work_id,library_id,root_snapshot,relative_path,size,modified_ns,mime,priority,available,role) VALUES(?,?,?,?,?,?,?,?,100,1,?) ON CONFLICT(work_id,root_snapshot,relative_path) DO UPDATE \
                         SET size=excluded.size,modified_ns=excluded.modified_ns,mime=excluded.mime,available=1,role=excluded.role")
@@ -1407,7 +1140,7 @@ async fn publish(
                             size=excluded.size, modified_ns=excluded.modified_ns, mime=excluded.mime, priority=excluded.priority, available=1",
                     )
                     .bind(id())
-                    .bind(&work_id)
+                    .bind(work_id)
                     .bind(library_id)
                     .bind(&root_snapshot)
                     .bind(&poster_path)
@@ -1454,7 +1187,7 @@ async fn publish(
                 || curr_priority != nfo_priority;
 
             if changed {
-                affected_work_ids.insert(work_id);
+                affected_work_ids.insert(work_id.clone());
 
                 query(
                     "INSERT INTO inventory_editorial(asset_id,fallback_json) VALUES(?,?) 
@@ -1558,7 +1291,7 @@ async fn publish(
     .await?;
 
     if matches!(refresh_mode.as_str(), "missing_metadata" | "full") {
-        let _ = crate::automation::schedule_library(
+        crate::automation::schedule_library(
             &mut tx,
             library_id,
             "metadata.missing",
@@ -1566,7 +1299,7 @@ async fn publish(
             None,
             media_contracts::protocol::unix_now(),
         )
-        .await;
+        .await?;
     }
 
     // The scheduler shows these warm-ups as a run of the library's preview sub-task. Whether a
@@ -1657,4 +1390,234 @@ async fn publish(
     crate::task_engine::WAKE.notify_one();
     crate::system_memory::trim_memory();
     Ok(Publication::Published)
+}
+
+pub(super) async fn ensure_edition_and_version(
+    tx: &mut sqlx::Transaction<'_, sqlx::Any>,
+    work_id: &str,
+    edition_spec: &crate::consolidation::EditionSpec,
+    version_spec: &crate::consolidation::VersionSpec,
+    update_existing_metadata: bool,
+) -> Result<String, sqlx::Error> {
+    let existing_edition_id = query_scalar::<_, String>(
+        "SELECT e.id FROM inventory_editions e \
+         LEFT JOIN inventory_edition_metadata em ON em.edition_id=e.id \
+         WHERE e.work_id=? AND COALESCE(em.edition_key,'standard')=? LIMIT 1",
+    )
+    .bind(work_id)
+    .bind(&edition_spec.key)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let edition_id = if let Some(edition_id) = existing_edition_id {
+        if update_existing_metadata {
+            query(
+                "INSERT INTO inventory_edition_metadata(edition_id,edition_key,label) VALUES(?,?,?) \
+                 ON CONFLICT(edition_id) DO UPDATE SET edition_key=excluded.edition_key,label=excluded.label",
+            )
+            .bind(&edition_id)
+            .bind(&edition_spec.key)
+            .bind(&edition_spec.label)
+            .execute(&mut **tx)
+            .await?;
+        }
+        edition_id
+    } else {
+        let edition_id = id();
+        query("INSERT INTO inventory_editions VALUES(?,?)")
+            .bind(&edition_id)
+            .bind(work_id)
+            .execute(&mut **tx)
+            .await?;
+        query(
+            "INSERT INTO inventory_edition_metadata(edition_id,edition_key,label) VALUES(?,?,?) \
+             ON CONFLICT(edition_id) DO UPDATE SET edition_key=excluded.edition_key,label=excluded.label",
+        )
+        .bind(&edition_id)
+        .bind(&edition_spec.key)
+        .bind(&edition_spec.label)
+        .execute(&mut **tx)
+        .await?;
+        edition_id
+    };
+
+    let existing_version_id = query_scalar::<_, String>(
+        "SELECT v.id FROM inventory_versions v \
+         LEFT JOIN inventory_version_metadata vm ON vm.version_id=v.id \
+         WHERE v.edition_id=? AND COALESCE(vm.version_key,'default')=? LIMIT 1",
+    )
+    .bind(&edition_id)
+    .bind(&version_spec.key)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some(version_id) = existing_version_id {
+        if update_existing_metadata {
+            query(
+                "INSERT INTO inventory_version_metadata(version_id,version_key,label) VALUES(?,?,?) \
+                 ON CONFLICT(version_id) DO UPDATE SET version_key=excluded.version_key,label=excluded.label",
+            )
+            .bind(&version_id)
+            .bind(&version_spec.key)
+            .bind(&version_spec.label)
+            .execute(&mut **tx)
+            .await?;
+        }
+        Ok(version_id)
+    } else {
+        let version_id = id();
+        query("INSERT INTO inventory_versions VALUES(?,?)")
+            .bind(&version_id)
+            .bind(&edition_id)
+            .execute(&mut **tx)
+            .await?;
+        query(
+            "INSERT INTO inventory_version_metadata(version_id,version_key,label) VALUES(?,?,?) \
+             ON CONFLICT(version_id) DO UPDATE SET version_key=excluded.version_key,label=excluded.label",
+        )
+        .bind(&version_id)
+        .bind(&version_spec.key)
+        .bind(&version_spec.label)
+        .execute(&mut **tx)
+        .await?;
+        Ok(version_id)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn upsert_source_and_asset(
+    tx: &mut sqlx::Transaction<'_, sqlx::Any>,
+    version_id: &str,
+    library_id: &str,
+    root_snapshot: &str,
+    relative_path: &str,
+    size: i64,
+    modified_ns: &str,
+    mime: &str,
+    probe_json: &str,
+    previous_asset_id: Option<String>,
+    delete_editorial: bool,
+) -> Result<String, sqlx::Error> {
+    let source_id = id();
+    let asset_id = previous_asset_id.unwrap_or_else(id);
+    if delete_editorial {
+        query("DELETE FROM inventory_editorial WHERE asset_id=?")
+            .bind(&asset_id)
+            .execute(&mut **tx)
+            .await?;
+    }
+    query("INSERT INTO inventory_sources(id,version_id,library_id,root_snapshot) VALUES(?,?,?,?)")
+        .bind(&source_id)
+        .bind(version_id)
+        .bind(library_id)
+        .bind(root_snapshot)
+        .execute(&mut **tx)
+        .await?;
+    query(
+        "INSERT INTO inventory_assets VALUES(?,?,?,?,?,?,?,?,1) \
+         ON CONFLICT(id) DO UPDATE SET source_id=excluded.source_id,size=excluded.size,\
+         modified_ns=excluded.modified_ns,mime=excluded.mime,probe_json=excluded.probe_json,available=1",
+    )
+    .bind(&asset_id)
+    .bind(source_id)
+    .bind(library_id)
+    .bind(relative_path)
+    .bind(size)
+    .bind(modified_ns)
+    .bind(mime)
+    .bind(probe_json)
+    .execute(&mut **tx)
+    .await?;
+    Ok(asset_id)
+}
+
+async fn reattach_existing_asset(
+    tx: &mut sqlx::Transaction<'_, sqlx::Any>,
+    version_id: &str,
+    library_id: &str,
+    root_snapshot: &str,
+    existing_asset_id: &str,
+) -> Result<(), sqlx::Error> {
+    let source_id = id();
+    query("DELETE FROM inventory_editorial WHERE asset_id=?")
+        .bind(existing_asset_id)
+        .execute(&mut **tx)
+        .await?;
+    query("INSERT INTO inventory_sources(id,version_id,library_id,root_snapshot) VALUES(?,?,?,?)")
+        .bind(&source_id)
+        .bind(version_id)
+        .bind(library_id)
+        .bind(root_snapshot)
+        .execute(&mut **tx)
+        .await?;
+    query("UPDATE inventory_assets SET source_id=?, available=1 WHERE id=?")
+        .bind(&source_id)
+        .bind(existing_asset_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn sync_asset_tracks(
+    tx: &mut sqlx::Transaction<'_, sqlx::Any>,
+    asset_id: &str,
+    probe: &crate::media::Probe,
+) -> Result<(), sqlx::Error> {
+    let indexes: Vec<i64> = probe.streams.iter().map(|t| i64::from(t.index)).collect();
+    let previous = query("SELECT id,stream_index FROM inventory_tracks WHERE asset_id=?")
+        .bind(asset_id)
+        .fetch_all(&mut **tx)
+        .await?;
+    for r in previous {
+        if !indexes.contains(&r.get("stream_index")) {
+            query("DELETE FROM inventory_tracks WHERE id=?")
+                .bind(r.get::<String, _>("id"))
+                .execute(&mut **tx)
+                .await?;
+        }
+    }
+    for track in &probe.streams {
+        query(
+            "INSERT INTO inventory_tracks VALUES(?,?,?,?) \
+             ON CONFLICT(asset_id,stream_index) DO UPDATE SET metadata_json=excluded.metadata_json",
+        )
+        .bind(id())
+        .bind(asset_id)
+        .bind(i64::from(track.index))
+        .bind(json!(track).to_string())
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn batch_series_by_work(
+    tx: &mut sqlx::Transaction<'_, sqlx::Any>,
+    work_ids: &[&str],
+) -> Result<HashMap<String, String>, sqlx::Error> {
+    let mut out = HashMap::new();
+    for chunk in work_ids.chunks(400) {
+        if chunk.is_empty() {
+            continue;
+        }
+        let mut builder = sqlx::QueryBuilder::<sqlx::Any>::new(
+            "SELECT ep.work_id, s.series_id FROM inventory_episodes ep \
+             JOIN inventory_seasons s ON s.id = ep.season_id \
+             WHERE ep.work_id IN (",
+        );
+        let mut sep = builder.separated(",");
+        for wid in chunk {
+            sep.push_bind((*wid).to_owned());
+        }
+        sep.push_unseparated(")");
+        let sql = crate::database::normalize_sql(builder.sql().as_str());
+        let args = sqlx::Execute::take_arguments(&mut builder.build())
+            .map_err(|e| sqlx::Error::Protocol(e.to_string()))?
+            .unwrap_or_default();
+        let rows = sqlx::query_with(sqlx::AssertSqlSafe(sql), args)
+            .fetch_all(&mut **tx)
+            .await?;
+        for row in rows {
+            out.insert(row.get("work_id"), row.get("series_id"));
+        }
+    }
+    Ok(out)
 }

@@ -240,6 +240,11 @@ pub fn start_channel_worker(state: NodeServerState) -> tokio::task::JoinHandle<(
                             NodeCommandType::SyncInventory => {
                                 if let Ok(sync) =
                                     serde_json::from_value::<LibraryInventorySync>(cmd.payload)
+                                    && super::routes::validate_inventory_sync_roots(
+                                        &sync,
+                                        &state.config.allowed_roots,
+                                    )
+                                    .await
                                 {
                                     {
                                         let mut inv = state
@@ -410,13 +415,21 @@ async fn handle_channel_stream_relay(state: NodeServerState, req: StreamRelayReq
             .inventory
             .read()
             .unwrap_or_else(|e| e.into_inner())
-            .grant_for_image(&identity.node_id, &req.target_id)
+            .grant_for_image_in_roots(
+                &identity.node_id,
+                &req.target_id,
+                &state.config.allowed_roots,
+            )
     } else {
         state
             .inventory
             .read()
             .unwrap_or_else(|e| e.into_inner())
-            .grant_for_asset(&identity.node_id, &req.target_id)
+            .grant_for_asset_in_roots(
+                &identity.node_id,
+                &req.target_id,
+                &state.config.allowed_roots,
+            )
     };
 
     let Some(grant) = grant else {

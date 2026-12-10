@@ -399,23 +399,23 @@ async fn events(
     )
     .await?;
     let mut sources = std::collections::HashMap::new();
+    let is_music = row.get::<String, _>("kind") == "music";
     for event in &batch.events {
         if let Some(source_id) = &event.source_media_id
             && !sources.contains_key(source_id)
         {
-            let source = resolve(
-                &auth,
-                &actor,
-                source_id,
-                row.get::<String, _>("kind") == "music",
-            )
-            .await?;
-            sources.insert(source_id.clone(), source);
+            let source = resolve(&auth, &actor, source_id, is_music).await?;
+            let canonical = if source.kind == "music" {
+                source.media_id.clone()
+            } else {
+                crate::product::canonical_work(&auth.store, &source.media_id).await?
+            };
+            sources.insert(source_id.clone(), (source, canonical));
         }
     }
     let epoch = now();
     let mut conn = auth.store.pool.acquire().await.map_err(db)?;
-    let mut tx = crate::database::begin_write_serialized(&mut conn, LOCK)
+    let mut tx = crate::database::begin_write_scoped(&mut conn, "statistics_session", &id)
         .await
         .map_err(db)?;
     let (enabled, generation): (i64, i64) =
@@ -449,6 +449,9 @@ async fn events(
     let started: i64 = row.get("started_at");
     let mut end: Option<i64> = None;
     let mut reason = String::new();
+    let mut dim_deltas: std::collections::HashMap<(&'static str, String), f64> =
+        std::collections::HashMap::new();
+    let mut daily_deltas: std::collections::HashMap<i64, f64> = std::collections::HashMap::new();
     for event in batch
         .events
         .iter()
@@ -491,17 +494,12 @@ async fn events(
             ),
         ];
         let gained = state.apply(event).map_err(|_| StatusCode::BAD_REQUEST)?;
-        if let Some(source) = event
+        if let Some((source, canonical)) = event
             .source_media_id
             .as_ref()
             .and_then(|id| sources.get(id))
         {
-            let canonical = if source.kind == "music" {
-                source.media_id.clone()
-            } else {
-                crate::product::canonical_work(&auth.store, &source.media_id).await?
-            };
-            if canonical != row.get::<String, _>("canonical_id") {
+            if canonical != &row.get::<String, _>("canonical_id") {
                 return Err(StatusCode::BAD_REQUEST);
             }
             query("UPDATE statistics_sessions SET asset_id=?,media_id=?,library_id=?,node_id=? WHERE id=?")
@@ -513,8 +511,7 @@ async fn events(
             .execute(&mut *tx).await.map_err(db)?;
         if gained > 0.0 {
             for (dimension, label) in dimensions {
-                query("INSERT INTO statistics_dimensions(session_id,dimension,label,seconds) VALUES(?,?,?,?) ON CONFLICT(session_id,dimension,label) DO UPDATE SET seconds=statistics_dimensions.seconds+excluded.seconds")
-                    .bind(&id).bind(dimension).bind(label).bind(gained).execute(&mut *tx).await.map_err(db)?;
+                *dim_deltas.entry((dimension, label)).or_default() += gained;
             }
             // Split observed time across UTC midnight without attributing it to ingestion time.
             let a = started as f64 + previous_ms / 1000.0;
@@ -528,8 +525,7 @@ async fn events(
             };
             for (date, seconds) in [(day, first), (day + 86400, gained - first)] {
                 if seconds > 0.0 {
-                    query("INSERT INTO statistics_daily(session_id,day,seconds) VALUES(?,?,?) ON CONFLICT(session_id,day) DO UPDATE SET seconds=statistics_daily.seconds+excluded.seconds")
-                    .bind(&id).bind(date).bind(seconds).execute(&mut *tx).await.map_err(db)?;
+                    *daily_deltas.entry(date).or_default() += seconds;
                 }
             }
         }
@@ -543,6 +539,14 @@ async fn events(
             .into();
         }
         last = event.sequence;
+    }
+    for ((dimension, label), seconds) in dim_deltas {
+        query("INSERT INTO statistics_dimensions(session_id,dimension,label,seconds) VALUES(?,?,?,?) ON CONFLICT(session_id,dimension,label) DO UPDATE SET seconds=statistics_dimensions.seconds+excluded.seconds")
+            .bind(&id).bind(dimension).bind(label).bind(seconds).execute(&mut *tx).await.map_err(db)?;
+    }
+    for (date, seconds) in daily_deltas {
+        query("INSERT INTO statistics_daily(session_id,day,seconds) VALUES(?,?,?) ON CONFLICT(session_id,day) DO UPDATE SET seconds=statistics_daily.seconds+excluded.seconds")
+            .bind(&id).bind(date).bind(seconds).execute(&mut *tx).await.map_err(db)?;
     }
     query("UPDATE statistics_sessions SET updated_at=?,ended_at=?,end_reason=?,state_json=?,seconds=?,covered_seconds=?,duration=?,completed=?,last_sequence=? WHERE id=?")
         .bind(epoch).bind(end).bind(reason).bind(serde_json::to_string(&state).map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?)

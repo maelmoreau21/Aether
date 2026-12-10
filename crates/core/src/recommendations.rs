@@ -338,16 +338,30 @@ async fn recommend(
     }
     let (mut items, personalized) = rank(&pool, &signals, options.exclude_watched);
     // Recheck live permissions/parental rules before returning explanations or media metadata.
+    let mut check_ids: Vec<String> = Vec::new();
+    for item in &items {
+        if let Some(id) = item["id"].as_str().filter(|s| !s.is_empty())
+            && !check_ids.iter().any(|x| x == id)
+        {
+            check_ids.push(id.to_owned());
+        }
+        if let Some(seed) = item["recommendationSeedId"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            && !check_ids.iter().any(|x| x == seed)
+        {
+            check_ids.push(seed.to_owned());
+        }
+    }
+    let allowed_ids = batch_authorized_ids(&auth, &actor, &check_ids).await?;
     let mut allowed = Vec::new();
     for mut item in items.drain(..) {
-        if crate::feedback::authorized(&auth, &headers, item["id"].as_str().unwrap_or(""), false)
-            .await
-            .is_ok()
+        if item["id"]
+            .as_str()
+            .is_some_and(|id| allowed_ids.contains(id))
         {
             if let Some(seed) = item["recommendationSeedId"].as_str()
-                && crate::feedback::authorized(&auth, &headers, seed, false)
-                    .await
-                    .is_err()
+                && !allowed_ids.contains(seed)
             {
                 item["recommendationReason"] = json!("À découvrir dans votre catalogue");
                 item["recommendationBecause"] = Value::Null;
@@ -358,12 +372,115 @@ async fn recommend(
             allowed.push(item);
         }
     }
-    if auth.authenticate(&headers).await.is_err() {
-        return Err(error(StatusCode::UNAUTHORIZED, "authentication_required"));
-    }
     Ok(Json(
         json!({"enabled":true,"items":allowed,"mode":if personalized {"personalized"} else {"discovery"},"inspectedCount":pool.len(),"candidateLimit":POOL_LIMIT,"truncated":catalogue["hasMore"]}),
     ))
+}
+
+async fn batch_authorized_ids(
+    auth: &AuthState,
+    actor: &crate::auth::Authenticated,
+    ids: &[String],
+) -> Result<std::collections::HashSet<String>, Error> {
+    if ids.is_empty() {
+        return Ok(std::collections::HashSet::new());
+    }
+    let role = actor.user.role.as_str();
+    let user_id = &actor.user.id;
+    let mut builder = sqlx::QueryBuilder::<sqlx::Any>::new(
+        "SELECT w.id AS req_id, w.id AS resolved_id \
+         FROM inventory_works w \
+         JOIN libraries l ON l.id=w.library_id \
+         JOIN media_nodes n ON n.id=l.node_id \
+         WHERE w.id IN (",
+    );
+    let mut sep = builder.separated(",");
+    for id in ids {
+        sep.push_bind(id.clone());
+    }
+    sep.push_unseparated(
+        ") AND w.kind IN ('film','series','episode') AND l.enabled=1 AND n.status != 'revoked' \
+         AND ((",
+    );
+    builder
+        .push_bind(role)
+        .push(
+            "='administrator' AND NOT EXISTS(SELECT 1 FROM libraries hx \
+             LEFT JOIN library_folders hxf ON hxf.library_id=hx.id AND hxf.active=1 \
+             LEFT JOIN libraries hxp ON hxp.id=hxf.parent_id \
+             WHERE hx.id=l.id AND COALESCE(hxp.options_json,hx.options_json) LIKE '%adminAccess__false%')) \
+             OR EXISTS(SELECT 1 FROM effective_library_permissions p WHERE p.library_id=l.id AND p.user_id=",
+        )
+        .push_bind(user_id.clone())
+        .push(
+            ")) \
+             UNION \
+             SELECT gm.group_id AS req_id, gw.id AS resolved_id \
+             FROM media_group_members gm \
+             JOIN inventory_works gw ON gw.id=gm.work_id \
+             JOIN libraries gl ON gl.id=gw.library_id \
+             JOIN media_nodes gn ON gn.id=gl.node_id \
+             WHERE gm.group_id IN (",
+        );
+    let mut sep2 = builder.separated(",");
+    for id in ids {
+        sep2.push_bind(id.clone());
+    }
+    sep2.push_unseparated(
+        ") AND gw.kind IN ('film','series','episode') AND gl.enabled=1 AND gn.status != 'revoked' \
+         AND ((",
+    );
+    builder
+        .push_bind(role)
+        .push(
+            "='administrator' AND NOT EXISTS(SELECT 1 FROM libraries hx \
+             LEFT JOIN library_folders hxf ON hxf.library_id=hx.id AND hxf.active=1 \
+             LEFT JOIN libraries hxp ON hxp.id=hxf.parent_id \
+             WHERE hx.id=gl.id AND COALESCE(hxp.options_json,hx.options_json) LIKE '%adminAccess__false%')) \
+             OR EXISTS(SELECT 1 FROM effective_library_permissions p WHERE p.library_id=gl.id AND p.user_id=",
+        )
+        .push_bind(user_id.clone())
+        .push("))");
+
+    let sql = crate::database::normalize_sql(builder.sql().as_str());
+    let args = builder
+        .build()
+        .take_arguments()
+        .map_err(|_| {
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "recommendations_unavailable",
+            )
+        })?
+        .unwrap_or_default();
+    let rows = sqlx::query_with(sqlx::AssertSqlSafe(sql), args)
+        .fetch_all(auth.store.pool())
+        .await
+        .map_err(db)?;
+
+    let mut req_to_resolved: Vec<(String, String)> = Vec::with_capacity(rows.len());
+    let mut check_items: Vec<Value> = Vec::new();
+    let mut seen_resolved = std::collections::HashSet::new();
+    for r in rows {
+        let req_id: String = r.get("req_id");
+        let resolved_id: String = r.get("resolved_id");
+        if seen_resolved.insert(resolved_id.clone()) {
+            check_items.push(json!({"id": resolved_id}));
+        }
+        req_to_resolved.push((req_id, resolved_id));
+    }
+    crate::product::retain_parental_allowed(&auth.store, user_id, &mut check_items)
+        .await
+        .map_err(|status| error(status, "recommendations_unavailable"))?;
+    let parental_ok: std::collections::HashSet<String> = check_items
+        .into_iter()
+        .filter_map(|v| v["id"].as_str().map(str::to_owned))
+        .collect();
+    Ok(req_to_resolved
+        .into_iter()
+        .filter(|(_, resolved)| parental_ok.contains(resolved))
+        .map(|(req, _)| req)
+        .collect())
 }
 
 async fn signal_rows(

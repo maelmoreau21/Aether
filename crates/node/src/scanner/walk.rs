@@ -190,7 +190,7 @@ where
             continue;
         }
         if metadata.is_dir() {
-            if directory_is_ignored(&path) {
+            if directory_is_ignored(&path).await {
                 continue;
             }
             match tokio::fs::read_dir(&path).await {
@@ -292,7 +292,7 @@ where
             }
         };
         // Do not persist metadata paired with a file changed during its probe.
-        if opened.verify_unchanged_sync().is_err()
+        if opened.verify_unchanged_sync_async().await.is_err()
             || file_size != metadata.len()
             || opened.modified() != metadata.modified().ok()
         {

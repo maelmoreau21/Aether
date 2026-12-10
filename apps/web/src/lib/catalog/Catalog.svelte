@@ -65,6 +65,7 @@
   let playerLoading: Promise<void> | undefined;
   let launchingEpisodeId = $state<string | null>(null);
   let launching = $state(false);
+  let partyOpen = $state(false);
   let episodeLaunchController: AbortController | null = null;
 
   // Account Preferences (saved in localStorage for persistence)
@@ -267,6 +268,10 @@
     const chosen = targetMediaId && targetMediaId === detail?.id && current ? current.id : targetMediaId;
     const targetId = chosen || current?.id || (allowedIds.includes(selected) ? selected : allowedIds[0]);
     if (!targetId) return;
+    if (episodeLaunchController) {
+      episodeLaunchController.abort();
+      episodeLaunchController = null;
+    }
     const controller = new AbortController();
     episodeLaunchController = controller;
     launching = true;
@@ -276,16 +281,25 @@
       const descriptor = revalidateMediaDescriptor(targetId, controller.signal);
       void descriptor.catch(() => {});
       await loadPlayer();
+      partyOpen = true;
       await tick();
+      if (controller.signal.aborted) return;
       immersive?.joinParty(partyId, descriptor);
       const item = await descriptor;
+      if (controller.signal.aborted) return;
       media = [...media.filter(m => m.id !== item.id), item];
       selected = item.id;
     } catch (err) {
-      mediaError = err instanceof Error ? err.message : $t('party_join_failed');
-      immersive?.close();
+      if (!controller.signal.aborted) {
+        mediaError = err instanceof Error ? err.message : $t('party_join_failed');
+        partyOpen = false;
+        immersive?.close();
+      }
     } finally {
-      launching = false;
+      if (episodeLaunchController === controller) {
+        episodeLaunchController = null;
+        launching = false;
+      }
     }
   }
 
@@ -721,7 +735,7 @@
   {/if}
 </main>
 
-{#if (detail || quickWork) && ImmersivePlayerComponent && createPlayer}
+{#if (detail || quickWork || partyOpen) && ImmersivePlayerComponent && createPlayer}
   <ImmersivePlayerComponent
     bind:this={immersive}
     catalogue={playerMedia}
@@ -730,6 +744,7 @@
     {nextLabel}
     {nextImage}
     onNext={nextEpisode ? playNext : undefined}
+    onClose={() => { partyOpen = false; }}
   />
 {/if}
 

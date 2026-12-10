@@ -455,9 +455,11 @@ impl WatchPartyHub {
             });
         }
 
-        let room_arc = Arc::new(RwLock::new(room));
         let mut rooms = self.rooms.write().await;
-        rooms.insert(party_id.to_string(), room_arc.clone());
+        let room_arc = rooms
+            .entry(party_id.to_string())
+            .or_insert_with(|| Arc::new(RwLock::new(room)))
+            .clone();
         Some(room_arc)
     }
 
@@ -465,5 +467,43 @@ impl WatchPartyHub {
     pub async fn evict_room(&self, party_id: &str) {
         let mut rooms = self.rooms.write().await;
         rooms.remove(party_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{database::query, identity::IdentityStore};
+
+    #[tokio::test]
+    async fn get_or_load_room_concurrent_calls_return_same_room_arc() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = IdentityStore::open(&temp.path().join("hub-race.sqlite"))
+            .await
+            .unwrap();
+        let now = current_epoch_s();
+        query("INSERT INTO users (id, role, created_at) VALUES ('host-1', 'user', ?)")
+            .bind(now)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        query(
+            "INSERT INTO watch_parties (id, name, host_user_id, media_id, control_mode, state, current_position_ms, position_updated_at_ms, is_locked, wait_for_buffering, created_at) \
+             VALUES ('party-hub-race', 'Test', 'host-1', 'media-1', 'host_only', 'waiting', 0, 0, 0, 1, ?)",
+        )
+        .bind(now)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+
+        let hub = WatchPartyHub::new(store.clone());
+        let (first, second) = tokio::join!(
+            hub.get_or_load_room("party-hub-race"),
+            hub.get_or_load_room("party-hub-race")
+        );
+        let first = first.expect("room should load");
+        let second = second.expect("room should load");
+        assert!(Arc::ptr_eq(&first, &second));
+        store.close().await;
     }
 }

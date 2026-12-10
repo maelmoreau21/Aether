@@ -54,7 +54,7 @@ impl NativeAudio {
         let method = request.method().clone();
         let headers = request.headers().clone();
         async move {
-            opened.verify_unchanged()?;
+            opened.verify_unchanged_async().await?;
             let key = format!(
                 "{:?}:{}:{}",
                 opened.canonical_path(),
@@ -105,7 +105,7 @@ impl NativeAudio {
                     let (parsed, _indexing) =
                         guarded_index_task(indexing, move || load_index(file)).await?;
                     let index = Arc::new(parsed);
-                    opened.verify_unchanged_sync()?;
+                    opened.verify_unchanged_sync_async().await?;
                     let mut cache = self.cache.lock().await;
                     while cache.len() >= 8
                         || cache.iter().map(|entry| entry.index.bytes).sum::<usize>() + index.bytes
@@ -139,7 +139,7 @@ impl NativeAudio {
                 .find(|track| track.id == track_id)
                 .ok_or_else(|| unsupported("native Opus track ID unavailable"))?;
             let window = track.window(&index.data, chunk)?;
-            opened.verify_unchanged()?;
+            opened.verify_unchanged_async().await?;
             let total = window.prefix.len() as u64 + window.total;
             let range = headers.get(header::RANGE).map(|raw| {
                 raw.to_str()

@@ -473,7 +473,7 @@ async fn list(
     .fetch_all(&auth.store.pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let mut items: Vec<(String, Value)> = rows
+    let items: Vec<(String, Value)> = rows
         .iter()
         .map(|row| {
             let mut v = value(row);
@@ -484,14 +484,25 @@ async fn list(
             (resolved_id, v)
         })
         .collect();
-    let mut allowed: Vec<(String, Option<String>, String, Value)> = Vec::new();
-    for (resolved_id, item) in items.drain(..) {
-        if crate::product::parental_allowed(&auth.store, &identity.user.id, &resolved_id).await? {
+    let mut check_items: Vec<Value> = items
+        .iter()
+        .map(|(resolved_id, _)| json!({"id": resolved_id}))
+        .collect();
+    crate::product::retain_parental_allowed(&auth.store, &identity.user.id, &mut check_items)
+        .await?;
+    let allowed_ids: std::collections::HashSet<String> = check_items
+        .into_iter()
+        .filter_map(|v| v["id"].as_str().map(str::to_owned))
+        .collect();
+    let allowed: Vec<(String, Option<String>, String, Value)> = items
+        .into_iter()
+        .filter(|(resolved_id, _)| allowed_ids.contains(resolved_id))
+        .map(|(resolved_id, item)| {
             let series_id = item["seriesId"].as_str().map(str::to_owned);
             let kind = item["kind"].as_str().unwrap_or_default().to_owned();
-            allowed.push((resolved_id, series_id, kind, item));
-        }
-    }
+            (resolved_id, series_id, kind, item)
+        })
+        .collect();
     let mut art_ids: Vec<String> = Vec::new();
     for (resolved_id, series_id, _, _) in &allowed {
         if !art_ids.contains(resolved_id) {

@@ -17,7 +17,7 @@
   import { selectArtwork } from './artwork-selection';
   import { type Work, localizedTitle } from './api';
   import { locale, t } from '../i18n';
-  import { history } from './watch-state';
+  import { historyByWorkId } from './watch-state';
   import { isResumable } from '../player/progress';
   import { serverPresentation } from '../config/presentation';
   import Icon from '../ui/Icon.svelte';
@@ -27,7 +27,6 @@
   import { goto } from '$app/navigation';
   import { markWatched } from './watch-state';
   import { quickPlay, readFavorite, toggleFavorite } from './quick-play';
-  import MetadataEditorModal from './MetadataEditorModal.svelte';
 
   let failedUrls = $state<string[]>([]);
   let {
@@ -94,7 +93,7 @@
     }
   }
 
-  const watchProgress = $derived($history.find(item => item.workId === work.id));
+  const watchProgress = $derived($historyByWorkId.get(work.id));
   const isWatched = $derived(watchProgress?.watched ?? false);
   const progressRatio = $derived(
     watchProgress && isResumable(watchProgress, $serverPresentation) && watchProgress.duration > 0
@@ -180,9 +179,12 @@
       showPlaylists = false;
     }
   }
+  $effect(() => {
+    if (!menuOpen) return;
+    window.addEventListener('keydown', handleKeydown);
+    return () => window.removeEventListener('keydown', handleKeydown);
+  });
 </script>
-
-<svelte:window onkeydown={handleKeydown} />
 
 {#snippet posterContent()}
   <div class="poster">
@@ -500,14 +502,16 @@
   </div>
 
   {#if metadataOpen && isAdmin}
-    <MetadataEditorModal
-      {work}
-      onclose={() => (metadataOpen = false)}
-      onsaved={() => {
-        metadataOpen = false;
-        window.dispatchEvent(new CustomEvent('media-artwork-updated', { detail: { id: work.id } }));
-      }}
-    />
+    {#await import('./MetadataEditorModal.svelte') then { default: MetadataEditorModal }}
+      <MetadataEditorModal
+        {work}
+        onclose={() => (metadataOpen = false)}
+        onsaved={() => {
+          metadataOpen = false;
+          window.dispatchEvent(new CustomEvent('media-artwork-updated', { detail: { id: work.id } }));
+        }}
+      />
+    {/await}
   {/if}
 {:else if href}
   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- URL resolved by caller. -->

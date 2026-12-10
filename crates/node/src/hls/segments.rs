@@ -164,6 +164,20 @@ impl BoxFilter {
     pub fn done(&self) -> bool {
         self.done
     }
+
+    /// Fast path: when forwarding an entire `Bytes` chunk inside a box body,
+    /// callers can forward the buffer without copying into an intermediate `Vec`.
+    pub fn can_forward_whole(&self, len: usize) -> bool {
+        !self.done && self.mode == Mode::Forward && self.remaining >= len as u64 && len > 0
+    }
+
+    pub fn advance_forward(&mut self, len: usize, out: &mut Vec<u8>) -> io::Result<()> {
+        self.remaining -= len as u64;
+        if self.remaining == 0 {
+            self.finish_box(out)?;
+        }
+        Ok(())
+    }
     fn mode_for(&self, kind: &[u8; 4]) -> Mode {
         match (self.part, kind) {
             (Part::Init, b"ftyp" | b"moov") => Mode::Forward,
@@ -299,7 +313,18 @@ where
             let Ok(data) = frame.into_data() else {
                 continue;
             };
-            let mut out = Vec::with_capacity(data.len());
+            if this.filter.can_forward_whole(data.len()) {
+                let mut trailing = Vec::new();
+                if let Err(error) = this.filter.advance_forward(data.len(), &mut trailing) {
+                    return Poll::Ready(Some(Err(error)));
+                }
+                if this.filter.done() {
+                    // Dropping the pipe stops FFmpeg now instead of at its bound.
+                    this.inner = None;
+                }
+                return Poll::Ready(Some(Ok(http_body::Frame::data(data))));
+            }
+            let mut out = Vec::new();
             if let Err(error) = this.filter.push(&data, &mut out) {
                 return Poll::Ready(Some(Err(error)));
             }

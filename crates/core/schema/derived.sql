@@ -65,3 +65,9 @@ CREATE INDEX IF NOT EXISTS artwork_auto_attempts_mode_time
 
 CREATE INDEX IF NOT EXISTS work_translations_updated_at
     ON work_translations (updated_at);
+
+CREATE INDEX IF NOT EXISTS work_feedback_work
+    ON work_feedback (work_id, favorite);
+
+CREATE INDEX IF NOT EXISTS music_tracks_lib_avail_browse
+    ON music_tracks (library_id, available, album_artist, album, disc_number, track_number, title, id);

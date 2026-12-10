@@ -219,12 +219,14 @@ async fn attach_av1_extradata(mut file: std::fs::File, av1_indexes: &[u32], stre
 /// and path metadata remained unchanged throughout the external `ffprobe` execution.
 pub async fn probe_opened(opened: &OpenedFile) -> Result<Probe, ProbeError> {
     opened
-        .verify_unchanged_sync()
+        .verify_unchanged_sync_async()
+        .await
         .map_err(|_| ProbeError::Rejected)?;
     let file = opened.try_clone_std().map_err(ProbeError::Io)?;
     let result = probe_file(file).await?;
     opened
-        .verify_unchanged_sync()
+        .verify_unchanged_sync_async()
+        .await
         .map_err(|_| ProbeError::Rejected)?;
     Ok(result)
 }

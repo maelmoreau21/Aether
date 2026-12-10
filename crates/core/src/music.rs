@@ -348,42 +348,28 @@ async fn list_albums(
     }
     let artist_filter = filter.artist.unwrap_or_default();
     let q_clean = filter.q.unwrap_or_default().trim().to_lowercase();
-    let search_bind = (!q_clean.is_empty()).then(|| like_pattern(&q_clean));
-    let search_clause = if search_bind.is_some() {
-        " AND lower(t.album || ' ' || t.album_artist || ' ' || t.artist) LIKE ? ESCAPE '\\'"
+    let use_fts = !q_clean.is_empty()
+        && q_clean.chars().count() >= 3
+        && has_music_tracks_fts(&auth.store).await;
+    let search_bind = if q_clean.is_empty() {
+        None
+    } else if use_fts {
+        Some(format!("\"{}\"", q_clean.replace('"', "\"\"")))
     } else {
-        ""
+        Some(like_pattern(&q_clean))
     };
-    let count_sql = format!(
-        "SELECT COUNT(*) FROM (SELECT 1 FROM music_tracks t JOIN libraries l ON l.id=t.library_id \
-        JOIN media_nodes n ON n.id=l.node_id WHERE {MUSIC_ACCESS_WHERE} AND t.album!='' \
-        AND (?='' OR (CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)=?){search_clause} \
-        GROUP BY CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END, t.album) sub"
-    );
-    let mut count_q = query_scalar(sqlx::AssertSqlSafe(count_sql))
-        .bind(&actor.user.id)
-        .bind(actor.user.role.as_str())
-        .bind(&actor.user.id)
-        .bind(&library)
-        .bind(&library)
-        .bind(&artist_filter)
-        .bind(&artist_filter);
-    if let Some(ref bind_val) = search_bind {
-        count_q = count_q.bind(bind_val);
-    }
-    let total: i64 = count_q
-        .fetch_one(&auth.store.pool)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    if total == 0 || offset >= total {
-        return Ok(Json(
-            json!({"items":[],"total":total,"offset":offset,"limit":limit}),
-        ));
-    }
+    let search_clause = if q_clean.is_empty() {
+        ""
+    } else if use_fts {
+        " AND t.id IN (SELECT track_id FROM music_tracks_fts WHERE music_tracks_fts.search_text MATCH ?)"
+    } else {
+        " AND lower(t.album || ' ' || t.album_artist || ' ' || t.artist) LIKE ? ESCAPE '\\'"
+    };
     let rows_sql = format!(
         "SELECT CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END AS group_artist, \
         t.album, COUNT(*) AS track_count, COALESCE(SUM(t.duration), 0.0) AS total_duration, \
-        MAX(CASE WHEN t.cover_path IS NOT NULL THEN t.id ELSE NULL END) AS cover_track_id \
+        MAX(CASE WHEN t.cover_path IS NOT NULL THEN t.id ELSE NULL END) AS cover_track_id, \
+        CAST(COUNT(*) OVER() AS BIGINT) AS total_count \
         FROM music_tracks t JOIN libraries l ON l.id=t.library_id JOIN media_nodes n ON n.id=l.node_id \
         WHERE {MUSIC_ACCESS_WHERE} AND t.album!='' \
         AND (?='' OR (CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)=?){search_clause} \
@@ -398,7 +384,7 @@ async fn list_albums(
         .bind(&library)
         .bind(&artist_filter)
         .bind(&artist_filter);
-    if let Some(bind_val) = search_bind {
+    if let Some(ref bind_val) = search_bind {
         rows_q = rows_q.bind(bind_val);
     }
     let rows = rows_q
@@ -407,6 +393,33 @@ async fn list_albums(
         .fetch_all(&auth.store.pool)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let total: i64 = if let Some(first) = rows.first() {
+        first.get("total_count")
+    } else if offset > 0 {
+        let count_sql = format!(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM music_tracks t JOIN libraries l ON l.id=t.library_id \
+            JOIN media_nodes n ON n.id=l.node_id WHERE {MUSIC_ACCESS_WHERE} AND t.album!='' \
+            AND (?='' OR (CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)=?){search_clause} \
+            GROUP BY CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END, t.album) sub"
+        );
+        let mut count_q = query_scalar(sqlx::AssertSqlSafe(count_sql))
+            .bind(&actor.user.id)
+            .bind(actor.user.role.as_str())
+            .bind(&actor.user.id)
+            .bind(&library)
+            .bind(&library)
+            .bind(&artist_filter)
+            .bind(&artist_filter);
+        if let Some(ref bind_val) = search_bind {
+            count_q = count_q.bind(bind_val);
+        }
+        count_q
+            .fetch_one(&auth.store.pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    } else {
+        0
+    };
     let items: Vec<Value> = rows
         .into_iter()
         .map(|r| {
@@ -444,41 +457,29 @@ async fn list_artists(
         return Err(StatusCode::BAD_REQUEST);
     }
     let q_clean = filter.q.unwrap_or_default().trim().to_lowercase();
-    let search_bind = (!q_clean.is_empty()).then(|| like_pattern(&q_clean));
-    let search_clause = if search_bind.is_some() {
-        " AND lower(CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END) LIKE ? ESCAPE '\\'"
+    let use_fts = !q_clean.is_empty()
+        && q_clean.chars().count() >= 3
+        && has_music_tracks_fts(&auth.store).await;
+    let search_bind = if q_clean.is_empty() {
+        None
+    } else if use_fts {
+        Some(format!("\"{}\"", q_clean.replace('"', "\"\"")))
     } else {
-        ""
+        Some(like_pattern(&q_clean))
     };
-    let count_sql = format!(
-        "SELECT COUNT(*) FROM (SELECT 1 FROM music_tracks t JOIN libraries l ON l.id=t.library_id \
-        JOIN media_nodes n ON n.id=l.node_id WHERE {MUSIC_ACCESS_WHERE} \
-        AND (CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)!=''{search_clause} \
-        GROUP BY CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END) sub"
-    );
-    let mut count_q = query_scalar(sqlx::AssertSqlSafe(count_sql))
-        .bind(&actor.user.id)
-        .bind(actor.user.role.as_str())
-        .bind(&actor.user.id)
-        .bind(&library)
-        .bind(&library);
-    if let Some(ref bind_val) = search_bind {
-        count_q = count_q.bind(bind_val);
-    }
-    let total: i64 = count_q
-        .fetch_one(&auth.store.pool)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    if total == 0 || offset >= total {
-        return Ok(Json(
-            json!({"items":[],"total":total,"offset":offset,"limit":limit}),
-        ));
-    }
+    let search_clause = if q_clean.is_empty() {
+        ""
+    } else if use_fts {
+        " AND t.id IN (SELECT track_id FROM music_tracks_fts WHERE music_tracks_fts.search_text MATCH ?)"
+    } else {
+        " AND lower(CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END) LIKE ? ESCAPE '\\'"
+    };
     let rows_sql = format!(
         "SELECT CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END AS group_artist, \
         COUNT(DISTINCT CASE WHEN t.album!='' THEN t.album END) AS album_count, \
         COUNT(*) AS track_count, \
-        MAX(CASE WHEN t.cover_path IS NOT NULL THEN t.id ELSE NULL END) AS cover_track_id \
+        MAX(CASE WHEN t.cover_path IS NOT NULL THEN t.id ELSE NULL END) AS cover_track_id, \
+        CAST(COUNT(*) OVER() AS BIGINT) AS total_count \
         FROM music_tracks t JOIN libraries l ON l.id=t.library_id JOIN media_nodes n ON n.id=l.node_id \
         WHERE {MUSIC_ACCESS_WHERE} \
         AND (CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)!=''{search_clause} \
@@ -491,7 +492,7 @@ async fn list_artists(
         .bind(&actor.user.id)
         .bind(&library)
         .bind(&library);
-    if let Some(bind_val) = search_bind {
+    if let Some(ref bind_val) = search_bind {
         rows_q = rows_q.bind(bind_val);
     }
     let rows = rows_q
@@ -500,6 +501,31 @@ async fn list_artists(
         .fetch_all(&auth.store.pool)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let total: i64 = if let Some(first) = rows.first() {
+        first.get("total_count")
+    } else if offset > 0 {
+        let count_sql = format!(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM music_tracks t JOIN libraries l ON l.id=t.library_id \
+            JOIN media_nodes n ON n.id=l.node_id WHERE {MUSIC_ACCESS_WHERE} \
+            AND (CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)!=''{search_clause} \
+            GROUP BY CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END) sub"
+        );
+        let mut count_q = query_scalar(sqlx::AssertSqlSafe(count_sql))
+            .bind(&actor.user.id)
+            .bind(actor.user.role.as_str())
+            .bind(&actor.user.id)
+            .bind(&library)
+            .bind(&library);
+        if let Some(ref bind_val) = search_bind {
+            count_q = count_q.bind(bind_val);
+        }
+        count_q
+            .fetch_one(&auth.store.pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    } else {
+        0
+    };
     let items: Vec<Value> = rows
         .into_iter()
         .map(|r| {
@@ -727,6 +753,8 @@ pub(crate) async fn scan_fenced(
             },
         );
     }
+    const SCAN_BATCH_SIZE: usize = 250;
+    let pending = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::with_capacity(SCAN_BATCH_SIZE)));
     let count = media_node::music::scan_with_exclusions_and_cache(
         root,
         cancel,
@@ -737,19 +765,32 @@ pub(crate) async fn scan_fenced(
             let library = library.to_owned();
             let root = root_snapshot.clone();
             let scan = scan.clone();
+            let pending = pending.clone();
             async move {
-                let _effects = crate::task_engine::EFFECT_GATE.lock().await;
-                if fenced
-                    && !crate::nodes::scan_run_authorized(&store, &library, "local", &scan).await
-                {
-                    return Err(std::io::Error::other("Scan attempt fenced"));
+                let batch = {
+                    let mut guard = pending.lock().await;
+                    guard.push(track);
+                    if guard.len() >= SCAN_BATCH_SIZE {
+                        Some(std::mem::take(&mut *guard))
+                    } else {
+                        None
+                    }
+                };
+                if let Some(batch) = batch {
+                    flush_tracks(&store, &library, &root, &scan, fenced, batch).await?;
                 }
-                publish_track(&store, &library, &root, &scan, track).await?;
                 Ok(())
             }
         },
     )
     .await?;
+    let remaining = {
+        let mut guard = pending.lock().await;
+        std::mem::take(&mut *guard)
+    };
+    if !remaining.is_empty() {
+        flush_tracks(store, library, &root_snapshot, &scan, fenced, remaining).await?;
+    }
     let _effects = crate::task_engine::EFFECT_GATE.lock().await;
     if cancel.load(std::sync::atomic::Ordering::Acquire) {
         return Err("Music scan interrupted".into());
@@ -791,13 +832,10 @@ pub(crate) async fn scan_fenced(
     Ok(count)
 }
 
-pub async fn publish_track(
+async fn prepare_track(
     store: &IdentityStore,
-    library: &str,
-    root: &str,
-    scan: &str,
     mut track: media_node::music::MusicTrack,
-) -> std::io::Result<()> {
+) -> std::io::Result<media_node::music::MusicTrack> {
     if track.lyrics.len() > 32768 {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -823,10 +861,20 @@ pub async fn publish_track(
             track.cover_mime = Some(mime.to_owned());
         }
     }
+    Ok(track)
+}
+
+async fn upsert_track(
+    conn: &mut sqlx::AnyConnection,
+    library: &str,
+    root: &str,
+    scan: &str,
+    track: media_node::music::MusicTrack,
+) -> std::io::Result<()> {
     // Preserve an externally supplied value only when its stored provenance still
     // describes the current text. The upsert rechecks this snapshot atomically.
     let cached: Option<(String, String)> = query_as("SELECT t.lyrics,p.value_json FROM music_tracks t JOIN automatic_metadata_provenance p ON p.work_id=t.id AND p.field_name='lyrics' WHERE t.library_id=? AND t.root_snapshot=? AND t.relative_path=?")
-        .bind(library).bind(root).bind(&track.relative_path).fetch_optional(&store.pool).await.map_err(std::io::Error::other)?;
+        .bind(library).bind(root).bind(&track.relative_path).fetch_optional(&mut *conn).await.map_err(std::io::Error::other)?;
     let (cached_text, cached_json) = cached
         .filter(|(text, value)| {
             !text.is_empty()
@@ -879,9 +927,50 @@ pub async fn publish_track(
     .bind(root)
     .bind(cached_text)
     .bind(cached_json)
-    .execute(&store.pool)
+    .execute(&mut *conn)
     .await
     .map_err(std::io::Error::other)?;
 
     Ok(())
+}
+
+async fn flush_tracks(
+    store: &IdentityStore,
+    library: &str,
+    root: &str,
+    scan: &str,
+    fenced: bool,
+    tracks: Vec<media_node::music::MusicTrack>,
+) -> std::io::Result<()> {
+    let mut prepared = Vec::with_capacity(tracks.len());
+    for track in tracks {
+        prepared.push(prepare_track(store, track).await?);
+    }
+    let _effects = crate::task_engine::EFFECT_GATE.lock().await;
+    if fenced && !crate::nodes::scan_run_authorized(store, library, "local", scan).await {
+        return Err(std::io::Error::other("Scan attempt fenced"));
+    }
+    let mut conn = store.pool.acquire().await.map_err(std::io::Error::other)?;
+    let mut tx = crate::database::begin_write(&mut conn)
+        .await
+        .map_err(std::io::Error::other)?;
+    for track in prepared {
+        upsert_track(&mut tx, library, root, scan, track).await?;
+    }
+    crate::database::commit(tx)
+        .await
+        .map_err(std::io::Error::other)?;
+    Ok(())
+}
+
+pub async fn publish_track(
+    store: &IdentityStore,
+    library: &str,
+    root: &str,
+    scan: &str,
+    track: media_node::music::MusicTrack,
+) -> std::io::Result<()> {
+    let track = prepare_track(store, track).await?;
+    let mut conn = store.pool.acquire().await.map_err(std::io::Error::other)?;
+    upsert_track(&mut conn, library, root, scan, track).await
 }

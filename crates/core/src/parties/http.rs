@@ -151,6 +151,74 @@ pub(super) async fn create_party(
     let now = current_epoch_s();
     let now_ms = current_epoch_ms();
 
+    const MAX_INITIAL_INVITEES: usize = 50;
+    let total_invite_inputs = input.invite_user_ids.as_ref().map_or(0, Vec::len)
+        + input.invite_usernames.as_ref().map_or(0, Vec::len);
+    if total_invite_inputs > MAX_INITIAL_INVITEES {
+        return Err(PartyApiError(
+            StatusCode::BAD_REQUEST,
+            format!("Trop d'invitations initiales (maximum {MAX_INITIAL_INVITEES})."),
+        ));
+    }
+
+    // Collect and validate target user IDs before opening the write transaction.
+    let mut target_ids: HashSet<String> = HashSet::new();
+
+    if let Some(invitees) = input.invite_user_ids {
+        for target_id in invitees {
+            let t = target_id.trim();
+            if !t.is_empty() && t != actor.user.id {
+                target_ids.insert(t.to_string());
+            }
+        }
+    }
+
+    if let Some(usernames) = input.invite_usernames {
+        for uname in usernames {
+            let clean = uname.trim().trim_start_matches('@').to_lowercase();
+            if clean.is_empty() {
+                continue;
+            }
+            let found_id: Option<String> = query_scalar(
+                "SELECT u.id FROM users u \
+                 LEFT JOIN local_credentials c ON c.user_id = u.id \
+                 WHERE lower(COALESCE(u.sso_username, c.login, u.id)) = ? \
+                    OR lower(COALESCE(u.display_name, '')) = ?",
+            )
+            .bind(&clean)
+            .bind(&clean)
+            .fetch_optional(&auth.store.pool)
+            .await
+            .unwrap_or(None);
+
+            if let Some(uid) = found_id {
+                if uid != actor.user.id {
+                    target_ids.insert(uid);
+                }
+            }
+        }
+    }
+
+    let mut allowed_invitees = Vec::new();
+    for target_id in target_ids {
+        let target_role: Option<String> = query_scalar("SELECT role FROM users WHERE id = ?")
+            .bind(&target_id)
+            .fetch_optional(&auth.store.pool)
+            .await
+            .unwrap_or(None);
+
+        if let Some(r_str) = target_role {
+            let r = if r_str == "administrator" {
+                Role::Administrator
+            } else {
+                Role::User
+            };
+            if can_user_access_media(&auth.store, &target_id, &r, media_id).await {
+                allowed_invitees.push(target_id);
+            }
+        }
+    }
+
     let mut conn = auth
         .store
         .pool
@@ -191,78 +259,24 @@ pub(super) async fn create_party(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    // Collect all target user IDs (from explicit user IDs + resolved usernames/pseudos)
-    let mut target_ids: HashSet<String> = HashSet::new();
-
-    if let Some(invitees) = input.invite_user_ids {
-        for target_id in invitees {
-            let t = target_id.trim();
-            if !t.is_empty() && t != actor.user.id {
-                target_ids.insert(t.to_string());
-            }
-        }
-    }
-
-    if let Some(usernames) = input.invite_usernames {
-        for uname in usernames {
-            let clean = uname.trim().trim_start_matches('@').to_lowercase();
-            if clean.is_empty() {
-                continue;
-            }
-            let found_id: Option<String> = query_scalar(
-                "SELECT u.id FROM users u \
-                 LEFT JOIN local_credentials c ON c.user_id = u.id \
-                 WHERE lower(COALESCE(u.sso_username, c.login, u.id)) = ? \
-                    OR lower(COALESCE(u.display_name, '')) = ?",
-            )
-            .bind(&clean)
-            .bind(&clean)
-            .fetch_optional(&mut *tx)
-            .await
-            .unwrap_or(None);
-
-            if let Some(uid) = found_id {
-                if uid != actor.user.id {
-                    target_ids.insert(uid);
-                }
-            }
-        }
-    }
-
     // Handle initial invites
-    for target_id in target_ids {
-        // Check target user role
-        let target_role: Option<String> = query_scalar("SELECT role FROM users WHERE id = ?")
-            .bind(&target_id)
-            .fetch_optional(&mut *tx)
-            .await
-            .unwrap_or(None);
-
-        if let Some(r_str) = target_role {
-            let r = if r_str == "administrator" {
-                Role::Administrator
-            } else {
-                Role::User
-            };
-            if can_user_access_media(&auth.store, &target_id, &r, media_id).await {
-                let invite_token = Uuid::new_v4().to_string();
-                let invite_id = Uuid::new_v4().to_string();
-                let expiry = now + DEFAULT_INVITE_EXPIRY_SECONDS;
-                let _ = query(
-                    "INSERT INTO watch_party_invites (id, party_id, token, created_by, target_user_id, created_at, expires_at) \
-                     VALUES (?, ?, ?, ?, ?, ?, ?)",
-                )
-                .bind(invite_id)
-                .bind(&party_id)
-                .bind(invite_token)
-                .bind(&actor.user.id)
-                .bind(&target_id)
-                .bind(now)
-                .bind(expiry)
-                .execute(&mut *tx)
-                .await;
-            }
-        }
+    for target_id in allowed_invitees {
+        let invite_token = Uuid::new_v4().to_string();
+        let invite_id = Uuid::new_v4().to_string();
+        let expiry = now + DEFAULT_INVITE_EXPIRY_SECONDS;
+        let _ = query(
+            "INSERT INTO watch_party_invites (id, party_id, token, created_by, target_user_id, created_at, expires_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(invite_id)
+        .bind(&party_id)
+        .bind(invite_token)
+        .bind(&actor.user.id)
+        .bind(&target_id)
+        .bind(now)
+        .bind(expiry)
+        .execute(&mut *tx)
+        .await;
     }
 
     tx.commit()
@@ -579,6 +593,9 @@ pub(super) async fn leave_party(
 
     if let Some(room_arc) = hub.get_or_load_room(&id).await {
         let mut room = room_arc.write().await;
+        if !room.participants.contains_key(&actor.user.id) {
+            return Err(StatusCode::FORBIDDEN);
+        }
         let display_name = actor
             .user
             .display_name
@@ -621,7 +638,11 @@ pub(super) async fn end_party(
 
     let now = current_epoch_s();
 
-    if let Some(room_arc) = hub.get_or_load_room(&id).await {
+    let room_arc = hub
+        .get_or_load_room(&id)
+        .await
+        .ok_or(StatusCode::NOT_FOUND)?;
+    {
         let mut room = room_arc.write().await;
         if room.host_user_id != actor.user.id && actor.user.role != Role::Administrator {
             return Err(StatusCode::FORBIDDEN);
@@ -632,12 +653,14 @@ pub(super) async fn end_party(
         });
     }
 
-    query("UPDATE watch_parties SET state = 'ended', ended_at = ? WHERE id = ?")
-        .bind(now)
-        .bind(&id)
-        .execute(&auth.store.pool)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    query(
+        "UPDATE watch_parties SET state = 'ended', ended_at = ? WHERE id = ? AND ended_at IS NULL",
+    )
+    .bind(now)
+    .bind(&id)
+    .execute(&auth.store.pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     hub.evict_room(&id).await;
     Ok(StatusCode::NO_CONTENT)
@@ -1108,4 +1131,117 @@ pub(super) async fn eligible_users(
     }
 
     Ok(Json(json!({ "users": eligible })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::IdentityStore;
+    use axum::http::{HeaderValue, header};
+
+    async fn setup_party_test_env() -> (tempfile::TempDir, AuthState, WatchPartyHub) {
+        let temp = tempfile::tempdir().unwrap();
+        let store = IdentityStore::open(&temp.path().join("http-rbac.sqlite"))
+            .await
+            .unwrap();
+        let now = current_epoch_s();
+        let host_token = "a".repeat(64);
+        let outsider_token = "b".repeat(64);
+        for (uid, role, token) in [
+            ("host-1", "user", host_token.as_str()),
+            ("outsider-1", "user", outsider_token.as_str()),
+        ] {
+            query("INSERT INTO users (id, role, created_at) VALUES (?, ?, ?)")
+                .bind(uid)
+                .bind(role)
+                .bind(now)
+                .execute(&store.pool)
+                .await
+                .unwrap();
+            query(
+                "INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at) \
+                 VALUES (?, ?, ?, ?, ?)",
+            )
+            .bind(crate::auth::hash(token))
+            .bind(uid)
+            .bind(now)
+            .bind(now + 3600)
+            .bind(now)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        }
+        query(
+            "INSERT INTO watch_parties (id, name, host_user_id, media_id, control_mode, state, current_position_ms, position_updated_at_ms, is_locked, wait_for_buffering, created_at) \
+             VALUES ('party-http-rbac', 'Test', 'host-1', 'media-1', 'host_only', 'waiting', 0, 0, 0, 1, ?)",
+        )
+        .bind(now)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        query(
+            "INSERT INTO watch_party_members (party_id, user_id, role, is_ready, is_buffering, joined_at, last_seen_at) \
+             VALUES ('party-http-rbac', 'host-1', 'host', 1, 0, ?, ?)",
+        )
+        .bind(now)
+        .bind(now)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+
+        let auth = AuthState::new(store.clone(), "http://127.0.0.1".to_string())
+            .await
+            .unwrap();
+        let hub = WatchPartyHub::new(store);
+        (temp, auth, hub)
+    }
+
+    fn bearer_headers(token: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+        );
+        headers
+    }
+
+    #[tokio::test]
+    async fn leave_party_rejects_non_member_with_forbidden() {
+        let (_temp, auth, hub) = setup_party_test_env().await;
+        let result = leave_party(
+            State((auth.clone(), hub.clone())),
+            Path("party-http-rbac".to_string()),
+            bearer_headers(&"b".repeat(64)),
+        )
+        .await;
+        assert_eq!(result, Err(StatusCode::FORBIDDEN));
+
+        let room_arc = hub.get_or_load_room("party-http-rbac").await.unwrap();
+        let room = room_arc.read().await;
+        assert!(room.participants.contains_key("host-1"));
+        assert_ne!(room.state, PartyState::Ended);
+        drop(room);
+        auth.store.close().await;
+    }
+
+    #[tokio::test]
+    async fn end_party_returns_not_found_for_missing_room_and_forbidden_for_non_host() {
+        let (_temp, auth, hub) = setup_party_test_env().await;
+        let missing = end_party(
+            State((auth.clone(), hub.clone())),
+            Path("missing-party".to_string()),
+            bearer_headers(&"a".repeat(64)),
+        )
+        .await;
+        assert_eq!(missing, Err(StatusCode::NOT_FOUND));
+
+        let forbidden = end_party(
+            State((auth.clone(), hub.clone())),
+            Path("party-http-rbac".to_string()),
+            bearer_headers(&"b".repeat(64)),
+        )
+        .await;
+        assert_eq!(forbidden, Err(StatusCode::FORBIDDEN));
+        auth.store.close().await;
+    }
 }

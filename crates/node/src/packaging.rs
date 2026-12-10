@@ -129,20 +129,16 @@ struct Cache {
     bytes: u64,
 }
 impl Cache {
-    fn evict_idle(&mut self) -> bool {
+    fn evict_idle(&mut self) -> Option<Arc<crate::cache_dirs::CacheDirectory>> {
         let victim = self
             .entries
             .iter()
             .filter(|(_, entry)| Arc::strong_count(&entry.directory) == 1)
             .min_by_key(|(_, entry)| (!entry.chunk, entry.used))
-            .map(|(key, _)| key.clone());
-        let Some(victim) = victim else {
-            return false;
-        };
-        if let Some(entry) = self.entries.remove(&victim) {
-            self.bytes -= entry.size;
-        }
-        true
+            .map(|(key, _)| key.clone())?;
+        let entry = self.entries.remove(&victim)?;
+        self.bytes -= entry.size;
+        Some(entry.directory)
     }
     fn hit(&mut self, key: &str) -> Option<Arc<crate::cache_dirs::CacheDirectory>> {
         let entry = self.entries.get_mut(key)?;
@@ -400,12 +396,18 @@ impl Preparations {
             }
             Err(_) => return Err(busy()),
         };
+        let mut evicted = Vec::new();
         while cache.entries.len() >= 64 || cache.bytes >= limits.cache {
-            if !cache.evict_idle() {
+            let Some(dir) = cache.evict_idle() else {
                 break;
-            }
+            };
+            evicted.push(dir);
         }
         if cache.entries.len() >= 64 || cache.bytes >= limits.cache {
+            drop(cache);
+            if !evicted.is_empty() {
+                tokio::task::spawn_blocking(move || drop(evicted));
+            }
             return Err(io::Error::new(
                 io::ErrorKind::StorageFull,
                 "preparation cache full; restart to clear",
@@ -413,8 +415,16 @@ impl Preparations {
         }
         let remaining = limits.cache - cache.bytes;
         drop(cache);
-        let directory = Arc::new(crate::cache_dirs::CacheDirectory::new()?);
-        let output = std::fs::File::create(directory.path().join("content"))?;
+        if !evicted.is_empty() {
+            tokio::task::spawn_blocking(move || drop(evicted));
+        }
+        let (directory, output) = tokio::task::spawn_blocking(|| -> io::Result<_> {
+            let directory = Arc::new(crate::cache_dirs::CacheDirectory::new()?);
+            let output = std::fs::File::create(directory.path().join("content"))?;
+            Ok((directory, output))
+        })
+        .await
+        .map_err(io::Error::other)??;
         let limit = remaining.min(match component {
             Component::Video => limits.video,
             Component::Audio(_) => limits.audio,
@@ -599,7 +609,7 @@ impl Preparations {
             // reports the final bytes. Publish only after that write completes;
             // dropping the file alone does not wait for it or report its error.
             output.flush().await?;
-            input.verify_unchanged_sync()?;
+            input.verify_unchanged_sync_async().await?;
             Ok::<_, io::Error>(size)
         };
         let (result, diagnostics) = tokio::time::timeout(
@@ -719,12 +729,12 @@ mod tests {
         cache.bytes = 8;
         drop(directory);
         assert!(
-            !cache.evict_idle(),
+            cache.evict_idle().is_none(),
             "an open playback handle must pin the full preparation"
         );
         drop(playing);
         assert!(
-            cache.evict_idle(),
+            cache.evict_idle().is_some(),
             "idle full preparations must not fill the cache forever"
         );
         assert_eq!(cache.bytes, 0);
@@ -747,7 +757,7 @@ mod tests {
             );
             cache.bytes += 1;
         }
-        assert!(cache.evict_idle());
+        assert!(cache.evict_idle().is_some());
         assert!(cache.entries.contains_key("full"));
         assert!(!cache.entries.contains_key("chunk"));
     }

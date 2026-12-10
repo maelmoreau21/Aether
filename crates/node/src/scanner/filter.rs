@@ -51,8 +51,14 @@ pub(crate) fn is_excluded(relative_path: &str, name: &str, excluded_patterns: &[
     false
 }
 
-pub(crate) fn directory_is_ignored(path: &Path) -> bool {
-    [".nomedia", ".ignore", ".aetherignore"]
-        .iter()
-        .any(|marker| path.join(marker).exists())
+pub(crate) async fn directory_is_ignored(path: &Path) -> bool {
+    for marker in [".nomedia", ".ignore", ".aetherignore"] {
+        if tokio::fs::try_exists(path.join(marker))
+            .await
+            .unwrap_or(false)
+        {
+            return true;
+        }
+    }
+    false
 }

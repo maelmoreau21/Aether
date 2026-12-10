@@ -561,6 +561,7 @@ impl Transcodes {
                             .args(["-hide_banner", "-nostdin", flag])
                             .stdin(std::process::Stdio::null())
                             .stderr(std::process::Stdio::null())
+                            .kill_on_drop(true)
                             .output(),
                     )
                     .await;
@@ -606,7 +607,7 @@ impl Transcodes {
             if !self.config.enabled {
                 return Err(coded(io::ErrorKind::Unsupported, "transcode_disabled"));
             }
-            opened.verify_unchanged_sync()?;
+            opened.verify_unchanged_sync_async().await?;
             let plan = plan(&self.config, self.capabilities().await, &request)?;
             let response = Response::builder()
                 .header(header::CONTENT_TYPE, "video/mp4")

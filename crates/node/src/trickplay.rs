@@ -348,13 +348,12 @@ impl TrickplayManager {
         let extension = sheet_extension(&meta.mime)?;
         let first_file = target_dir.join(format!("0.{extension}"));
         let last_file = target_dir.join(format!("{}.{extension}", meta.sheet_count - 1));
-        if !first_file.is_file() || !last_file.is_file() {
-            return None;
-        }
 
         let first_meta = tokio::fs::metadata(&first_file).await.ok()?;
         let last_meta = tokio::fs::metadata(&last_file).await.ok()?;
-        if first_meta.len() == 0
+        if !first_meta.is_file()
+            || !last_meta.is_file()
+            || first_meta.len() == 0
             || first_meta.len() > MAX_IMAGE_BYTES
             || last_meta.len() == 0
             || last_meta.len() > MAX_IMAGE_BYTES
@@ -435,13 +434,14 @@ impl TrickplayManager {
         if let Some(supported) = WEBP_SUPPORT.read().await.get(&self.ffmpeg_binary) {
             return *supported;
         }
-        let supported = match Command::new(&self.ffmpeg_binary)
-            .args(["-hide_banner", "-encoders"])
-            .output()
-            .await
-        {
-            Ok(output) => String::from_utf8_lossy(&output.stdout).contains("libwebp"),
-            Err(_) => false,
+        let mut cmd = Command::new(&self.ffmpeg_binary);
+        cmd.args(["-hide_banner", "-encoders"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        let supported = match tokio::time::timeout(Duration::from_secs(10), cmd.output()).await {
+            Ok(Ok(output)) => String::from_utf8_lossy(&output.stdout).contains("libwebp"),
+            _ => false,
         };
         WEBP_SUPPORT
             .write()
@@ -719,7 +719,6 @@ impl TrickplayManager {
         use_webp: bool,
         use_threads: &str,
     ) -> Result<(), &'static str> {
-        let source_path = request.media_root.join(&request.relative_path);
         let remaining_sheets = sheet_limit - start_sheet;
         let sheet_capacity = (cols * rows) as f64;
         let start_time_secs = request
@@ -753,7 +752,7 @@ impl TrickplayManager {
         if skip_nokey {
             let piped = self
                 .run_ffmpeg_bsf_pipe(
-                    &source_path,
+                    opened,
                     output,
                     start_time_secs,
                     start_sheet,
@@ -773,7 +772,8 @@ impl TrickplayManager {
                         .is_ok_and(|meta| meta.is_file() && meta.len() > 0);
                     if produced {
                         opened
-                            .verify_unchanged_sync()
+                            .verify_unchanged_sync_async()
+                            .await
                             .map_err(|_| "source_changed")?;
                         return Ok(());
                     }
@@ -791,49 +791,76 @@ impl TrickplayManager {
             }
         }
 
-        let mut cmd = Command::new(&self.ffmpeg_binary);
-        cmd.args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-nostdin",
-            "-thread_type",
-            "slice",
-            "-threads",
-            use_threads,
-            "-filter_threads",
-            "1",
-            "-flags2",
-            "fast",
-        ]);
-        if skip_nokey {
-            cmd.args(["-discard", "nokey", "-skip_frame", "nokey"]);
-        }
-        if start_time_secs > 0.0 {
-            cmd.arg("-ss").arg(format!("{:.3}", start_time_secs));
-        }
-        cmd.arg("-n")
-            .arg("-i")
-            .arg(&source_path)
-            .args(["-map", "0:v:0", "-an", "-sn", "-dn"]);
-        append_ffmpeg_output_args(
-            &mut cmd,
-            start_sheet,
-            remaining_sheets,
-            &filter,
-            quality,
-            use_webp,
-            output,
-        );
-        cmd.stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
+        let mut last_err = None;
+        for seekable in [true, false] {
+            let mut file = opened.try_clone_std().map_err(|_| "source_missing")?;
+            std::io::Seek::rewind(&mut file).map_err(|_| "source_missing")?;
+            let mut cmd = Command::new(&self.ffmpeg_binary);
+            cmd.args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-nostdin",
+                "-protocol_whitelist",
+                "fd,pipe",
+                "-max_alloc",
+                "67108864",
+                "-thread_type",
+                "slice",
+                "-threads",
+                use_threads,
+                "-filter_threads",
+                "1",
+                "-flags2",
+                "fast",
+            ]);
+            if skip_nokey {
+                cmd.args(["-discard", "nokey", "-skip_frame", "nokey"]);
+            }
+            if start_time_secs > 0.0 {
+                cmd.arg("-ss").arg(format!("{:.3}", start_time_secs));
+            }
+            cmd.arg("-n");
+            if seekable {
+                cmd.args(["-fd", "0", "-i", "fd:"]);
+            } else {
+                cmd.args(["-i", "-"]);
+            }
+            cmd.args(["-map", "0:v:0", "-an", "-sn", "-dn"]);
+            append_ffmpeg_output_args(
+                &mut cmd,
+                start_sheet,
+                remaining_sheets,
+                &filter,
+                quality,
+                use_webp,
+                output,
+            );
+            cmd.kill_on_drop(true)
+                .stdin(std::process::Stdio::from(file))
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
 
-        let mut child = cmd.spawn().map_err(|_| "ffmpeg_unavailable")?;
-        wait_ffmpeg_with_priority(active_counter, runtime, &mut child, None).await?;
+            let mut child = cmd.spawn().map_err(|_| "ffmpeg_unavailable")?;
+            match wait_ffmpeg_with_priority(active_counter.clone(), runtime, &mut child, None).await
+            {
+                Ok(()) => {
+                    last_err = None;
+                    break;
+                }
+                Err(err @ ("streaming_priority_yield" | "generation_timeout")) => return Err(err),
+                Err(err) => {
+                    last_err = Some(err);
+                }
+            }
+        }
+        if let Some(err) = last_err {
+            return Err(err);
+        }
 
         opened
-            .verify_unchanged_sync()
+            .verify_unchanged_sync_async()
+            .await
             .map_err(|_| "source_changed")?;
         Ok(())
     }
@@ -841,7 +868,7 @@ impl TrickplayManager {
     #[allow(clippy::too_many_arguments)]
     async fn run_ffmpeg_bsf_pipe(
         &self,
-        source_path: &Path,
+        opened: &OpenedFile,
         output: &Path,
         start_time_secs: f64,
         start_sheet: usize,
@@ -853,96 +880,130 @@ impl TrickplayManager {
         active_counter: Option<Arc<AtomicU32>>,
         runtime: Duration,
     ) -> Result<(), &'static str> {
-        let mut feeder_cmd = Command::new(&self.ffmpeg_binary);
-        feeder_cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
-        if start_time_secs > 0.0 {
-            feeder_cmd.arg("-ss").arg(format!("{:.3}", start_time_secs));
-        }
-        feeder_cmd
-            .arg("-i")
-            .arg(source_path)
-            .args([
-                "-map",
-                "0:v:0",
-                "-an",
-                "-sn",
-                "-dn",
-                "-c:v",
-                "copy",
-                "-bsf:v",
-                "noise=drop=not(key)",
-                "-f",
-                "matroska",
-                "-",
-            ])
-            .kill_on_drop(true)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null());
+        let mut last_err = None;
+        for seekable in [true, false] {
+            let mut file = opened.try_clone_std().map_err(|_| "source_missing")?;
+            std::io::Seek::rewind(&mut file).map_err(|_| "source_missing")?;
+            let mut feeder_cmd = Command::new(&self.ffmpeg_binary);
+            feeder_cmd.args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-nostdin",
+                "-protocol_whitelist",
+                "fd,pipe",
+                "-max_alloc",
+                "67108864",
+            ]);
+            if start_time_secs > 0.0 {
+                feeder_cmd.arg("-ss").arg(format!("{:.3}", start_time_secs));
+            }
+            if seekable {
+                feeder_cmd.args(["-fd", "0", "-i", "fd:"]);
+            } else {
+                feeder_cmd.args(["-i", "-"]);
+            }
+            feeder_cmd
+                .args([
+                    "-map",
+                    "0:v:0",
+                    "-an",
+                    "-sn",
+                    "-dn",
+                    "-c:v",
+                    "copy",
+                    "-bsf:v",
+                    "noise=drop=not(key)",
+                    "-f",
+                    "matroska",
+                    "-",
+                ])
+                .kill_on_drop(true)
+                .stdin(std::process::Stdio::from(file))
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null());
 
-        let mut feeder = feeder_cmd.spawn().map_err(|_| "ffmpeg_unavailable")?;
-        let Some(feeder_stdout) = feeder.stdout.take() else {
-            let _ = feeder.kill().await;
-            let _ = feeder.wait().await;
-            return Err("generation_process_error");
-        };
-        let pipe_in: std::process::Stdio = match feeder_stdout.try_into() {
-            Ok(stdio) => stdio,
-            Err(_) => {
+            let mut feeder = feeder_cmd.spawn().map_err(|_| "ffmpeg_unavailable")?;
+            let Some(feeder_stdout) = feeder.stdout.take() else {
                 let _ = feeder.kill().await;
                 let _ = feeder.wait().await;
                 return Err("generation_process_error");
+            };
+            let pipe_in: std::process::Stdio = match feeder_stdout.try_into() {
+                Ok(stdio) => stdio,
+                Err(_) => {
+                    let _ = feeder.kill().await;
+                    let _ = feeder.wait().await;
+                    return Err("generation_process_error");
+                }
+            };
+
+            let mut decoder_cmd = Command::new(&self.ffmpeg_binary);
+            decoder_cmd.args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-nostdin",
+                "-max_alloc",
+                "67108864",
+                "-thread_type",
+                "slice",
+                "-threads",
+                use_threads,
+                "-filter_threads",
+                "1",
+                "-flags2",
+                "fast",
+                "-discard",
+                "nokey",
+                "-skip_frame",
+                "nokey",
+                "-f",
+                "matroska",
+                "-i",
+                "-",
+                "-n",
+            ]);
+            append_ffmpeg_output_args(
+                &mut decoder_cmd,
+                start_sheet,
+                remaining_sheets,
+                filter,
+                quality,
+                use_webp,
+                output,
+            );
+            decoder_cmd
+                .kill_on_drop(true)
+                .stdin(pipe_in)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+
+            let mut decoder = match decoder_cmd.spawn() {
+                Ok(child) => child,
+                Err(_) => {
+                    let _ = feeder.kill().await;
+                    let _ = feeder.wait().await;
+                    return Err("ffmpeg_unavailable");
+                }
+            };
+
+            match wait_ffmpeg_with_priority(
+                active_counter.clone(),
+                runtime,
+                &mut decoder,
+                Some(&mut feeder),
+            )
+            .await
+            {
+                Ok(()) => return Ok(()),
+                Err(err @ ("streaming_priority_yield" | "generation_timeout")) => return Err(err),
+                Err(err) => {
+                    last_err = Some(err);
+                }
             }
-        };
-
-        let mut decoder_cmd = Command::new(&self.ffmpeg_binary);
-        decoder_cmd.args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-nostdin",
-            "-thread_type",
-            "slice",
-            "-threads",
-            use_threads,
-            "-filter_threads",
-            "1",
-            "-flags2",
-            "fast",
-            "-discard",
-            "nokey",
-            "-skip_frame",
-            "nokey",
-            "-f",
-            "matroska",
-            "-i",
-            "-",
-            "-n",
-        ]);
-        append_ffmpeg_output_args(
-            &mut decoder_cmd,
-            start_sheet,
-            remaining_sheets,
-            filter,
-            quality,
-            use_webp,
-            output,
-        );
-        decoder_cmd
-            .stdin(pipe_in)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-
-        let mut decoder = match decoder_cmd.spawn() {
-            Ok(child) => child,
-            Err(_) => {
-                let _ = feeder.kill().await;
-                let _ = feeder.wait().await;
-                return Err("ffmpeg_unavailable");
-            }
-        };
-
-        wait_ffmpeg_with_priority(active_counter, runtime, &mut decoder, Some(&mut feeder)).await
+        }
+        Err(last_err.unwrap_or("generation_process_error"))
     }
 
     /// A modified source or a new profile publishes under a new fingerprint: earlier

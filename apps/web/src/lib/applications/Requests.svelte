@@ -126,12 +126,19 @@
     const suffix = params.toString();
     return `/api/v1/requests${suffix ? `?${suffix}` : ''}`;
   }
+  let inFlight = false;
   async function refresh(append = false) {
-    const data = await applicationRequest<{ requests: MediaRequest[]; nextCursor?: string | null; counts?: Record<string, number> }>(listPath(append));
-    requests = append ? [...requests, ...data.requests.filter(item => !requests.some(existing => existing.id === item.id))] : data.requests;
-    nextCursor = data.nextCursor ?? null;
-    counts = data.counts ?? counts;
-    picked = picked.filter(id => requests.some(item => item.id === id && item.status === 'pending'));
+    if (inFlight) return;
+    inFlight = true;
+    try {
+      const data = await applicationRequest<{ requests: MediaRequest[]; nextCursor?: string | null; counts?: Record<string, number> }>(listPath(append));
+      requests = append ? [...requests, ...data.requests.filter(item => !requests.some(existing => existing.id === item.id))] : data.requests;
+      nextCursor = data.nextCursor ?? null;
+      counts = data.counts ?? counts;
+      picked = picked.filter(id => requests.some(item => item.id === id && item.status === 'pending'));
+    } finally {
+      inFlight = false;
+    }
   }
   async function run(task: () => Promise<void>, fallback: string) {
     busy = true; error = '';
@@ -155,6 +162,7 @@
       finally { loading = false; }
     })();
     const timer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
       if (!busy && requests.some(r => ['approved', 'submitted', 'acquiring', 'imported', 'partial'].includes(r.status))) {
         void refresh().catch(() => {});
       }

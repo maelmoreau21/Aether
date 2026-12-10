@@ -613,7 +613,9 @@ pub(super) async fn invoke_worker_context(
         crate::extensions::runtime::INVOCATION_TIMEOUT_SECS,
     ));
     tokio::pin!(deadline);
-    let mut check = tokio::time::interval(Duration::from_millis(30));
+    let mut check = tokio::time::interval(Duration::from_secs(1));
+    check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    check.tick().await;
     let renewal = async {
         if let Some(lease) = lease {
             loop {

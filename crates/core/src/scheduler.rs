@@ -256,9 +256,9 @@ impl Scheduler {
                     break;
                 }
                 // A pass works through its library one work after another; the 15 s pause
-                // only applies when there is nothing to do.
+                // only applies when there is nothing to do (and wakes immediately on new work).
                 let pause = match crate::extensions::artwork_collection_tick(&artwork_auth).await {
-                    Ok(true) => Duration::from_secs(1),
+                    Ok(true) => Duration::from_millis(25),
                     Ok(false) => Duration::from_secs(15),
                     Err(error) => {
                         eprintln!(
@@ -268,7 +268,10 @@ impl Scheduler {
                         Duration::from_secs(15)
                     }
                 };
-                tokio::time::sleep(pause).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(pause) => {},
+                    _ = crate::extensions::ARTWORK_WAKE.notified() => {},
+                }
             }
         });
         let worker_auth = auth.clone();
@@ -824,7 +827,7 @@ pub async fn dispatch_once(
         }
         ready.push(node);
     }
-    for _ in 0..2 {
+    for _ in 0..3 {
         let claimed = crate::task_engine::claim_batch(&auth.store, &ready, timestamp, 60).await?;
         let has_trickplay = claimed.iter().any(|job| job.category == "trickplay");
         for job in claimed {

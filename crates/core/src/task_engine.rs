@@ -542,7 +542,11 @@ pub async fn claim(
 const LIBRARY_CONCURRENCY_FILTER: &str = "(NOT EXISTS(SELECT 1 FROM durable_tasks active WHERE active.library_id=j.library_id AND active.lease_until IS NOT NULL) \
     OR (j.category='trickplay' \
     AND NOT EXISTS(SELECT 1 FROM durable_tasks active WHERE active.library_id=j.library_id AND active.lease_until IS NOT NULL AND active.category<>'trickplay') \
-    AND (SELECT COUNT(*) FROM durable_tasks active WHERE active.library_id=j.library_id AND active.lease_until IS NOT NULL)<2))";
+    AND (SELECT COUNT(*) FROM durable_tasks active WHERE active.library_id=j.library_id AND active.lease_until IS NOT NULL)<2) \
+    OR (j.category='analyze' \
+    AND EXISTS(SELECT 1 FROM automation_task_links jl WHERE jl.task_id=j.id AND jl.operation NOT LIKE 'intro.%' AND jl.operation<>'metadata.images') \
+    AND NOT EXISTS(SELECT 1 FROM durable_tasks active WHERE active.library_id=j.library_id AND active.lease_until IS NOT NULL AND NOT (active.category='analyze' AND EXISTS(SELECT 1 FROM automation_task_links al WHERE al.task_id=active.id AND al.operation NOT LIKE 'intro.%' AND al.operation<>'metadata.images'))) \
+    AND (SELECT COUNT(*) FROM durable_tasks active WHERE active.library_id=j.library_id AND active.lease_until IS NOT NULL)<3))";
 
 const NODE_CONCURRENCY_FILTER: &str = "(NOT EXISTS(SELECT 1 FROM durable_tasks busy WHERE busy.node_id=j.node_id AND busy.lease_until IS NOT NULL AND (busy.category<>'system' OR busy.target_id IN ('optimize-database','backup'))) \
     OR (j.category='trickplay' \
@@ -553,6 +557,24 @@ const NODE_CONCURRENCY_FILTER: &str = "(NOT EXISTS(SELECT 1 FROM durable_tasks b
         WHERE higher.node_id=j.node_id AND higher.status='queued' AND higher.lease_until IS NULL \
         AND higher.available_at<=? AND higher.failure_count<higher.max_attempts \
         AND higher.category<>'trickplay' AND higher.priority>j.priority \
+        AND hl.node_id=higher.node_id AND ((hl.enabled=1 AND NOT EXISTS(SELECT 1 FROM library_folders hown WHERE hown.library_id=hl.id)) \
+            OR EXISTS(SELECT 1 FROM library_folders hf JOIN libraries hparent ON hparent.id=hf.parent_id WHERE hf.library_id=hl.id AND hf.active=1 AND hparent.enabled=1)) \
+        AND NOT EXISTS(SELECT 1 FROM automation_dependencies hd JOIN durable_tasks hp ON hp.id=hd.prerequisite_id WHERE hd.task_id=higher.id AND hp.status!='completed') \
+        AND NOT EXISTS(SELECT 1 FROM scan_jobs hs WHERE hs.library_id=higher.library_id AND hs.status IN ('queued','running')) \
+        AND NOT EXISTS(SELECT 1 FROM automation_task_links hal JOIN automation_provider_limits hpl ON hpl.provider=hal.provider WHERE hal.task_id=higher.id AND hpl.next_allowed_at>?))) \
+    OR (j.category='analyze' \
+    AND EXISTS(SELECT 1 FROM automation_task_links jl WHERE jl.task_id=j.id AND jl.operation NOT LIKE 'intro.%' AND jl.operation<>'metadata.images' \
+        AND NOT EXISTS(SELECT 1 FROM durable_tasks same_ext JOIN automation_task_links sel ON sel.task_id=same_ext.id WHERE same_ext.lease_until IS NOT NULL AND sel.extension_id=jl.extension_id)) \
+    AND NOT EXISTS(SELECT 1 FROM durable_tasks busy WHERE busy.node_id=j.node_id AND busy.lease_until IS NOT NULL \
+        AND NOT (busy.category='analyze' AND EXISTS(SELECT 1 FROM automation_task_links bl WHERE bl.task_id=busy.id AND bl.operation NOT LIKE 'intro.%' AND bl.operation<>'metadata.images')) \
+        AND (busy.category<>'system' OR busy.target_id IN ('optimize-database','backup'))) \
+    AND (SELECT COUNT(*) FROM durable_tasks busy WHERE busy.node_id=j.node_id AND busy.lease_until IS NOT NULL AND (busy.category<>'system' OR busy.target_id IN ('optimize-database','backup')))<3 \
+    AND NOT EXISTS(SELECT 1 FROM durable_tasks higher \
+        JOIN libraries hl ON hl.id=higher.library_id \
+        WHERE higher.node_id=j.node_id AND higher.status='queued' AND higher.lease_until IS NULL \
+        AND higher.available_at<=? AND higher.failure_count<higher.max_attempts \
+        AND NOT (higher.category='analyze' AND EXISTS(SELECT 1 FROM automation_task_links hal2 WHERE hal2.task_id=higher.id AND hal2.operation NOT LIKE 'intro.%' AND hal2.operation<>'metadata.images')) \
+        AND higher.priority>j.priority \
         AND hl.node_id=higher.node_id AND ((hl.enabled=1 AND NOT EXISTS(SELECT 1 FROM library_folders hown WHERE hown.library_id=hl.id)) \
             OR EXISTS(SELECT 1 FROM library_folders hf JOIN libraries hparent ON hparent.id=hf.parent_id WHERE hf.library_id=hl.id AND hf.active=1 AND hparent.enabled=1)) \
         AND NOT EXISTS(SELECT 1 FROM automation_dependencies hd JOIN durable_tasks hp ON hp.id=hd.prerequisite_id WHERE hd.task_id=higher.id AND hp.status!='completed') \
@@ -629,11 +651,11 @@ pub async fn claim_batch(
     for node in nodes {
         mutation = mutation.bind(node);
     }
-    mutation = mutation
-        .bind(now)
-        .bind(now)
-        .bind(now)
-        .bind(now.saturating_sub(45));
+    mutation = mutation.bind(now);
+    for _ in 0..NODE_CONCURRENCY_FILTER.matches('?').count() {
+        mutation = mutation.bind(now);
+    }
+    mutation = mutation.bind(now.saturating_sub(45));
     for _ in 0..gate.matches('?').count() {
         mutation = mutation.bind(now);
     }
@@ -685,7 +707,11 @@ async fn claim_in_transaction(
             FROM active_playbacks p WHERE p.paused=0 AND p.updated_at>?)) AND NOT EXISTS(SELECT 1 \
             FROM scan_jobs s WHERE s.library_id=j.library_id AND s.status IN ('queued','running')) \
             AND {gate} ORDER BY j.priority DESC,j.created_at,j.id \
-            LIMIT 1"))).bind(node_id).bind(now).bind(now).bind(now).bind(now.saturating_sub(45));
+            LIMIT 1"))).bind(node_id).bind(now);
+    for _ in 0..NODE_CONCURRENCY_FILTER.matches('?').count() {
+        candidate = candidate.bind(now);
+    }
+    candidate = candidate.bind(now.saturating_sub(45));
     for _ in 0..gate.matches('?').count() {
         candidate = candidate.bind(now);
     }
@@ -714,7 +740,7 @@ async fn filter_automation_claims(
         return Ok(claimed);
     }
     let mut sql = String::from(
-        "SELECT task_id,extension_id,provider FROM automation_task_links WHERE task_id IN (",
+        "SELECT task_id,extension_id,provider,operation FROM automation_task_links WHERE task_id IN (",
     );
     for index in 0..claimed.len() {
         if index != 0 {
@@ -723,19 +749,22 @@ async fn filter_automation_claims(
         sql.push('?');
     }
     sql.push(')');
-    let mut lookup = query_as::<sqlx::Any, (String, String, String)>(sqlx::AssertSqlSafe(sql));
+    let mut lookup =
+        query_as::<sqlx::Any, (String, String, String, String)>(sqlx::AssertSqlSafe(sql));
     for job in &claimed {
         lookup = lookup.bind(&job.id);
     }
-    let links: std::collections::HashMap<String, (String, String)> = lookup
+    let links: std::collections::HashMap<String, (String, String, String)> = lookup
         .fetch_all(&mut **tx)
         .await?
         .into_iter()
-        .map(|(task_id, extension, provider)| (task_id, (extension, provider)))
+        .map(|(task_id, extension, provider, operation)| {
+            (task_id, (extension, provider, operation))
+        })
         .collect();
     let mut accepted = Vec::with_capacity(claimed.len());
     for job in claimed {
-        let Some((extension, provider)) = links.get(&job.id) else {
+        let Some((extension, provider, operation)) = links.get(&job.id) else {
             accepted.push(job);
             continue;
         };
@@ -756,10 +785,16 @@ async fn filter_automation_claims(
                 AND active=1),t.library_id)=COALESCE((SELECT parent_id FROM library_folders \
                 WHERE library_id=? AND active=1),?)")
             .bind(&job.library_id).bind(&job.library_id).fetch_one(&mut **tx).await?;
+        let max_library_active =
+            if !operation.starts_with("intro.") && operation != "metadata.images" {
+                3
+            } else {
+                1
+            };
         if next > now
             || provider_active > provider_limit
             || extension_active > extension_limit
-            || library_active > 1
+            || library_active > max_library_active
         {
             query("UPDATE durable_tasks SET status='queued',attempt=attempt-1,lease_until=NULL,lease_owner=NULL,available_at=?,started_at=NULL WHERE id=?")
                 .bind(next.max(now.saturating_add(1))).bind(&job.id).execute(&mut **tx).await?;
@@ -1460,8 +1495,87 @@ mod pipeline_tests {
 
         // After the monitor scan finishes, trickplay resumes cleanly.
         release(&store, "monitor", "completed").await;
-        let resumed = claim_batch(&store, &local, 100, 60).await.unwrap();
+        let resumed = claim_batch(&store, &local, 105, 60).await.unwrap();
         assert_eq!(resumed.len(), 1);
         assert_eq!(resumed[0].id, "tp-3");
+    }
+
+    #[tokio::test]
+    async fn identify_claims_concurrently_across_distinct_extensions_and_drains_for_scans() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = IdentityStore::open(&temp.path().join("db.sqlite"))
+            .await
+            .unwrap();
+        query("INSERT INTO libraries(id,name,kind,node_id,root,enabled) VALUES('films','Films','films','local','/media',1)")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        query("INSERT INTO automation_events(id,event_key,kind,library_id,asset_id,fingerprint,payload_json,created_at) VALUES('e1','e1','media.added','films','a1','f1','{}',1),('e2','e2','media.added','films','a2','f2','{}',1),('e3','e3','media.added','films','a3','f3','{}',1)")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        task(
+            &store,
+            "id-tmdb-1",
+            "analyze",
+            "",
+            pipeline::automation("metadata.search", 1000),
+        )
+        .await;
+        task(
+            &store,
+            "id-tvdb-1",
+            "analyze",
+            "",
+            pipeline::automation("metadata.search", 900),
+        )
+        .await;
+        task(
+            &store,
+            "id-tmdb-2",
+            "analyze",
+            "",
+            pipeline::automation("metadata.search", 800),
+        )
+        .await;
+        query("INSERT INTO automation_task_links(task_id,event_id,extension_id,operation,fingerprint,generation,provider) VALUES('id-tmdb-1','e1','tmdb','metadata.search','f1','1','tmdb'),('id-tvdb-1','e2','tvdb','metadata.search','f2','1','tvdb'),('id-tmdb-2','e3','tmdb','metadata.search','f3','1','tmdb')")
+            .execute(store.pool())
+            .await
+            .unwrap();
+
+        let local = vec!["local".to_owned()];
+        let first = claim_batch(&store, &local, 100, 60).await.unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].id, "id-tmdb-1");
+
+        // Distinct extension (tvdb) can run concurrently with tmdb, while the 2nd tmdb task waits.
+        let second = claim_batch(&store, &local, 100, 60).await.unwrap();
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].id, "id-tvdb-1");
+        assert!(
+            claim_batch(&store, &local, 100, 60)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // Higher-priority scan drains active identify tasks instead of refilling slots.
+        task(&store, "monitor", "scan", "", pipeline::MONITOR_SCAN).await;
+        release(&store, "id-tmdb-1", "completed").await;
+        assert!(
+            claim_batch(&store, &local, 100, 60)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        release(&store, "id-tvdb-1", "completed").await;
+        let scan = claim_batch(&store, &local, 100, 60).await.unwrap();
+        assert_eq!(scan.len(), 1);
+        assert_eq!(scan[0].id, "monitor");
+
+        release(&store, "monitor", "completed").await;
+        let resumed = claim_batch(&store, &local, 105, 60).await.unwrap();
+        assert_eq!(resumed.len(), 1);
+        assert_eq!(resumed[0].id, "id-tmdb-2");
     }
 }

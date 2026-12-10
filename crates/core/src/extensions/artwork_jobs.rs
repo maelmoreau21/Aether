@@ -277,37 +277,43 @@ pub(super) async fn episode_stills_tick(auth: &AuthState) -> Result<bool, Error>
     };
     let retry_cutoff = now() - AUTO_RETRY_AFTER;
 
+    let id_pending = crate::task_engine::pipeline::identify_pending("l.id", "?");
+    let ts_now = now();
     // Step A: import 1 episode that already has an https:// still_url/thumb_url.
     let pending_stills: Vec<(String, String, String, String, Option<String>)> = query_as(
-        "SELECT w.id, w.library_id, COALESCE(parent.options_json, l.options_json), \
-                w.editorial_json, w.manual_json \
-         FROM inventory_works w \
-         JOIN libraries l ON l.id=w.library_id \
-         LEFT JOIN library_folders f ON f.library_id=l.id AND f.active=1 \
-         LEFT JOIN libraries parent ON parent.id=f.parent_id \
-         JOIN media_nodes n ON n.id=l.node_id \
-         WHERE w.kind='episode' AND l.kind='series' AND l.enabled=1 \
-         AND (parent.id IS NULL OR parent.enabled=1) AND n.status!='revoked' \
-         AND NOT EXISTS(SELECT 1 FROM work_image_entries e WHERE e.work_id=w.id AND e.kind='thumb') \
-         AND NOT EXISTS(SELECT 1 FROM inventory_images i \
-                        LEFT JOIN work_image_hidden h ON h.work_id=i.work_id AND h.image_id=i.id \
-                        WHERE i.work_id=w.id AND i.role='thumb' AND i.available=1 AND h.image_id IS NULL) \
-         AND NOT EXISTS(SELECT 1 FROM artwork_auto_attempts a \
-                        WHERE a.work_id=w.id AND a.mode=? AND a.attempted_at>?) \
-         AND COALESCE( \
-                json_extract(w.manual_json, '$.still_url'), \
-                json_extract(w.manual_json, '$.stillUrl'), \
-                json_extract(w.manual_json, '$.thumb_url'), \
-                json_extract(w.manual_json, '$.thumbUrl'), \
-                json_extract(w.editorial_json, '$.still_url'), \
-                json_extract(w.editorial_json, '$.stillUrl'), \
-                json_extract(w.editorial_json, '$.thumb_url'), \
-                json_extract(w.editorial_json, '$.thumbUrl'), \
-                '' \
-             ) LIKE 'https://%' \
-         ORDER BY w.id \
-         LIMIT 8",
+        sqlx::AssertSqlSafe(format!(
+            "SELECT w.id, w.library_id, COALESCE(parent.options_json, l.options_json), \
+                    w.editorial_json, w.manual_json \
+             FROM inventory_works w \
+             JOIN libraries l ON l.id=w.library_id \
+             LEFT JOIN library_folders f ON f.library_id=l.id AND f.active=1 \
+             LEFT JOIN libraries parent ON parent.id=f.parent_id \
+             JOIN media_nodes n ON n.id=l.node_id \
+             WHERE w.kind='episode' AND l.kind='series' AND l.enabled=1 \
+             AND (parent.id IS NULL OR parent.enabled=1) AND n.status!='revoked' \
+             AND NOT {id_pending} \
+             AND NOT EXISTS(SELECT 1 FROM work_image_entries e WHERE e.work_id=w.id AND e.kind='thumb') \
+             AND NOT EXISTS(SELECT 1 FROM inventory_images i \
+                            LEFT JOIN work_image_hidden h ON h.work_id=i.work_id AND h.image_id=i.id \
+                            WHERE i.work_id=w.id AND i.role='thumb' AND i.available=1 AND h.image_id IS NULL) \
+             AND NOT EXISTS(SELECT 1 FROM artwork_auto_attempts a \
+                            WHERE a.work_id=w.id AND a.mode=? AND a.attempted_at>?) \
+             AND COALESCE( \
+                    json_extract(w.manual_json, '$.still_url'), \
+                    json_extract(w.manual_json, '$.stillUrl'), \
+                    json_extract(w.manual_json, '$.thumb_url'), \
+                    json_extract(w.manual_json, '$.thumbUrl'), \
+                    json_extract(w.editorial_json, '$.still_url'), \
+                    json_extract(w.editorial_json, '$.stillUrl'), \
+                    json_extract(w.editorial_json, '$.thumb_url'), \
+                    json_extract(w.editorial_json, '$.thumbUrl'), \
+                    '' \
+                 ) LIKE 'https://%' \
+             ORDER BY w.id \
+             LIMIT 8"
+        )),
     )
+    .bind(ts_now)
     .bind(EPISODE_STILL_MODE)
     .bind(retry_cutoff)
     .fetch_all(auth.store.pool())
@@ -404,44 +410,48 @@ pub(super) async fn episode_stills_tick(auth: &AuthState) -> Result<bool, Error>
     // Step B: find 1 identified series with episodes missing both a thumb and a still_url,
     // and populate episode still_urls via one metadata.details call.
     let series_candidates: Vec<SeriesStillCandidate> = query_as(
-        "SELECT w.id, w.library_id, COALESCE(parent.options_json, l.options_json) AS options_json, \
-                w.title, w.year, w.external_ids_json, w.manual_json \
-         FROM inventory_works w \
-         JOIN libraries l ON l.id=w.library_id \
-         LEFT JOIN library_folders f ON f.library_id=l.id AND f.active=1 \
-         LEFT JOIN libraries parent ON parent.id=f.parent_id \
-         JOIN media_nodes n ON n.id=l.node_id \
-         WHERE w.kind='series' AND l.kind='series' AND l.enabled=1 \
-         AND (parent.id IS NULL OR parent.enabled=1) AND n.status!='revoked' \
-         AND (w.external_ids_json NOT IN ('','{}') \
-              OR COALESCE(json_extract(w.manual_json, '$.external_ids'), '{}') NOT IN ('','{}')) \
-         AND EXISTS( \
-             SELECT 1 FROM inventory_seasons s \
-             JOIN inventory_episodes ep ON ep.season_id=s.id \
-             JOIN inventory_works ew ON ew.id=ep.work_id \
-             WHERE s.series_id=w.id AND ew.kind='episode' \
-             AND COALESCE(CAST(json_extract(ew.manual_json,'$.artwork_locked') AS TEXT),'0') NOT IN ('1','true') \
-             AND NOT EXISTS(SELECT 1 FROM work_image_entries e WHERE e.work_id=ew.id AND e.kind='thumb') \
-             AND NOT EXISTS(SELECT 1 FROM inventory_images i \
-                            LEFT JOIN work_image_hidden h ON h.work_id=i.work_id AND h.image_id=i.id \
-                            WHERE i.work_id=ew.id AND i.role='thumb' AND i.available=1 AND h.image_id IS NULL) \
-             AND NOT EXISTS(SELECT 1 FROM artwork_auto_attempts a \
-                            WHERE a.work_id=ew.id AND a.mode=? AND a.attempted_at>?) \
-             AND COALESCE( \
-                    json_extract(ew.manual_json, '$.still_url'), \
-                    json_extract(ew.manual_json, '$.stillUrl'), \
-                    json_extract(ew.manual_json, '$.thumb_url'), \
-                    json_extract(ew.manual_json, '$.thumbUrl'), \
-                    json_extract(ew.editorial_json, '$.still_url'), \
-                    json_extract(ew.editorial_json, '$.stillUrl'), \
-                    json_extract(ew.editorial_json, '$.thumb_url'), \
-                    json_extract(ew.editorial_json, '$.thumbUrl'), \
-                    '' \
-                 ) NOT LIKE 'https://%' \
-         ) \
-         ORDER BY w.id \
-         LIMIT 4",
+        sqlx::AssertSqlSafe(format!(
+            "SELECT w.id, w.library_id, COALESCE(parent.options_json, l.options_json) AS options_json, \
+                    w.title, w.year, w.external_ids_json, w.manual_json \
+             FROM inventory_works w \
+             JOIN libraries l ON l.id=w.library_id \
+             LEFT JOIN library_folders f ON f.library_id=l.id AND f.active=1 \
+             LEFT JOIN libraries parent ON parent.id=f.parent_id \
+             JOIN media_nodes n ON n.id=l.node_id \
+             WHERE w.kind='series' AND l.kind='series' AND l.enabled=1 \
+             AND (parent.id IS NULL OR parent.enabled=1) AND n.status!='revoked' \
+             AND NOT {id_pending} \
+             AND (w.external_ids_json NOT IN ('','{{}}') \
+                  OR COALESCE(json_extract(w.manual_json, '$.external_ids'), '{{}}') NOT IN ('','{{}}')) \
+             AND EXISTS( \
+                 SELECT 1 FROM inventory_seasons s \
+                 JOIN inventory_episodes ep ON ep.season_id=s.id \
+                 JOIN inventory_works ew ON ew.id=ep.work_id \
+                 WHERE s.series_id=w.id AND ew.kind='episode' \
+                 AND COALESCE(CAST(json_extract(ew.manual_json,'$.artwork_locked') AS TEXT),'0') NOT IN ('1','true') \
+                 AND NOT EXISTS(SELECT 1 FROM work_image_entries e WHERE e.work_id=ew.id AND e.kind='thumb') \
+                 AND NOT EXISTS(SELECT 1 FROM inventory_images i \
+                                LEFT JOIN work_image_hidden h ON h.work_id=i.work_id AND h.image_id=i.id \
+                                WHERE i.work_id=ew.id AND i.role='thumb' AND i.available=1 AND h.image_id IS NULL) \
+                 AND NOT EXISTS(SELECT 1 FROM artwork_auto_attempts a \
+                                WHERE a.work_id=ew.id AND a.mode=? AND a.attempted_at>?) \
+                 AND COALESCE( \
+                        json_extract(ew.manual_json, '$.still_url'), \
+                        json_extract(ew.manual_json, '$.stillUrl'), \
+                        json_extract(ew.manual_json, '$.thumb_url'), \
+                        json_extract(ew.manual_json, '$.thumbUrl'), \
+                        json_extract(ew.editorial_json, '$.still_url'), \
+                        json_extract(ew.editorial_json, '$.stillUrl'), \
+                        json_extract(ew.editorial_json, '$.thumb_url'), \
+                        json_extract(ew.editorial_json, '$.thumbUrl'), \
+                        '' \
+                     ) NOT LIKE 'https://%' \
+             ) \
+             ORDER BY w.id \
+             LIMIT 4"
+        )),
     )
+    .bind(ts_now)
     .bind(EPISODE_STILL_MODE)
     .bind(retry_cutoff)
     .fetch_all(auth.store.pool())
@@ -706,10 +716,12 @@ pub(super) async fn episode_stills_tick(auth: &AuthState) -> Result<bool, Error>
 
     Ok(false)
 }
+pub(crate) static ARTWORK_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 static LAST_AUTO_CHECK: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 /// Asks the next worker tick to look for works to fill (new identification, saved settings).
 pub(crate) fn request_automatic_check() {
     LAST_AUTO_CHECK.store(0, std::sync::atomic::Ordering::Relaxed);
+    ARTWORK_WAKE.notify_one();
 }
 /// Queues an automatic image pass for every film or series library that has identified
 /// works not handled yet in the library's current mode. Runs at most every ten minutes
@@ -857,6 +869,7 @@ pub(crate) async fn queue_library_pass(
     .await
     .map_err(db)?;
     tx.commit().await.map_err(db)?;
+    ARTWORK_WAKE.notify_one();
     Ok(true)
 }
 /// Pause, resume or stop (`cancel`) the image pass of a library. `false` when nothing changed.
@@ -944,6 +957,7 @@ pub(super) async fn create(
         .bind(&id).bind(&input.library_id).bind(&actor.user.id).bind(serde_json::to_string(&input).map_err(|_|err(StatusCode::BAD_REQUEST,"invalid_parameters"))?).bind(input.after.as_deref().unwrap_or("")).bind(now()).bind(now()).execute(&mut *tx).await.map_err(db)?;
     query("DELETE FROM artwork_collection_jobs WHERE status IN ('completed','cancelled') AND id NOT IN (SELECT id FROM artwork_collection_jobs ORDER BY created_at DESC,id DESC LIMIT 1000)").execute(&mut *tx).await.map_err(db)?;
     tx.commit().await.map_err(db)?;
+    ARTWORK_WAKE.notify_one();
     Ok((StatusCode::ACCEPTED, Json(json!({"id":id}))))
 }
 #[derive(Deserialize)]

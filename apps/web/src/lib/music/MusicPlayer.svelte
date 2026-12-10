@@ -11,7 +11,7 @@
   import ReportButton from '../applications/ReportButton.svelte';
   import { t } from '../i18n';
   const VOLUME_KEY='aether.music.volume';
-  function loadVolume(){if(typeof localStorage==='undefined')return 1;const raw=Number(localStorage.getItem(VOLUME_KEY));return Number.isFinite(raw)&&raw>=0&&raw<=1?raw:1;}
+  function loadVolume(){if(typeof localStorage==='undefined')return 1;const stored=localStorage.getItem(VOLUME_KEY);if(stored===null||stored==='')return 1;const raw=Number(stored);return Number.isFinite(raw)&&raw>=0&&raw<=1?raw:1;}
   function setVolume(next:number){volume=Math.max(0,Math.min(1,next));if(audio)audio.volume=volume;if(typeof localStorage!=='undefined'){try{localStorage.setItem(VOLUME_KEY,String(volume));}catch{/* Ignore storage errors. */}}}
   function cycleRepeat(){musicQueue.update(q=>({...q,repeat:q.repeat==='off'?'all':q.repeat==='all'?'one':'off'}));}
   let audio:HTMLAudioElement;let position=$state(0);let duration=$state(0);let paused=$state(true);let error=$state('');let panel=$state<'queue'|'lyrics'|null>(null);let lyrics=$state<LyricLine[]>([]);let lyricsLoading=$state(false);let volume=$state(loadVolume());

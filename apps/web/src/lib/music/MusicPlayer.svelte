@@ -71,7 +71,7 @@
   });
 </script>
 <audio bind:this={audio} ontimeupdate={()=>position=audio.currentTime} ondurationchange={()=>duration=Number.isFinite(audio.duration)?audio.duration:0} onplay={()=>{if(!$musicQueue.playing){audio.pause();return;}paused=false;document.querySelectorAll('video').forEach(video=>video.pause());}} onpause={()=>paused=true} onended={musicEnded} onerror={()=>{if(current){error=$t('playback_unavailable_undecodable_format');musicQueue.update(q=>({...q,playing:false}));}}}></audio>
-<audio bind:this={preloadAudio} preload="auto" muted aria-hidden="true" tabindex="-1" style="display:none"></audio>
+<audio bind:this={preloadAudio} preload="auto" muted aria-hidden="true" tabindex="-1" hidden></audio>
 {#snippet controls()}
   <div class="buttons"><button onclick={previous} aria-label={$t('previous_track')}><Icon name="chapter-prev" size={20} /></button><button class="play" onclick={toggle} aria-label={paused?$t('play_the_music'):$t('pause_the_music')}><Icon name={paused?'play':'pause'} size={20} /></button><button onclick={skipMusic} aria-label={$t('next_track')}><Icon name="chapter-next" size={20} /></button></div>
   <label class="timeline"><span>{time(position)}</span><input aria-label={$t('position_in_the_track')} aria-valuetext={`${time(position)} sur ${time(duration)}`} type="range" min="0" max={duration||1} step="0.1" value={position} oninput={event=>musicSeek(Number(event.currentTarget.value))} /><span>{time(duration)}</span></label>

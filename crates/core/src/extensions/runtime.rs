@@ -16,7 +16,7 @@ use wasmi::{
 };
 
 pub const DEFAULT_MAX_HTTP_REQUESTS: usize = 10;
-pub const DEFAULT_MAX_RESPONSE_SIZE: usize = 262_144; // 256 KiB
+pub const DEFAULT_MAX_RESPONSE_SIZE: usize = 2_097_152; // 2 MiB
 pub const DEFAULT_HTTP_TIMEOUT_SECS: u64 = 6;
 // Ten bounded HTTP requests plus compilation/serialization, below the Web request deadline.
 pub const INVOCATION_TIMEOUT_SECS: u64 = 65;
@@ -142,31 +142,11 @@ pub fn provider_retry_after(value: Option<&str>, now: std::time::SystemTime) -> 
     seconds.unwrap_or(30).clamp(1, 86_400)
 }
 
+/// Same rule as every other outbound fetch: only global unicast is reachable. A denylist let
+/// IPv6 forms that embed an IPv4 address through (NAT64 `64:ff9b::/96`, 6to4 `2002::/16`,
+/// Teredo, IPv4-compatible `::a.b.c.d`), which reach the local network on some hosts.
 pub(crate) fn is_forbidden_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || v4.is_broadcast()
-                || v4.is_documentation()
-                || v4.is_unspecified()
-                || v4.is_multicast()
-                || v4.octets()[0] == 0
-                || v4.octets()[0] >= 240
-                || (v4.octets()[0] == 100 && (64..=127).contains(&v4.octets()[1]))
-        }
-        IpAddr::V6(v6) => {
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_unique_local()
-                || v6.is_unicast_link_local()
-                || v6.is_multicast()
-                || v6
-                    .to_ipv4_mapped()
-                    .is_some_and(|v4| is_forbidden_ip(IpAddr::V4(v4)))
-        }
-    }
+    !crate::extensions::repositories::public_ip(ip)
 }
 
 pub fn execute_host_http(
@@ -422,11 +402,25 @@ fn write_host_result_to_guest<T: Serialize>(caller: &mut Caller<'_, HostState>, 
     let Ok(alloc_typed) = alloc_func.typed::<u32, u32>(&caller) else {
         return 0;
     };
-    let Ok(ptr) = alloc_typed.call(&mut *caller, bytes.len() as u32) else {
-        return 0;
-    };
     let Some(Extern::Memory(memory)) = caller.get_export("memory") else {
         return 0;
+    };
+    let ptr = match alloc_typed.call(&mut *caller, bytes.len() as u32) {
+        Ok(ptr) if ptr != 0 => ptr,
+        _ => {
+            // Older guests cap `media_alloc` at MAX_JSON (64 KiB) or MAX_INPUT_JSON (256 KiB),
+            // which is smaller than a JSON-encoded HostHttpResponse body. Append dedicated
+            // pages at the end of linear memory (still bounded by StoreLimits 64 MiB) instead
+            // of writing at address 0 and corrupting guest stack/static data.
+            let pages = (bytes.len() as u64).div_ceil(65_536);
+            let Ok(prev_pages) = memory.grow(&mut *caller, pages) else {
+                return 0;
+            };
+            let Ok(grown_ptr) = u32::try_from(prev_pages.saturating_mul(65_536)) else {
+                return 0;
+            };
+            grown_ptr
+        }
     };
     if memory.write(&mut *caller, ptr as usize, &bytes).is_err() {
         return 0;
@@ -486,7 +480,7 @@ fn execute_inner(
     }
 
     let limits = StoreLimitsBuilder::new()
-        .memory_size(16 * 1024 * 1024)
+        .memory_size(64 * 1024 * 1024)
         .memories(1)
         .tables(1)
         .table_elements(4096)
@@ -507,9 +501,18 @@ fn execute_inner(
     let mut store = Store::new(&engine, host_state);
     store.limiter(|state| &mut state.limits);
     // JSON byte arrays cross the broker before the guest parses provider data.
-    // Ordinary populated responses exceed two million fuel units. Metadata and
-    // fingerprinting share this finite ceiling; memory and wall-clock caps remain.
-    store.set_fuel(200_000_000).map_err(|_| "runtime_error")?;
+    // Multi-season TMDb/TVDB/fanart.tv details issue up to ten HTTP calls and
+    // parse large JSON payloads inside the Wasmi interpreter.
+    // Unoptimized debug builds interpret Wasmi ~10x slower, so keep a lower
+    // ceiling there so infinite-loop tests still trap well before the 65 s timeout.
+    const MAX_EXECUTION_FUEL: u64 = if cfg!(debug_assertions) {
+        400_000_000
+    } else {
+        2_000_000_000
+    };
+    store
+        .set_fuel(MAX_EXECUTION_FUEL)
+        .map_err(|_| "runtime_error")?;
 
     let mut linker = Linker::new(&engine);
     let _ = linker.func_wrap(
@@ -553,7 +556,15 @@ fn execute_inner(
                 );
             }
 
-            write_host_result_to_guest(&mut caller, result)
+            let packed = write_host_result_to_guest(&mut caller, result);
+            if packed == 0 {
+                let err_res: Result<HostHttpResponse, HostHttpError> = Err(HostHttpError {
+                    code: "response_too_large".into(),
+                    message: "Response exceeds guest allocation limit".into(),
+                });
+                return write_host_result_to_guest(&mut caller, err_res);
+            }
+            packed
         },
     );
 
@@ -618,7 +629,7 @@ fn execute_inner(
     }
     let ptr = alloc
         .call(&mut store, input.len() as u32)
-        .map_err(|_| "execution_trapped")?;
+        .map_err(|error| trapped(&error, memory.data(&store).len()))?;
     // A guest built for ABI 1.0 refuses more than MAX_JSON by returning a null buffer.
     if ptr == 0 {
         return Err("input_too_large");
@@ -628,7 +639,7 @@ fn execute_inner(
         .map_err(|_| "invalid_pointer")?;
     let packed = run
         .call(&mut store, (ptr, input.len() as u32))
-        .map_err(|_| "execution_trapped")?;
+        .map_err(|error| trapped(&error, memory.data(&store).len()))?;
     let length = (packed & 0xffff_ffff) as usize;
     if length == 0 || length > MAX_JSON {
         return Err("invalid_output_size");
@@ -643,6 +654,45 @@ fn execute_inner(
         return Err("invalid_output");
     }
     Ok(response)
+}
+
+thread_local! {
+    static LAST_TRAP: std::cell::Cell<Option<Trap>> = const { std::cell::Cell::new(None) };
+}
+
+/// Why the last guest call on this thread trapped. The public error stays
+/// `execution_trapped`; this detail only reaches the server log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Trap {
+    /// `out_of_fuel` (CPU budget), `stack_overflow`, `guest_abort` (a panic, or an
+    /// allocation refused at the memory cap), `memory_out_of_bounds`, `guest_fault`, `host_error`.
+    pub reason: &'static str,
+    /// Linear memory the guest held when it stopped; near the cap means it ran out.
+    pub memory_bytes: usize,
+}
+
+pub fn last_trap() -> Option<Trap> {
+    LAST_TRAP.with(std::cell::Cell::get)
+}
+
+fn trapped(error: &wasmi::Error, memory_bytes: usize) -> &'static str {
+    use wasmi::TrapCode;
+    let reason = match error.as_trap_code() {
+        Some(TrapCode::OutOfFuel) => "out_of_fuel",
+        Some(TrapCode::StackOverflow) => "stack_overflow",
+        Some(TrapCode::UnreachableCodeReached) => "guest_abort",
+        Some(TrapCode::MemoryOutOfBounds) => "memory_out_of_bounds",
+        Some(_) => "guest_fault",
+        None => "host_error",
+    };
+    LAST_TRAP.with(|last| {
+        last.set(Some(Trap {
+            reason,
+            memory_bytes,
+        }))
+    });
+    "execution_trapped"
 }
 
 /// Length prefix bounds allocation before JSON parsing. No guest data is logged.
@@ -816,5 +866,141 @@ mod storage_frames {
             read_frame::<serde_json::Value>(&mut &bytes[..], MAX_JSON).unwrap()["kind"],
             "storage"
         );
+    }
+
+    #[test]
+    fn host_http_refused_guest_alloc_never_writes_at_zero_and_returns_structured_error() {
+        let req_json = r#"{"url":"https://api.themoviedb.org/3/tv/1","method":"GET","headers":{}}"#;
+        let escaped_req: String = req_json
+            .as_bytes()
+            .iter()
+            .map(|b| format!("\\{b:02x}"))
+            .collect();
+        // Sentinel bytes at address 0: must remain untouched if media_alloc refuses (> 4096).
+        // When media_alloc refuses the oversized Ok(HostHttpResponse), the host falls back to
+        // writing a small Err(HostHttpError) which media_alloc accepts at offset 16384.
+        // media_run returns a JSON ExtensionResponse wrapping the sentinel byte and host error.
+        let ok_json = r#"{"apiVersion":1,"result":{"sentinelOk":true}}"#;
+        let bad_json = r#"{"apiVersion":1,"result":{"sentinelOk":false}}"#;
+        let escape =
+            |s: &str| -> String { s.as_bytes().iter().map(|b| format!("\\{b:02x}")).collect() };
+        let wat = format!(
+            r#"(module
+                (import "aether" "aether_host_http" (func $http (param i32 i32) (result i64)))
+                (memory (export "memory") 2 2)
+                (data (i32.const 0) "\de\ad\be\ef")
+                (data (i32.const 8192) "{escaped_req}")
+                (data (i32.const 32768) "{ok_esc}")
+                (data (i32.const 33024) "{bad_esc}")
+                (func (export "media_alloc") (param $len i32) (result i32)
+                    (if (i32.gt_u (local.get $len) (i32.const 4096))
+                        (then (return (i32.const 0)))
+                    )
+                    (i32.const 16384)
+                )
+                (func (export "media_run") (param i32 i32) (result i64)
+                    (local $packed i64)
+                    (local $ptr i32)
+                    (local $len i32)
+                    (local.set $packed (call $http (i32.const 8192) (i32.const {req_len})))
+                    (local.set $ptr (i32.wrap_i64 (i64.shr_u (local.get $packed) (i64.const 32))))
+                    (local.set $len (i32.wrap_i64 (local.get $packed)))
+                    ;; Verify address 0 sentinel was NOT overwritten AND host returned a non-null error buffer
+                    (if (i32.and
+                            (i32.eq (i32.load (i32.const 0)) (i32.const 0xefbeadde))
+                            (i32.and (i32.eq (local.get $ptr) (i32.const 16384)) (i32.gt_u (local.get $len) (i32.const 10)))
+                        )
+                        (then
+                            (return (i64.or (i64.shl (i64.const 32768) (i64.const 32)) (i64.const {ok_len})))
+                        )
+                    )
+                    (i64.or (i64.shl (i64.const 33024) (i64.const 32)) (i64.const {bad_len}))
+                )
+            )"#,
+            req_len = req_json.len(),
+            ok_esc = escape(ok_json),
+            bad_esc = escape(bad_json),
+            ok_len = ok_json.len(),
+            bad_len = bad_json.len(),
+        );
+        let wasm = wat::parse_str(&wat).unwrap();
+        // Body of 2000 bytes expands to ~8000 bytes as a JSON byte array, exceeding the guest's 4096 cap.
+        TEST_HTTP_BODY.with(|v| *v.borrow_mut() = Some(vec![b'x'; 2000]));
+        let mut invocation = Invocation::new(
+            STANDARD.encode(wasm),
+            ExtensionRequest {
+                api_version: 1,
+                operation: "metadata.details".into(),
+                input: serde_json::json!({}),
+            },
+        );
+        invocation.allowed_hosts = vec!["api.themoviedb.org".into()];
+        let response = execute(invocation).expect(
+            "refused guest allocation must return structured HostHttpError without trapping",
+        );
+        assert_eq!(response.result["sentinelOk"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn host_http_grows_memory_safely_when_legacy_guest_alloc_caps_large_response() {
+        let req_json = r#"{"url":"https://api.themoviedb.org/3/tv/1","method":"GET","headers":{}}"#;
+        let escape =
+            |s: &str| -> String { s.as_bytes().iter().map(|b| format!("\\{b:02x}")).collect() };
+        let ok_json = r#"{"apiVersion":1,"result":{"grownOk":true}}"#;
+        let bad_json = r#"{"apiVersion":1,"result":{"grownOk":false}}"#;
+        let wat = format!(
+            r#"(module
+                (import "aether" "aether_host_http" (func $http (param i32 i32) (result i64)))
+                (memory (export "memory") 2 16)
+                (data (i32.const 0) "\de\ad\be\ef")
+                (data (i32.const 8192) "{req_esc}")
+                (data (i32.const 32768) "{ok_esc}")
+                (data (i32.const 33024) "{bad_esc}")
+                (func (export "media_alloc") (param $len i32) (result i32)
+                    (if (i32.gt_u (local.get $len) (i32.const 4096))
+                        (then (return (i32.const 0)))
+                    )
+                    (i32.const 16384)
+                )
+                (func (export "media_run") (param i32 i32) (result i64)
+                    (local $packed i64)
+                    (local $ptr i32)
+                    (local $len i32)
+                    (local.set $packed (call $http (i32.const 8192) (i32.const {req_len})))
+                    (local.set $ptr (i32.wrap_i64 (i64.shr_u (local.get $packed) (i64.const 32))))
+                    (local.set $len (i32.wrap_i64 (local.get $packed)))
+                    ;; Verify address 0 sentinel was NOT overwritten AND host placed response at page 2 (131072)
+                    (if (i32.and
+                            (i32.eq (i32.load (i32.const 0)) (i32.const 0xefbeadde))
+                            (i32.and (i32.eq (local.get $ptr) (i32.const 131072)) (i32.gt_u (local.get $len) (i32.const 4096)))
+                        )
+                        (then
+                            (return (i64.or (i64.shl (i64.const 32768) (i64.const 32)) (i64.const {ok_len})))
+                        )
+                    )
+                    (i64.or (i64.shl (i64.const 33024) (i64.const 32)) (i64.const {bad_len}))
+                )
+            )"#,
+            req_esc = escape(req_json),
+            req_len = req_json.len(),
+            ok_esc = escape(ok_json),
+            bad_esc = escape(bad_json),
+            ok_len = ok_json.len(),
+            bad_len = bad_json.len(),
+        );
+        let wasm = wat::parse_str(&wat).unwrap();
+        TEST_HTTP_BODY.with(|v| *v.borrow_mut() = Some(vec![b'x'; 2000]));
+        let mut invocation = Invocation::new(
+            STANDARD.encode(wasm),
+            ExtensionRequest {
+                api_version: 1,
+                operation: "metadata.details".into(),
+                input: serde_json::json!({}),
+            },
+        );
+        invocation.allowed_hosts = vec!["api.themoviedb.org".into()];
+        let response =
+            execute(invocation).expect("legacy guest alloc cap must grow linear memory safely");
+        assert_eq!(response.result["grownOk"], serde_json::json!(true));
     }
 }

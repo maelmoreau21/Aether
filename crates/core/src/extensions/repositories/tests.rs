@@ -186,7 +186,7 @@ async fn browser_repository_catalogue_version_trust_and_install() {
             },
             publisher_id: "repository-browser".into(),
             wasm: STANDARD.encode(&wasm),
-            sha256: format!("{:x}", Sha256::digest(&wasm)),
+            sha256: hex::encode(Sha256::digest(&wasm)),
             signature: String::new(),
         };
         package.signature = STANDARD.encode(key.sign(&package.signing_bytes().unwrap()).as_ref());
@@ -195,7 +195,7 @@ async fn browser_repository_catalogue_version_trust_and_install() {
             "https://repository.example.com/{}/plugin-{version}.json",
             uuid::Uuid::new_v4()
         );
-        entries.push(json!({"manifest":package.manifest,"publisherId":package.publisher_id,"publicKey":public_key,"packageUrl":package_url,"packageSha256":format!("{:x}",Sha256::digest(&bytes))}));
+        entries.push(json!({"manifest":package.manifest,"publisherId":package.publisher_id,"publicKey":public_key,"packageUrl":package_url,"packageSha256":hex::encode(Sha256::digest(&bytes))}));
         test_documents()
             .lock()
             .unwrap()
@@ -322,7 +322,7 @@ async fn repository_catalogue_install_preserves_trust_signature_and_persistence(
         },
         publisher_id: "repository-test".into(),
         wasm: STANDARD.encode(&wasm),
-        sha256: format!("{:x}", Sha256::digest(&wasm)),
+        sha256: hex::encode(Sha256::digest(&wasm)),
         signature: String::new(),
     };
     package.signature = STANDARD.encode(key.sign(&package.signing_bytes().unwrap()).as_ref());
@@ -335,7 +335,7 @@ async fn repository_catalogue_install_preserves_trust_signature_and_persistence(
         "https://packages.example.com/{}/manifest.json",
         uuid::Uuid::new_v4()
     );
-    let manifest = json!({"apiVersion":1,"extensions":[{"manifest":package.manifest,"publisherId":package.publisher_id,"publicKey":public,"packageUrl":package_url,"packageSha256":format!("{:x}",Sha256::digest(&package_bytes))}]});
+    let manifest = json!({"apiVersion":1,"extensions":[{"manifest":package.manifest,"publisherId":package.publisher_id,"publicKey":public,"packageUrl":package_url,"packageSha256":hex::encode(Sha256::digest(&package_bytes))}]});
     test_documents()
         .lock()
         .unwrap()
@@ -462,7 +462,7 @@ async fn repository_catalogue_install_preserves_trust_signature_and_persistence(
     newer.manifest.version = "1.0.1".into();
     newer.signature = STANDARD.encode(key.sign(&newer.signing_bytes().unwrap()).as_ref());
     let newer_bytes = serde_json::to_vec(&newer).unwrap();
-    let newer_manifest = json!({"apiVersion":1,"extensions":[{"manifest":newer.manifest,"publisherId":newer.publisher_id,"publicKey":public,"packageUrl":package_url,"packageSha256":format!("{:x}",Sha256::digest(&newer_bytes))}]});
+    let newer_manifest = json!({"apiVersion":1,"extensions":[{"manifest":newer.manifest,"publisherId":newer.publisher_id,"publicKey":public,"packageUrl":package_url,"packageSha256":hex::encode(Sha256::digest(&newer_bytes))}]});
     query("UPDATE extension_repositories SET manifest_json=? WHERE id=?")
         .bind(newer_manifest.to_string())
         .bind(&id)
@@ -877,7 +877,7 @@ async fn versioned_catalogue_installs_zip_assets_and_older_versions() {
             },
             publisher_id: "repository-test".into(),
             wasm: STANDARD.encode(&wasm),
-            sha256: format!("{:x}", Sha256::digest(&wasm)),
+            sha256: hex::encode(Sha256::digest(&wasm)),
             signature: String::new(),
         };
         package.signature = STANDARD.encode(key.sign(&package.signing_bytes().unwrap()).as_ref());
@@ -894,7 +894,7 @@ async fn versioned_catalogue_installs_zip_assets_and_older_versions() {
                 format!("https://github.com/{run}/releases/download/v{number}/plugin.package.json"),
             )
         };
-        versions.push(json!({"version":number,"targetAbi":"1.0","sourceUrl":url,"checksum":format!("{:x}",Sha256::digest(&asset)),
+        versions.push(json!({"version":number,"targetAbi":"1.0","sourceUrl":url,"checksum":hex::encode(Sha256::digest(&asset)),
             "timestamp":format!("2026-11-0{}T09:44:30Z", settings),"changelog":format!("- release {number}"),"permissions":["metadata.read"]}));
         test_documents().lock().unwrap().insert(url.clone(), asset);
         urls.push(url);
@@ -1044,6 +1044,8 @@ fn svg_image_validation_rejects_bypass_vectors() {
         br#"<svg onload="alert(1)"/>"#,
         br#"<svg/><svg/>"#,
         br#"<rect width="10" height="10"/>"#,
+        br#"<svg><rect fill="url(https://evil.example/grad.svg#g)"/></svg>"#,
+        br#"<svg><text>&custom;</text></svg>"#,
     ];
     for payload in malicious {
         assert_eq!(
@@ -1053,4 +1055,22 @@ fn svg_image_validation_rejects_bypass_vectors() {
             String::from_utf8_lossy(payload)
         );
     }
+}
+
+#[test]
+fn svg_image_validation_accepts_plugin_banners_with_gradients_and_text() {
+    let tmdb_like = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 240" width="800" height="240">
+  <defs>
+    <linearGradient id="tmdbLogoGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#90cea1"/>
+      <stop offset="100%" stop-color="#01b4e4"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="240" fill="#0d253f"/>
+  <g transform="translate(200, 60)">
+    <text x="200" y="88" font-family="'Source Sans Pro', 'Helvetica Neue', Arial, sans-serif" font-weight="900" font-size="92" fill="url(#tmdbLogoGrad)" text-anchor="middle" letter-spacing="4">TMDB</text>
+    <text x="200" y="130" font-size="18" fill="#94a3b8">Audio &amp; Chapitres</text>
+  </g>
+</svg>"##;
+    assert_eq!(super::images::image_type(tmdb_like), Some("image/svg+xml"));
 }

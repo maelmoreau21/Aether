@@ -6,7 +6,7 @@
   import { ensurePreferences, savePreferences } from '../preferences';
   import { page } from '$app/state';
   import { goto, beforeNavigate, afterNavigate } from '$app/navigation';
-  import { cachedCatalog, loadCatalog, invalidateCatalog, catalogRevision, saveCatalogScroll, catalogScroll } from './page-cache';
+  import { cachedCatalog, isCatalogFresh, loadCatalog, invalidateCatalog, catalogRevision, saveCatalogScroll, catalogScroll } from './page-cache';
   import { resolve } from '$app/paths';
   import { DEFAULT_NAME, fetchBrandName } from '../config/brand';
   import type ImmersivePlayer from '../player/ImmersivePlayer.svelte';
@@ -65,6 +65,7 @@
   let playerLoading: Promise<void> | undefined;
   let launchingEpisodeId = $state<string | null>(null);
   let launching = $state(false);
+  let partyOpen = $state(false);
   let episodeLaunchController: AbortController | null = null;
 
   // Account Preferences (saved in localStorage for persistence)
@@ -267,6 +268,10 @@
     const chosen = targetMediaId && targetMediaId === detail?.id && current ? current.id : targetMediaId;
     const targetId = chosen || current?.id || (allowedIds.includes(selected) ? selected : allowedIds[0]);
     if (!targetId) return;
+    if (episodeLaunchController) {
+      episodeLaunchController.abort();
+      episodeLaunchController = null;
+    }
     const controller = new AbortController();
     episodeLaunchController = controller;
     launching = true;
@@ -276,16 +281,25 @@
       const descriptor = revalidateMediaDescriptor(targetId, controller.signal);
       void descriptor.catch(() => {});
       await loadPlayer();
+      partyOpen = true;
       await tick();
+      if (controller.signal.aborted) return;
       immersive?.joinParty(partyId, descriptor);
       const item = await descriptor;
+      if (controller.signal.aborted) return;
       media = [...media.filter(m => m.id !== item.id), item];
       selected = item.id;
     } catch (err) {
-      mediaError = err instanceof Error ? err.message : $t('party_join_failed');
-      immersive?.close();
+      if (!controller.signal.aborted) {
+        mediaError = err instanceof Error ? err.message : $t('party_join_failed');
+        partyOpen = false;
+        immersive?.close();
+      }
     } finally {
-      launching = false;
+      if (episodeLaunchController === controller) {
+        episodeLaunchController = null;
+        launching = false;
+      }
     }
   }
 
@@ -332,7 +346,7 @@
     }
   }
 
-  provideQuickPlay(work => handleDirectPlay(work));
+  provideQuickPlay((work, startAt) => handleDirectPlay(work, startAt));
   // "Open" from another device, or "Resume here": plays at the handed-over position.
   onMount(() => { remote.catalogs++; return () => { remote.catalogs--; }; });
   $effect(() => {
@@ -433,6 +447,7 @@
     const start = offset;
     const filters=Object.fromEntries(['genre','year','quality','codec','language'].flatMap(key=>{const value=page.url.searchParams.get(key);return value?[[key,value]]:[];}));
     const currentSection = section;
+    const kindParam = page.url.searchParams.get('kind');
     const activeSessionKey = $session ? `${$session.user.id}:${$session.csrfToken}` : 'anonymous';
     void activeSessionKey;
     const effectSessionGen = getSessionGeneration();
@@ -440,6 +455,9 @@
 
     search = q;
     sort = sorting;
+    if (currentSection === 'search') {
+      selectedKindFilter = kindParam === 'film' || kindParam === 'series' ? kindParam : 'all';
+    }
 
     launching = false;
     pendingCatalogKinds = 0;
@@ -454,17 +472,30 @@
     moreSeries = false;
     playingEpisode = null;
 
-    const kinds = currentSection === 'films' ? ['film'] : currentSection === 'series' ? ['series'] : ['film', 'series'];
+    const kinds = currentSection === 'films'
+      ? ['film']
+      : currentSection === 'series'
+        ? ['series']
+        : kindParam === 'film'
+          ? ['film']
+          : kindParam === 'series'
+            ? ['series']
+            : ['film', 'series'];
     const requests = kinds.map(kind => {
       const url = `/api/v1/catalog?${new URLSearchParams({ ...filters, ...(currentLibrary ? {library: currentLibrary} : {}), ...(currentSection === 'home' ? { scope: 'latest' } : {}), kind, q, sort: currentSection === 'home' ? 'added-desc' : sorting, offset: String(start), limit: '24', count: 'false' })}`;
       return { kind, url, key: url };
     });
     let cachedKinds = 0;
-    if (!id) for (const {kind, key} of requests) {
-      const cached = cachedCatalog(key);
-      if (!cached) continue;
+    const pendingRequests: { kind: string; key: string; url: string }[] = [];
+    if (!id) for (const item of requests) {
+      const cached = cachedCatalog(item.key);
+      if (!cached) {
+        pendingRequests.push(item);
+        continue;
+      }
       cachedKinds++;
-      if (kind === 'film') { films = cached.items; totalFilms = cached.total; moreFilms = cached.hasMore ?? (cached.total ?? 0) > start + 24; }
+      if (!isCatalogFresh(item.key)) pendingRequests.push(item);
+      if (item.kind === 'film') { films = cached.items; totalFilms = cached.total; moreFilms = cached.hasMore ?? (cached.total ?? 0) > start + 24; }
       else { series = cached.items; totalSeries = cached.total; moreSeries = cached.hasMore ?? (cached.total ?? 0) > start + 24; }
     }
     if (cachedKinds === 0) {
@@ -514,37 +545,39 @@
             media = allEpisodeIds.map(eid => getCachedMedia(eid)).filter((m): m is Media => m !== undefined);
           }
         } else {
-          pendingCatalogKinds = kinds.length;
-          let completedKinds = 0;
-          const results = await Promise.allSettled(
-            requests.map(async ({kind, key, url}) => {
-              try {
-                let result: CatalogPage;
-                try { result = await loadCatalog(key, url); }
-                catch (cause) {
-                  // A shared request can be cancelled under us (another shelf got a 403, the cache was
-                  // invalidated): that is not this page's answer. Ask once more for our own.
-                  if (!isAbortError(cause) || controller.signal.aborted || effectSessionGen !== getSessionGeneration()) throw cause;
-                  result = await loadCatalog(key, url);
-                }
-                if (controller.signal.aborted || effectSessionGen !== getSessionGeneration()) return;
-                if (kind === 'film') {
-                  films = result.items;
-                  totalFilms = result.total;
-                  moreFilms = result.hasMore ?? (result.total ?? 0) > start + 24;
-                } else {
-                  series = result.items;
-                  totalSeries = result.total;
-                  moreSeries = result.hasMore ?? (result.total ?? 0) > start + 24;
-                }
-                completedKinds += 1;
-                // Render the ready shelf and start its images immediately.
-                busy = false;
-              } finally {
-                if (!controller.signal.aborted && effectSessionGen === getSessionGeneration()) pendingCatalogKinds -= 1;
-              }
-            })
-          );
+          pendingCatalogKinds = pendingRequests.length;
+          let completedKinds = cachedKinds;
+          const results = pendingRequests.length
+            ? await Promise.allSettled(
+                pendingRequests.map(async ({kind, key, url}) => {
+                  try {
+                    let result: CatalogPage;
+                    try { result = await loadCatalog(key, url, controller.signal); }
+                    catch (cause) {
+                      // A shared request can be cancelled under us (another shelf got a 403, the cache was
+                      // invalidated): that is not this page's answer. Ask once more for our own.
+                      if (!isAbortError(cause) || controller.signal.aborted || effectSessionGen !== getSessionGeneration()) throw cause;
+                      result = await loadCatalog(key, url, controller.signal);
+                    }
+                    if (controller.signal.aborted || effectSessionGen !== getSessionGeneration()) return;
+                    if (kind === 'film') {
+                      films = result.items;
+                      totalFilms = result.total;
+                      moreFilms = result.hasMore ?? (result.total ?? 0) > start + 24;
+                    } else {
+                      series = result.items;
+                      totalSeries = result.total;
+                      moreSeries = result.hasMore ?? (result.total ?? 0) > start + 24;
+                    }
+                    completedKinds += 1;
+                    // Render the ready shelf and start its images immediately.
+                    busy = false;
+                  } finally {
+                    if (!controller.signal.aborted && effectSessionGen === getSessionGeneration()) pendingCatalogKinds -= 1;
+                  }
+                })
+              )
+            : [];
           if (controller.signal.aborted || effectSessionGen !== getSessionGeneration()) return;
           void loadPlayer().catch(() => {});
           const failures = results.flatMap(result => result.status === 'rejected' ? [result.reason as unknown] : []);
@@ -603,7 +636,7 @@
     />
     {:catch}<p role="alert">{$t('settings_load_failed')}</p>{/await}
 
-  {:else if busy}
+  {:else if busy && (section === 'home' || Boolean(workId))}
     <div class="page-heading">
       <span class="eyebrow">{title}</span>
       <h1>{$t('all_media_library')}</h1>
@@ -674,6 +707,7 @@
       {films}
       {series}
       featured={films[0] ?? series[0] ?? null}
+      catalogReady={pendingCatalogKinds === 0}
       onPlay={handleDirectPlay}
       {detailUrl}
     />
@@ -688,6 +722,8 @@
       {totalSeries}
       {moreFilms}
       {moreSeries}
+      loading={busy}
+      {pendingCatalogKinds}
       bind:search
       bind:sort
       bind:selectedKindFilter
@@ -699,7 +735,7 @@
   {/if}
 </main>
 
-{#if (detail || quickWork) && ImmersivePlayerComponent && createPlayer}
+{#if (detail || quickWork || partyOpen) && ImmersivePlayerComponent && createPlayer}
   <ImmersivePlayerComponent
     bind:this={immersive}
     catalogue={playerMedia}
@@ -708,6 +744,7 @@
     {nextLabel}
     {nextImage}
     onNext={nextEpisode ? playNext : undefined}
+    onClose={() => { partyOpen = false; }}
   />
 {/if}
 

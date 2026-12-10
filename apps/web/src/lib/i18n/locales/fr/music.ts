@@ -22,6 +22,8 @@ export const music = {
   close_the_music_panel: 'Fermer le panneau musique',
   music_panel: 'Panneau musique',
   remove_from_the_queue: 'Retirer {title} de la file',
+  move_up_in_queue: 'Monter {title} dans la file',
+  move_down_in_queue: 'Descendre {title} dans la file',
   loading_lyrics: 'Chargement des paroles…',
   no_lyrics_available_add_a_lrc: 'Aucune parole disponible. Ajoutez un fichier .lrc ou .txt du même nom que la piste, puis relancez le scan.',
   playback_options: 'Options de lecture',
@@ -39,6 +41,4 @@ export const music = {
   play_the_music: 'Lire la musique',
   pause_the_music: 'Mettre la musique en pause',
   up_next_label: 'À suivre',
-  no_album_on_page: 'Aucun album renseigné sur cette page. Retrouvez ces titres dans Morceaux.',
-  no_artist_on_page: 'Aucun artiste renseigné sur cette page. Retrouvez ces titres dans Morceaux.',
 } as const;

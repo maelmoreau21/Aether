@@ -63,11 +63,53 @@ pub struct NodeIdentityState {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct NodeOperationalInventory {
     pub libraries: HashMap<String, LibraryInventorySync>,
+    #[serde(skip_serializing, default)]
     pub assets: HashMap<String, NodeInventoryAssetEntry>,
+    #[serde(skip_serializing, default)]
     pub images: HashMap<String, NodeInventoryImageEntry>,
 }
 
+fn strip_windows_verbatim(path: &std::path::Path) -> &std::path::Path {
+    #[cfg(windows)]
+    {
+        if let Some(stripped) = path.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+            return std::path::Path::new(stripped);
+        }
+    }
+    path
+}
+
+fn root_within_allowed(root_snapshot: &str, allowed_roots: &[PathBuf]) -> bool {
+    let path = std::path::Path::new(root_snapshot);
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    let normalized = strip_windows_verbatim(path);
+    allowed_roots
+        .iter()
+        .any(|allowed| normalized.starts_with(strip_windows_verbatim(allowed)))
+}
+
 impl NodeOperationalInventory {
+    pub fn rebuild_lookups(&mut self) {
+        self.assets.clear();
+        self.images.clear();
+        for sync in self.libraries.values() {
+            for asset in &sync.assets {
+                self.assets
+                    .insert(asset.asset_id.as_str().to_owned(), asset.clone());
+            }
+            for image in &sync.images {
+                self.images
+                    .insert(image.image_id.as_str().to_owned(), image.clone());
+            }
+        }
+    }
+
     pub fn apply_library_sync(&mut self, sync: LibraryInventorySync) {
         let lib_key = sync.library_id.as_str().to_owned();
         self.assets
@@ -97,8 +139,52 @@ impl NodeOperationalInventory {
         })
     }
 
+    pub fn grant_for_asset_in_roots(
+        &self,
+        node_id: &NodeId,
+        asset_id: &str,
+        allowed_roots: &[PathBuf],
+    ) -> Option<ReadGrant> {
+        let entry = self.assets.get(asset_id)?;
+        if !root_within_allowed(&entry.root_snapshot, allowed_roots) {
+            return None;
+        }
+        Some(ReadGrant {
+            target: ReadTarget::Asset(AssetId::new(asset_id)),
+            library_id: entry.library_id.clone(),
+            node_id: node_id.clone(),
+            root_snapshot: entry.root_snapshot.clone(),
+            relative_path: entry.relative_path.clone(),
+            mime: entry.mime.clone(),
+        })
+    }
+
     pub fn grant_for_image(&self, node_id: &NodeId, image_id: &str) -> Option<ReadGrant> {
         let entry = self.images.get(image_id)?;
+        Some(ReadGrant {
+            target: ReadTarget::Image {
+                id: ImageId::new(image_id),
+                expected_size: entry.size,
+                expected_modified_ns: entry.modified_ns.clone(),
+            },
+            library_id: entry.library_id.clone(),
+            node_id: node_id.clone(),
+            root_snapshot: entry.root_snapshot.clone(),
+            relative_path: entry.relative_path.clone(),
+            mime: entry.mime.clone(),
+        })
+    }
+
+    pub fn grant_for_image_in_roots(
+        &self,
+        node_id: &NodeId,
+        image_id: &str,
+        allowed_roots: &[PathBuf],
+    ) -> Option<ReadGrant> {
+        let entry = self.images.get(image_id)?;
+        if !root_within_allowed(&entry.root_snapshot, allowed_roots) {
+            return None;
+        }
         Some(ReadGrant {
             target: ReadTarget::Image {
                 id: ImageId::new(image_id),
@@ -120,8 +206,14 @@ pub struct NodeServerState {
     pub identity: Arc<RwLock<NodeIdentityState>>,
     pub(super) identity_changes: Arc<tokio::sync::Mutex<()>>,
     pub inventory: Arc<RwLock<NodeOperationalInventory>>,
+    pub(super) inventory_persist: Arc<tokio::sync::Mutex<()>>,
     pub replay_window: Arc<ReplayWindow>,
+    /// Highest command-channel epoch seen from a Core (multi-Core fencing).
+    pub channel_epoch: Arc<super::epoch::ChannelEpochFence>,
+    /// Channel commands handled recently and acknowledgements to send (multi-Core step 4).
+    pub commands: Arc<super::commands::CommandLog>,
     pub active_scans: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    pub(super) concurrent_trickplay_runs: Arc<Mutex<std::collections::HashSet<String>>>,
     pub active_streams: Arc<AtomicU32>,
     pub resources: Arc<crate::resources::Sampler>,
     pub local_node: LocalNode,
@@ -181,11 +273,15 @@ impl NodeServerState {
         };
 
         let inventory_path = canonical_data.join("node_inventory.json");
-        let inventory = if let Ok(bytes) = tokio::fs::read(&inventory_path).await {
-            serde_json::from_slice(&bytes).unwrap_or_default()
-        } else {
-            NodeOperationalInventory::default()
-        };
+        let mut inventory: NodeOperationalInventory =
+            if let Ok(bytes) = tokio::fs::read(&inventory_path).await {
+                serde_json::from_slice(&bytes).unwrap_or_default()
+            } else {
+                NodeOperationalInventory::default()
+            };
+        inventory.rebuild_lookups();
+
+        let channel_epoch = super::epoch::ChannelEpochFence::load(&canonical_data).await;
 
         let mut updated_config = config;
         updated_config.data_dir = canonical_data;
@@ -205,8 +301,12 @@ impl NodeServerState {
             identity: Arc::new(RwLock::new(identity)),
             identity_changes: Arc::new(tokio::sync::Mutex::new(())),
             inventory: Arc::new(RwLock::new(inventory)),
+            inventory_persist: Arc::new(tokio::sync::Mutex::new(())),
             replay_window: Arc::new(ReplayWindow::new()),
+            channel_epoch: Arc::new(channel_epoch),
+            commands: Arc::new(super::commands::CommandLog::new()),
             active_scans: Arc::new(Mutex::new(HashMap::new())),
+            concurrent_trickplay_runs: Arc::new(Mutex::new(std::collections::HashSet::new())),
             active_streams,
             local_node: LocalNode,
             preparations: Arc::new(crate::packaging::Preparations::default()),
@@ -245,15 +345,43 @@ impl NodeServerState {
     }
 
     pub async fn persist_inventory(&self) -> io::Result<()> {
-        let snapshot = self
+        let _persist_guard = self.inventory_persist.lock().await;
+        let libraries = self
             .inventory
             .read()
             .unwrap_or_else(|e| e.into_inner())
+            .libraries
             .clone();
-        let bytes = serde_json::to_vec(&snapshot)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let bytes = tokio::task::spawn_blocking(move || {
+            #[derive(Serialize)]
+            struct PersistedInventory {
+                libraries: HashMap<String, LibraryInventorySync>,
+            }
+            serde_json::to_vec(&PersistedInventory { libraries })
+        })
+        .await
+        .map_err(io::Error::other)?
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         let path = self.config.data_dir.join("node_inventory.json");
-        tokio::fs::write(path, bytes).await
+        let temporary = self.config.data_dir.join("node_inventory.pending");
+        let mut options = tokio::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.open(&temporary).await?;
+        use tokio::io::AsyncWriteExt;
+        file.write_all(&bytes).await?;
+        file.sync_all().await?;
+        drop(file);
+        tokio::fs::rename(temporary, path).await?;
+        #[cfg(unix)]
+        {
+            let directory = self.config.data_dir.clone();
+            tokio::task::spawn_blocking(move || std::fs::File::open(directory)?.sync_all())
+                .await
+                .map_err(io::Error::other)??;
+        }
+        Ok(())
     }
 
     pub fn node_id(&self) -> NodeId {

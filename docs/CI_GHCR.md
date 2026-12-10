@@ -46,7 +46,7 @@ Le [run 41446141236](https://github.com/maelmoreau21/Aether/actions/runs/4144614
 ou un délai 28 dans `build-ffmpeg.sh`. La construction Docker échouait sur le
 même téléchargement. Le frontend, Actionlint et l'audit Rust avaient réussi.
 
-Le script partagé conserve FFmpeg 9.0.2 et son SHA-256 épinglé. Il retente
+Le script partagé conserve FFmpeg 9.1 et son SHA-256 épinglé. Il retente
 désormais toutes les erreurs de transport avec des délais bornés puis utilise
 le [miroir MacPorts](https://distfiles.macports.org/ffmpeg/) lorsque
 [le serveur FFmpeg](https://ffmpeg.org/download.html) reste indisponible.
@@ -67,7 +67,7 @@ réussis. Téléchargement réel du miroir : 12 040 788 octets, SHA-256 identiqu
 la valeur épinglée. Le repli a également été observé pendant une construction
 réelle du stage Docker `probe-runtime`, après trois échecs TLS du serveur principal.
 Ce stage a été construit complètement avec succès ; `ffmpeg` et `ffprobe`
-annoncent tous deux la version 9.0.2 dans le conteneur.
+annoncent tous deux la version 9.1 dans le conteneur.
 Cela ne remplace pas un nouveau run GitHub sur les correctifs publiés.
 
 ## Équilibrage des partitions — 29 octobre 2026
@@ -112,7 +112,7 @@ nécessaire lorsque la version embarquée ou les sources changent. Les profils
 release et la limite locale par défaut d'une tâche Cargo restent conservés.
 
 Les trois images sont toujours vérifiées : téléchargement par digest après
-push, labels source/révision, commande version, FFmpeg/ffprobe 9.0.2 et taille
+push, labels source/révision, commande version, FFmpeg/ffprobe 9.1 et taille
 Node inférieure à 200 Mo. Le mode sans push utilise désormais le tag SHA réellement
 chargé. Les trois fichiers digest sont regroupés dans `digest-images`, compatible
 avec le téléchargement `digest-*` de la release. La publication reste sérialisée,
@@ -230,7 +230,7 @@ Changements :
 - FFmpeg mis en cache est exécuté avant d'installer quoi que ce soit. S'il est
   fonctionnel, aucune opération apt. Si les bibliothèques partagées manquent,
   seules les bibliothèques de codecs sont installées ; les outils de compilation
-  sont réservés à un cache manquant. Versions 9.0.2 et test lavfi toujours exigés.
+  sont réservés à un cache manquant. Versions 9.1 et test lavfi toujours exigés.
 - Les jobs Rust/navigateur ont un plafond de 35 minutes, le contrôle agrégé de
   5 minutes. Cela borne un vrai blocage ; cela ne répare pas un check GitHub
   incohérent dont les logs et le workflow sont déjà terminés.
@@ -368,7 +368,7 @@ garantie d'immutabilité imposée par GHCR : pour figer une installation, utilis
 peut laisser certains packages publiés. Ne pas utiliser ce run comme livraison
 complète tant que les trois jobs ne sont pas réussis.
 
-Avant publication, le Node est vérifié avec `ffprobe` et `ffmpeg` 9.0.2 fonctionnels et absence de
+Avant publication, le Node est vérifié avec `ffprobe` et `ffmpeg` 9.1 fonctionnels et absence de
 bibliothèques partagées `libav*.so`, et taille inférieure
 à 200 millions d'octets. Le runtime minimal du Dockerfile est conservé. Cette
 limite détecte une régression de taille ; elle ne mesure pas la RAM du Node.
@@ -488,10 +488,10 @@ recompilation parallèle a manqué de mémoire virtuelle Windows (erreur 1455).
 La suite complète finale ci-dessus passe avec compilation/cas séquentiels,
 sans modifier les timeouts ou assertions de concurrence.
 
-Preuves locales de ce jalon : [Docker et mesures](evidence/2026-10-18/p2-ci/docker.json),
-[Chrome distribué](evidence/2026-10-18/p2-ci/browser-distributed.json),
-[Chrome standalone](evidence/2026-10-18/p2-ci/browser-standalone.json),
-[OIDC synthétique dans les deux modes](evidence/2026-10-18/p2-ci/oidc.json).
+Preuves locales de ce jalon : Docker et mesures (`docs/evidence/2026-10-18/p2-ci/docker.json`),
+Chrome distribué (`docs/evidence/2026-10-18/p2-ci/browser-distributed.json`),
+Chrome standalone (`docs/evidence/2026-10-18/p2-ci/browser-standalone.json`),
+OIDC synthétique dans les deux modes (`docs/evidence/2026-10-18/p2-ci/oidc.json`).
 Les 86 contrôles Docker passent avec deux Nodes et le transport interne HTTPS ;
 Chrome 155.0.8059.40 est exécuté sous Windows 10.0.26300, headless.
 
@@ -513,5 +513,5 @@ Actions/Packages. Les tentatives de lecture des trois manifests `:develop` ont
 pas un package absent d'un package privé. Leur présence/téléchargement et les
 réglages administratifs restent donc non confirmés.
 
-Le jalon CI ne clôture pas P2 : PostgreSQL 18, l'extension du contrat OIDC et
+Le jalon CI ne clôture pas P2 : PostgreSQL 19, l'extension du contrat OIDC et
 Traefik restent à implémenter et valider dans l'ordre demandé.

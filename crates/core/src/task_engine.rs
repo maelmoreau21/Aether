@@ -12,7 +12,10 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-/// Serialize control changes with the final authorization/publication of scan effects.
+/// Serialize control changes with the final authorization/publication of scan effects inside
+/// this process only. Exclusion between Cores never depends on it: every scan effect re-verifies
+/// its attempt and lease inside its own transaction, under a per-library advisory lock on
+/// PostgreSQL (`inventory::fence`).
 pub static EFFECT_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
@@ -20,6 +23,138 @@ pub static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 // protects one process; this transaction lock covers node, library and provider
 // capacity checks together until their leases are committed.
 pub(crate) const TASK_ADMISSION_LOCK: i64 = 0x4d45444941544153;
+
+/// Library pipeline after a scan: identify every work, then fetch its images, then build the
+/// previews, then detect intros and credits. Each phase owns a band of queue priorities below
+/// scans (100 scheduled/monitor, 200 manual), so a scan or real-time monitor poll is never
+/// starved by background work and the claim order follows the pipeline. Provider preference
+/// keeps its order inside a band.
+pub mod pipeline {
+    pub const MONITOR_SCAN: i64 = 100;
+    pub const IDENTIFY: (i64, i64) = (80, 99);
+    pub const IMAGES: (i64, i64) = (60, 79);
+    pub const TRICKPLAY: i64 = 55;
+    pub const CHAPTER_IMAGES: i64 = 48;
+    pub const INTROS: (i64, i64) = (21, 45);
+
+    /// Maps a provider priority (0..=1000, 1000 = preferred) into `band`.
+    pub fn band(priority: i64, (low, high): (i64, i64)) -> i64 {
+        high - (1000 - priority.clamp(0, 1000)).min(high - low)
+    }
+
+    /// Queue priority of an automation task from its operation and provider priority.
+    pub fn automation(operation: &str, priority: i64) -> i64 {
+        if operation.starts_with("intro.") {
+            band(priority, INTROS)
+        } else if operation == "metadata.images" {
+            band(priority, IMAGES)
+        } else {
+            band(priority, IDENTIFY)
+        }
+    }
+
+    /// Identification tasks of the library `{library}` that are running or ready now (a task
+    /// paused by an administrator, or waiting for a later retry, does not hold the next phase).
+    pub fn identify_pending(library: &str, now: &str) -> String {
+        format!(
+            "EXISTS(SELECT 1 FROM durable_tasks u JOIN automation_task_links k ON k.task_id=u.id \
+             WHERE u.library_id={library} AND u.category='analyze' \
+             AND k.operation NOT LIKE 'intro.%' AND k.operation<>'metadata.images' \
+             AND (u.status='running' OR (u.status='queued' AND u.available_at<={now})))"
+        )
+    }
+
+    /// Image work of `{library}` running or ready now: provider image tasks and the image
+    /// pass of the library (or of the library its folder belongs to).
+    pub fn images_pending(library: &str, now: &str) -> String {
+        format!(
+            "(EXISTS(SELECT 1 FROM durable_tasks u JOIN automation_task_links k ON k.task_id=u.id \
+             WHERE u.library_id={library} AND u.category='analyze' AND k.operation='metadata.images' \
+             AND (u.status='running' OR (u.status='queued' AND u.available_at<={now}))) \
+             OR EXISTS(SELECT 1 FROM artwork_collection_jobs a WHERE a.status IN ('queued','running') \
+             AND (a.library_id={library} OR a.library_id IN (SELECT f.parent_id FROM library_folders f \
+             WHERE f.library_id={library} AND f.active=1))))"
+        )
+    }
+
+    /// Previews of `{library}` running or ready now.
+    pub fn trickplay_pending(library: &str, now: &str) -> String {
+        format!(
+            "EXISTS(SELECT 1 FROM durable_tasks u WHERE u.library_id={library} \
+             AND u.category='trickplay' AND (u.status='running' \
+             OR (u.status='queued' AND u.available_at<={now})))"
+        )
+    }
+
+    /// Claim condition for the candidate `j`: intro/marker analysis waits for the earlier phases
+    /// of its library, whereas Trickplay and chapter images run independently of online metadata
+    /// identification and artwork passes. Two `?` placeholders are bound to `now`.
+    pub fn claim_gate() -> String {
+        let intro = "(j.category='analyze' AND (j.component IN ('fingerprint','credits') \
+            OR j.id IN (SELECT task_id FROM automation_task_links WHERE operation LIKE 'intro.%')))";
+        format!(
+            "(j.category<>'analyze' OR NOT {intro} OR ({intro} AND NOT {id} \
+             AND NOT {img} AND NOT {trick}))",
+            id = identify_pending("j.library_id", "?1"),
+            img = images_pending("j.library_id", "?1"),
+            trick = trickplay_pending("j.library_id", "?1"),
+        )
+        .replace("?1", "?")
+    }
+}
+
+/// Moves queued work written before the pipeline bands into them (idempotent).
+pub async fn normalize_pipeline_priorities(store: &IdentityStore) -> Result<(), sqlx::Error> {
+    let (identify_low, identify_high) = pipeline::IDENTIFY;
+    let (images_low, images_high) = pipeline::IMAGES;
+    let (intros_low, intros_high) = pipeline::INTROS;
+    let linked = "status IN ('queued','paused') AND category='analyze' AND id IN \
+        (SELECT task_id FROM automation_task_links WHERE operation";
+    for (operation, low, high) in [
+        (
+            " NOT LIKE 'intro.%' AND operation<>'metadata.images')",
+            identify_low,
+            identify_high,
+        ),
+        ("='metadata.images')", images_low, images_high),
+        (" LIKE 'intro.%')", intros_low, intros_high),
+    ] {
+        query(sqlx::AssertSqlSafe(format!(
+            "UPDATE durable_tasks SET priority=? WHERE {linked}{operation} \
+             AND (priority<? OR priority>?)"
+        )))
+        .bind(high)
+        .bind(low)
+        .bind(high)
+        .execute(store.pool())
+        .await?;
+    }
+    query(
+        "UPDATE durable_tasks SET priority=? WHERE category='trickplay' \
+         AND COALESCE(component,'')='' AND status IN ('queued','paused') AND priority<>?",
+    )
+    .bind(pipeline::TRICKPLAY)
+    .bind(pipeline::TRICKPLAY)
+    .execute(store.pool())
+    .await?;
+    query(
+        "UPDATE durable_tasks SET priority=? WHERE category='trickplay' \
+         AND component='chapters' AND status IN ('queued','paused') AND priority<>?",
+    )
+    .bind(pipeline::CHAPTER_IMAGES)
+    .bind(pipeline::CHAPTER_IMAGES)
+    .execute(store.pool())
+    .await?;
+    query(
+        "UPDATE durable_tasks SET priority=? WHERE category='scan' \
+         AND owner='library-monitor' AND status IN ('queued','paused') AND priority<?",
+    )
+    .bind(pipeline::MONITOR_SCAN)
+    .bind(pipeline::MONITOR_SCAN)
+    .execute(store.pool())
+    .await?;
+    Ok(())
+}
 
 #[derive(Clone, Debug, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
@@ -358,6 +493,23 @@ pub async fn leased(store: &IdentityStore, limit: i64) -> Result<Vec<Job>, sqlx:
         .await
 }
 
+/// Local leases (`node_id='local'`) currently held by another Core sharing the database, as
+/// `(id, attempt)`. Their executors run in that process: this Core must neither renew, finish
+/// nor cancel them. Leases without an owner (taken before schema v6) are not listed.
+pub(crate) async fn foreign_local_leases(
+    store: &IdentityStore,
+) -> Result<std::collections::HashSet<(String, i64)>, sqlx::Error> {
+    Ok(query_as::<sqlx::Any, (String, i64)>(
+        "SELECT id,attempt FROM durable_tasks WHERE node_id='local' AND lease_until IS NOT NULL \
+            AND lease_owner IS NOT NULL AND lease_owner<>?",
+    )
+    .bind(store.instance_id())
+    .fetch_all(store.pool())
+    .await?
+    .into_iter()
+    .collect())
+}
+
 /// Serialized admission prevents overbooking even under concurrent claimers.
 pub async fn claim(
     store: &IdentityStore,
@@ -374,10 +526,60 @@ pub async fn claim(
     let _writer = store.task_writes.lock().await;
     let mut conn = store.pool().acquire().await?;
     let mut tx = begin_write_serialized(&mut conn, TASK_ADMISSION_LOCK).await?;
-    let job = claim_in_transaction(&mut tx, node_id, now, lease_seconds, node_limit).await?;
+    let job = claim_in_transaction(
+        &mut tx,
+        node_id,
+        store.instance_id(),
+        now,
+        lease_seconds,
+        node_limit,
+    )
+    .await?;
     crate::database::commit(tx).await?;
     Ok(job)
 }
+
+const LIBRARY_CONCURRENCY_FILTER: &str = "(NOT EXISTS(SELECT 1 FROM durable_tasks active WHERE active.library_id=j.library_id AND active.lease_until IS NOT NULL) \
+    OR (j.category='trickplay' \
+    AND NOT EXISTS(SELECT 1 FROM durable_tasks active WHERE active.library_id=j.library_id AND active.lease_until IS NOT NULL AND active.category<>'trickplay') \
+    AND (SELECT COUNT(*) FROM durable_tasks active WHERE active.library_id=j.library_id AND active.lease_until IS NOT NULL)<2) \
+    OR (j.category='analyze' \
+    AND EXISTS(SELECT 1 FROM automation_task_links jl WHERE jl.task_id=j.id AND jl.operation NOT LIKE 'intro.%' AND jl.operation<>'metadata.images') \
+    AND NOT EXISTS(SELECT 1 FROM durable_tasks active WHERE active.library_id=j.library_id AND active.lease_until IS NOT NULL AND NOT (active.category='analyze' AND EXISTS(SELECT 1 FROM automation_task_links al WHERE al.task_id=active.id AND al.operation NOT LIKE 'intro.%' AND al.operation<>'metadata.images'))) \
+    AND (SELECT COUNT(*) FROM durable_tasks active WHERE active.library_id=j.library_id AND active.lease_until IS NOT NULL)<3))";
+
+const NODE_CONCURRENCY_FILTER: &str = "(NOT EXISTS(SELECT 1 FROM durable_tasks busy WHERE busy.node_id=j.node_id AND busy.lease_until IS NOT NULL AND (busy.category<>'system' OR busy.target_id IN ('optimize-database','backup'))) \
+    OR (j.category='trickplay' \
+    AND NOT EXISTS(SELECT 1 FROM durable_tasks busy WHERE busy.node_id=j.node_id AND busy.lease_until IS NOT NULL AND busy.category<>'trickplay' AND (busy.category<>'system' OR busy.target_id IN ('optimize-database','backup'))) \
+    AND (SELECT COUNT(*) FROM durable_tasks busy WHERE busy.node_id=j.node_id AND busy.lease_until IS NOT NULL AND (busy.category<>'system' OR busy.target_id IN ('optimize-database','backup')))<2 \
+    AND NOT EXISTS(SELECT 1 FROM durable_tasks higher \
+        JOIN libraries hl ON hl.id=higher.library_id \
+        WHERE higher.node_id=j.node_id AND higher.status='queued' AND higher.lease_until IS NULL \
+        AND higher.available_at<=? AND higher.failure_count<higher.max_attempts \
+        AND higher.category<>'trickplay' AND higher.priority>j.priority \
+        AND hl.node_id=higher.node_id AND ((hl.enabled=1 AND NOT EXISTS(SELECT 1 FROM library_folders hown WHERE hown.library_id=hl.id)) \
+            OR EXISTS(SELECT 1 FROM library_folders hf JOIN libraries hparent ON hparent.id=hf.parent_id WHERE hf.library_id=hl.id AND hf.active=1 AND hparent.enabled=1)) \
+        AND NOT EXISTS(SELECT 1 FROM automation_dependencies hd JOIN durable_tasks hp ON hp.id=hd.prerequisite_id WHERE hd.task_id=higher.id AND hp.status!='completed') \
+        AND NOT EXISTS(SELECT 1 FROM scan_jobs hs WHERE hs.library_id=higher.library_id AND hs.status IN ('queued','running')) \
+        AND NOT EXISTS(SELECT 1 FROM automation_task_links hal JOIN automation_provider_limits hpl ON hpl.provider=hal.provider WHERE hal.task_id=higher.id AND hpl.next_allowed_at>?))) \
+    OR (j.category='analyze' \
+    AND EXISTS(SELECT 1 FROM automation_task_links jl WHERE jl.task_id=j.id AND jl.operation NOT LIKE 'intro.%' AND jl.operation<>'metadata.images' \
+        AND NOT EXISTS(SELECT 1 FROM durable_tasks same_ext JOIN automation_task_links sel ON sel.task_id=same_ext.id WHERE same_ext.lease_until IS NOT NULL AND sel.extension_id=jl.extension_id)) \
+    AND NOT EXISTS(SELECT 1 FROM durable_tasks busy WHERE busy.node_id=j.node_id AND busy.lease_until IS NOT NULL \
+        AND NOT (busy.category='analyze' AND EXISTS(SELECT 1 FROM automation_task_links bl WHERE bl.task_id=busy.id AND bl.operation NOT LIKE 'intro.%' AND bl.operation<>'metadata.images')) \
+        AND (busy.category<>'system' OR busy.target_id IN ('optimize-database','backup'))) \
+    AND (SELECT COUNT(*) FROM durable_tasks busy WHERE busy.node_id=j.node_id AND busy.lease_until IS NOT NULL AND (busy.category<>'system' OR busy.target_id IN ('optimize-database','backup')))<3 \
+    AND NOT EXISTS(SELECT 1 FROM durable_tasks higher \
+        JOIN libraries hl ON hl.id=higher.library_id \
+        WHERE higher.node_id=j.node_id AND higher.status='queued' AND higher.lease_until IS NULL \
+        AND higher.available_at<=? AND higher.failure_count<higher.max_attempts \
+        AND NOT (higher.category='analyze' AND EXISTS(SELECT 1 FROM automation_task_links hal2 WHERE hal2.task_id=higher.id AND hal2.operation NOT LIKE 'intro.%' AND hal2.operation<>'metadata.images')) \
+        AND higher.priority>j.priority \
+        AND hl.node_id=higher.node_id AND ((hl.enabled=1 AND NOT EXISTS(SELECT 1 FROM library_folders hown WHERE hown.library_id=hl.id)) \
+            OR EXISTS(SELECT 1 FROM library_folders hf JOIN libraries hparent ON hparent.id=hf.parent_id WHERE hf.library_id=hl.id AND hf.active=1 AND hparent.enabled=1)) \
+        AND NOT EXISTS(SELECT 1 FROM automation_dependencies hd JOIN durable_tasks hp ON hp.id=hd.prerequisite_id WHERE hd.task_id=higher.id AND hp.status!='completed') \
+        AND NOT EXISTS(SELECT 1 FROM scan_jobs hs WHERE hs.library_id=higher.library_id AND hs.status IN ('queued','running')) \
+        AND NOT EXISTS(SELECT 1 FROM automation_task_links hal JOIN automation_provider_limits hpl ON hpl.provider=hal.provider WHERE hal.task_id=higher.id AND hpl.next_allowed_at>?))))";
 
 /// Bounded production admission: one commit covers up to 100 ready Nodes.
 /// No worker starts before this transaction has committed every returned lease.
@@ -399,7 +601,7 @@ pub async fn claim_batch(
     // Select one indexed candidate per ready Node inside SQLite/PostgreSQL. Materialize
     // before UPDATE so changing status cannot cause a second candidate on the same Node.
     // Only placeholder syntax is generated; Node identifiers remain bound values.
-    let mut sql = String::with_capacity(2600 + nodes.len() * 4);
+    let mut sql = String::with_capacity(3200 + nodes.len() * 4);
     sql.push_str("WITH ready(node_id) AS (VALUES ");
     for index in 0..nodes.len() {
         if index > 0 {
@@ -419,17 +621,23 @@ pub async fn claim_batch(
             OR EXISTS(SELECT 1 FROM library_folders f JOIN libraries parent \
             ON parent.id=f.parent_id WHERE f.library_id=l.id AND f.active=1 AND parent.enabled=1)) \
             AND (n.status='connected' OR (n.id='local' AND n.status!='revoked')) \
-            AND NOT EXISTS(SELECT 1 FROM durable_tasks active WHERE active.library_id=j.library_id \
-            AND active.lease_until IS NOT NULL) \
-            AND (COALESCE(j.component,'') NOT IN ('fingerprint','credits') OR NOT EXISTS(SELECT 1 \
+            AND ",
+    );
+    sql.push_str(LIBRARY_CONCURRENCY_FILTER);
+    sql.push_str(" AND ");
+    sql.push_str(NODE_CONCURRENCY_FILTER);
+    sql.push_str(
+        " AND (COALESCE(j.component,'') NOT IN ('fingerprint','credits') OR NOT EXISTS(SELECT 1 \
             FROM active_playbacks p WHERE p.paused=0 AND p.updated_at>?)) AND NOT EXISTS(SELECT 1 \
             FROM scan_jobs s WHERE s.library_id=j.library_id AND s.status IN ('queued','running')) \
-            ORDER BY j.priority DESC,j.created_at,j.id LIMIT 1) AS id \
-            FROM ready \
-            WHERE NOT EXISTS(SELECT 1 FROM durable_tasks busy WHERE busy.node_id=ready.node_id \
-            AND busy.lease_until IS NOT NULL AND (busy.category<>'system' \
-            OR busy.target_id IN ('optimize-database','backup')))) UPDATE durable_tasks \
-            SET status='running',attempt=attempt+1,lease_until=?,updated_at=?,\
+            AND ",
+    );
+    let gate = pipeline::claim_gate();
+    sql.push_str(&gate);
+    sql.push_str(
+        " ORDER BY j.priority DESC,j.created_at,j.id LIMIT 1) AS id \
+            FROM ready) UPDATE durable_tasks \
+            SET status='running',attempt=attempt+1,lease_until=?,lease_owner=?,updated_at=?,\
             started_at=COALESCE(started_at,?),finished_at=NULL,error='',result_json='{}',\
             processed_items=0,progress=0 WHERE id IN (SELECT id \
             FROM candidates \
@@ -443,10 +651,17 @@ pub async fn claim_batch(
     for node in nodes {
         mutation = mutation.bind(node);
     }
+    mutation = mutation.bind(now);
+    for _ in 0..NODE_CONCURRENCY_FILTER.matches('?').count() {
+        mutation = mutation.bind(now);
+    }
+    mutation = mutation.bind(now.saturating_sub(45));
+    for _ in 0..gate.matches('?').count() {
+        mutation = mutation.bind(now);
+    }
     let claimed = mutation
-        .bind(now)
-        .bind(now.saturating_sub(45))
         .bind(now.saturating_add(lease_seconds))
+        .bind(store.instance_id())
         .bind(now)
         .bind(now)
         .fetch_all(&mut *tx)
@@ -459,6 +674,7 @@ pub async fn claim_batch(
 async fn claim_in_transaction(
     tx: &mut sqlx::Transaction<'_, sqlx::Any>,
     node_id: &str,
+    owner: &str,
     now: i64,
     lease_seconds: i64,
     node_limit: i64,
@@ -472,7 +688,8 @@ async fn claim_in_transaction(
     if active >= node_limit {
         return Ok(None);
     }
-    let id:Option<String>=query_scalar("SELECT j.id \
+    let gate = pipeline::claim_gate();
+    let mut candidate = query_scalar::<sqlx::Any, String>(sqlx::AssertSqlSafe(format!("SELECT j.id \
             FROM durable_tasks j \
             JOIN libraries l ON l.id=j.library_id \
             JOIN media_nodes n ON n.id=j.node_id \
@@ -485,17 +702,24 @@ async fn claim_in_transaction(
             OR EXISTS(SELECT 1 FROM library_folders f JOIN libraries parent \
             ON parent.id=f.parent_id WHERE f.library_id=l.id AND f.active=1 AND parent.enabled=1)) \
             AND (n.status='connected' OR (n.id='local' AND n.status!='revoked')) \
-            AND NOT EXISTS(SELECT 1 FROM durable_tasks active WHERE active.library_id=j.library_id \
-            AND active.lease_until IS NOT NULL) \
+            AND {LIBRARY_CONCURRENCY_FILTER} AND {NODE_CONCURRENCY_FILTER} \
             AND (COALESCE(j.component,'') NOT IN ('fingerprint','credits') OR NOT EXISTS(SELECT 1 \
             FROM active_playbacks p WHERE p.paused=0 AND p.updated_at>?)) AND NOT EXISTS(SELECT 1 \
             FROM scan_jobs s WHERE s.library_id=j.library_id AND s.status IN ('queued','running')) \
-            ORDER BY j.priority DESC,j.created_at,j.id \
-            LIMIT 1").bind(node_id).bind(now).bind(now.saturating_sub(45)).fetch_optional(&mut **tx).await?;
+            AND {gate} ORDER BY j.priority DESC,j.created_at,j.id \
+            LIMIT 1"))).bind(node_id).bind(now);
+    for _ in 0..NODE_CONCURRENCY_FILTER.matches('?').count() {
+        candidate = candidate.bind(now);
+    }
+    candidate = candidate.bind(now.saturating_sub(45));
+    for _ in 0..gate.matches('?').count() {
+        candidate = candidate.bind(now);
+    }
+    let id: Option<String> = candidate.fetch_optional(&mut **tx).await?;
     let Some(id) = id else { return Ok(None) };
     query("UPDATE durable_tasks \
-            SET status='running',attempt=attempt+1,lease_until=?,updated_at=?,started_at=COALESCE(started_at,?),finished_at=NULL,error='',result_json='{}',processed_items=0,progress=0 \
-            WHERE id=? AND status='queued'").bind(now.saturating_add(lease_seconds)).bind(now).bind(now).bind(&id).execute(&mut **tx).await?;
+            SET status='running',attempt=attempt+1,lease_until=?,lease_owner=?,updated_at=?,started_at=COALESCE(started_at,?),finished_at=NULL,error='',result_json='{}',processed_items=0,progress=0 \
+            WHERE id=? AND status='queued'").bind(now.saturating_add(lease_seconds)).bind(owner).bind(now).bind(now).bind(&id).execute(&mut **tx).await?;
     let job = query_as("SELECT id,COALESCE(library_id,'') AS library_id,owner,COALESCE(node_id,'') AS \
             node_id,category,target_id,component,width,result_json,refresh_mode,status,priority,attempt,failure_count,max_attempts,progress,processed_items,created_at,updated_at,started_at,finished_at,lease_until,error \
             FROM durable_tasks \
@@ -516,7 +740,7 @@ async fn filter_automation_claims(
         return Ok(claimed);
     }
     let mut sql = String::from(
-        "SELECT task_id,extension_id,provider FROM automation_task_links WHERE task_id IN (",
+        "SELECT task_id,extension_id,provider,operation FROM automation_task_links WHERE task_id IN (",
     );
     for index in 0..claimed.len() {
         if index != 0 {
@@ -525,19 +749,22 @@ async fn filter_automation_claims(
         sql.push('?');
     }
     sql.push(')');
-    let mut lookup = query_as::<sqlx::Any, (String, String, String)>(sqlx::AssertSqlSafe(sql));
+    let mut lookup =
+        query_as::<sqlx::Any, (String, String, String, String)>(sqlx::AssertSqlSafe(sql));
     for job in &claimed {
         lookup = lookup.bind(&job.id);
     }
-    let links: std::collections::HashMap<String, (String, String)> = lookup
+    let links: std::collections::HashMap<String, (String, String, String)> = lookup
         .fetch_all(&mut **tx)
         .await?
         .into_iter()
-        .map(|(task_id, extension, provider)| (task_id, (extension, provider)))
+        .map(|(task_id, extension, provider, operation)| {
+            (task_id, (extension, provider, operation))
+        })
         .collect();
     let mut accepted = Vec::with_capacity(claimed.len());
     for job in claimed {
-        let Some((extension, provider)) = links.get(&job.id) else {
+        let Some((extension, provider, operation)) = links.get(&job.id) else {
             accepted.push(job);
             continue;
         };
@@ -558,12 +785,18 @@ async fn filter_automation_claims(
                 AND active=1),t.library_id)=COALESCE((SELECT parent_id FROM library_folders \
                 WHERE library_id=? AND active=1),?)")
             .bind(&job.library_id).bind(&job.library_id).fetch_one(&mut **tx).await?;
+        let max_library_active =
+            if !operation.starts_with("intro.") && operation != "metadata.images" {
+                3
+            } else {
+                1
+            };
         if next > now
             || provider_active > provider_limit
             || extension_active > extension_limit
-            || library_active > 1
+            || library_active > max_library_active
         {
-            query("UPDATE durable_tasks SET status='queued',attempt=attempt-1,lease_until=NULL,available_at=?,started_at=NULL WHERE id=?")
+            query("UPDATE durable_tasks SET status='queued',attempt=attempt-1,lease_until=NULL,lease_owner=NULL,available_at=?,started_at=NULL WHERE id=?")
                 .bind(next.max(now.saturating_add(1))).bind(&job.id).execute(&mut **tx).await?;
             continue;
         }
@@ -593,7 +826,8 @@ pub async fn renew(
     Ok(query(
         "UPDATE durable_tasks \
             SET lease_until=?,updated_at=?,progress=CASE WHEN progress>? THEN progress ELSE ? END \
-            WHERE id=? AND attempt=? AND node_id=? AND status='running' AND lease_until>?",
+            WHERE id=? AND attempt=? AND node_id=? AND status='running' AND lease_until>? \
+            AND (node_id<>'local' OR lease_owner IS NULL OR lease_owner=?)",
     )
     .bind(now.saturating_add(lease_seconds))
     .bind(now)
@@ -603,6 +837,7 @@ pub async fn renew(
     .bind(attempt)
     .bind(node_id)
     .bind(now)
+    .bind(store.instance_id())
     .execute(store.pool())
     .await?
     .rows_affected()
@@ -620,11 +855,14 @@ pub async fn finish(
 ) -> Result<bool, sqlx::Error> {
     let error = error.unwrap_or("");
     let error: String = error.chars().take(1024).collect();
-    let failed = i64::from(!error.is_empty() && error != "playback_preempted");
+    let failed =
+        i64::from(!error.is_empty() && error != "playback_preempted" && error != DEFERRED_BUSY);
     // A missing or rejected credential fails the same way until an administrator
     // edits the extension settings: retrying only repeats the request and the wait.
     let exhausted = i64::from(failed == 1 && permanent_error(&error));
-    let delay = if failed == 0 {
+    let delay = if error == DEFERRED_BUSY {
+        DEFERRED_BUSY_SECONDS
+    } else if failed == 0 {
         1
     } else if error == crate::extensions::UNIDENTIFIED_ERROR {
         // Unidentified media is left as-is and retried much later (1 h, then
@@ -648,12 +886,13 @@ pub async fn finish(
             THEN 'completed' WHEN failure_count+? >= max_attempts OR ?=1 THEN 'error' \
             ELSE 'queued' END,failure_count=failure_count+CASE WHEN status='running' THEN ? \
             ELSE 0 END,progress=CASE WHEN status='running' AND ?='' THEN 100 \
-            ELSE progress END,lease_until=NULL,updated_at=?,finished_at=CASE \
+            ELSE progress END,lease_until=NULL,lease_owner=NULL,updated_at=?,finished_at=CASE \
             WHEN status='cancelled' OR (status='running' AND (?='' \
             OR failure_count+? >= max_attempts OR ?=1)) THEN ? ELSE NULL END,available_at=CASE \
             WHEN status IN ('paused','cancelled') THEN ? ELSE ? END,error=? \
             WHERE id=? AND attempt=? AND node_id=? AND lease_until>? \
-            AND status IN ('running','paused','cancelled')",
+            AND status IN ('running','paused','cancelled') \
+            AND (node_id<>'local' OR lease_owner IS NULL OR lease_owner=?)",
     )
     .bind(&error)
     .bind(failed)
@@ -672,6 +911,7 @@ pub async fn finish(
     .bind(attempt)
     .bind(node_id)
     .bind(now)
+    .bind(store.instance_id())
     .execute(store.pool())
     .await?
     .rows_affected()
@@ -683,6 +923,12 @@ pub async fn finish(
 }
 
 /// Extension failures no retry can fix: the configuration must change first.
+/// Finish error of a run that could not start because an exclusive resource is busy (another
+/// backup holds the shared backup exclusion, possibly on another Core). The task is requeued
+/// after [`DEFERRED_BUSY_SECONDS`] without spending one of its attempts.
+pub const DEFERRED_BUSY: &str = "deferred_busy";
+const DEFERRED_BUSY_SECONDS: i64 = 30;
+
 fn permanent_error(error: &str) -> bool {
     matches!(
         error,
@@ -706,7 +952,7 @@ pub async fn recover_expired(store: &IdentityStore, now: i64) -> Result<u64, sql
             SET status=CASE WHEN status IN ('paused','cancelled') THEN status \
             WHEN failure_count+1>=max_attempts THEN 'error' \
             ELSE 'queued' END,failure_count=failure_count+CASE WHEN status='running' THEN 1 \
-            ELSE 0 END,lease_until=NULL,updated_at=?,available_at=?,finished_at=CASE \
+            ELSE 0 END,lease_until=NULL,lease_owner=NULL,updated_at=?,available_at=?,finished_at=CASE \
             WHEN (status='running' AND failure_count+1>=max_attempts) OR status='cancelled' THEN ? \
             ELSE NULL END,error='Worker lease expired; retry fenced' \
             WHERE lease_until<=?",
@@ -754,6 +1000,61 @@ pub async fn control(
         .rows_affected()
         == 1;
     if changed {
+        WAKE.notify_one();
+    }
+    Ok(changed)
+}
+
+/// Statuses an administrator action applies to (SQL list).
+pub fn control_statuses(action: &str) -> &'static str {
+    match action {
+        "pause" => "('queued','running')",
+        "resume" => "('paused')",
+        _ => "('queued','running','paused')",
+    }
+}
+
+/// `control` over many tasks at once (a whole library phase): one statement per 500 tasks
+/// instead of one per task. Returns how many tasks changed.
+pub async fn control_many(
+    store: &IdentityStore,
+    ids: &[String],
+    action: &str,
+    now: i64,
+) -> Result<u64, sqlx::Error> {
+    let set = match action {
+        "pause" => "status='paused',updated_at=?",
+        "cancel" => {
+            "status='cancelled',finished_at=CASE WHEN lease_until IS NULL THEN ? ELSE NULL END,updated_at=?"
+        }
+        "resume" => "status='queued',updated_at=?",
+        _ => return Ok(0),
+    };
+    let guard = if action == "resume" {
+        " AND lease_until IS NULL AND failure_count<max_attempts"
+    } else {
+        ""
+    };
+    let statuses = control_statuses(action);
+    let _effects = EFFECT_GATE.lock().await;
+    let _writer = store.task_writes.lock().await;
+    let mut changed = 0;
+    for chunk in ids.chunks(500) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let mut mutation = query(sqlx::AssertSqlSafe(format!(
+            "UPDATE durable_tasks SET {set} WHERE status IN {statuses}{guard} \
+             AND id IN ({placeholders})"
+        )))
+        .bind(now);
+        if action == "cancel" {
+            mutation = mutation.bind(now);
+        }
+        for id in chunk {
+            mutation = mutation.bind(id);
+        }
+        changed += mutation.execute(store.pool()).await?.rows_affected();
+    }
+    if changed > 0 {
         WAKE.notify_one();
     }
     Ok(changed)
@@ -949,5 +1250,332 @@ async fn action(
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(StatusCode::CONFLICT)
+    }
+}
+
+#[cfg(test)]
+mod pipeline_tests {
+    use super::*;
+
+    #[test]
+    fn pipeline_bands_stay_below_scans_and_in_phase_order() {
+        use pipeline::automation;
+        assert_eq!(automation("metadata.search", 1000), 99);
+        assert_eq!(automation("metadata.search", 999), 98);
+        assert_eq!(automation("metadata.search", 100), 80);
+        assert_eq!(automation("metadata.images", 1000), 79);
+        assert_eq!(automation("metadata.images", 0), 60);
+        assert_eq!(automation("intro.detect", 1000), 45);
+        assert!(automation("intro.parse_chapters", 0) > 20);
+        assert!(pipeline::TRICKPLAY < pipeline::IMAGES.0 && pipeline::TRICKPLAY > 45);
+        const {
+            assert!(
+                pipeline::CHAPTER_IMAGES < pipeline::TRICKPLAY && pipeline::CHAPTER_IMAGES > 45
+            );
+        }
+        assert!(
+            pipeline::IDENTIFY.1 < 100,
+            "scheduled scans (100) run first"
+        );
+    }
+
+    async fn task(store: &IdentityStore, id: &str, category: &str, component: &str, priority: i64) {
+        query("INSERT INTO durable_tasks(id,library_id,owner,idempotency_key,node_id,category,component,priority,created_at,updated_at,available_at) VALUES(?,'films','test',?,'local',?,?,?,1,1,1)")
+            .bind(id).bind(id).bind(category).bind(component).bind(priority)
+            .execute(store.pool()).await.unwrap();
+    }
+
+    async fn release(store: &IdentityStore, id: &str, status: &str) {
+        query("UPDATE durable_tasks SET status=?,lease_until=NULL WHERE id=?")
+            .bind(status)
+            .bind(id)
+            .execute(store.pool())
+            .await
+            .unwrap();
+    }
+
+    async fn next(store: &IdentityStore) -> Option<String> {
+        claim(store, "local", 100, 60, 1)
+            .await
+            .unwrap()
+            .map(|job| job.id)
+    }
+
+    #[tokio::test]
+    async fn each_phase_waits_for_the_earlier_phases_of_its_library() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = IdentityStore::open(&temp.path().join("db.sqlite"))
+            .await
+            .unwrap();
+        query("INSERT INTO libraries(id,name,kind,node_id,root,enabled) VALUES('films','Films','films','local','/media',1)")
+            .execute(store.pool()).await.unwrap();
+        query("INSERT INTO users(id,role) VALUES('admin','administrator')")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        query("INSERT INTO automation_events(id,event_key,kind,library_id,asset_id,fingerprint,payload_json,created_at) VALUES('e','e','media.added','films','a','f','{}',1)")
+            .execute(store.pool()).await.unwrap();
+        // Written in reverse order: priority, not age, decides.
+        task(&store, "intro", "analyze", "fingerprint", 20).await;
+        task(
+            &store,
+            "chapters",
+            "trickplay",
+            "chapters",
+            pipeline::CHAPTER_IMAGES,
+        )
+        .await;
+        task(&store, "preview", "trickplay", "", pipeline::TRICKPLAY).await;
+        task(&store, "identify", "analyze", "", pipeline::IDENTIFY.1).await;
+        query("INSERT INTO automation_task_links(task_id,event_id,extension_id,operation,fingerprint,generation,provider) VALUES('identify','e','tmdb','metadata.search','f','1','tmdb')")
+            .execute(store.pool()).await.unwrap();
+
+        assert_eq!(next(&store).await.as_deref(), Some("identify"));
+        // Delayed identification or an active artwork pass no longer blocks Trickplay or chapters;
+        // intros still wait until earlier phases are complete.
+        release(&store, "identify", "queued").await;
+        query("UPDATE durable_tasks SET available_at=1000 WHERE id='identify'")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        query("INSERT INTO artwork_collection_jobs(id,library_id,owner,parameters,created_at,updated_at) VALUES('art','films','admin','{}',1,1)")
+            .execute(store.pool()).await.unwrap();
+        assert_eq!(next(&store).await.as_deref(), Some("preview"));
+        release(&store, "preview", "completed").await;
+        assert_eq!(next(&store).await.as_deref(), Some("chapters"));
+        release(&store, "chapters", "completed").await;
+        // Artwork is still active, so intro waits.
+        assert_eq!(next(&store).await, None, "intro waits for artwork pass");
+        query("UPDATE artwork_collection_jobs SET status='paused'")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        query("UPDATE durable_tasks SET available_at=1 WHERE id='identify'")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        release(&store, "identify", "paused").await;
+        // A paused phase never blocks the next ones.
+        assert_eq!(next(&store).await.as_deref(), Some("intro"));
+    }
+
+    #[tokio::test]
+    async fn a_busy_exclusion_defers_without_spending_an_attempt() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = IdentityStore::open(&temp.path().join("db.sqlite"))
+            .await
+            .unwrap();
+        query("INSERT INTO libraries(id,name,kind,node_id,root,enabled) VALUES('films','Films','films','local','/media',1)")
+            .execute(store.pool()).await.unwrap();
+        task(&store, "busy", "analyze", "", 10).await;
+        let mut failures = Vec::new();
+        for round in 0..5_i64 {
+            let now = 1_000 + round * 100;
+            let job = claim(&store, "local", now, 60, 1).await.unwrap().unwrap();
+            assert!(
+                finish(
+                    &store,
+                    &job.id,
+                    job.attempt,
+                    "local",
+                    now,
+                    Some(DEFERRED_BUSY)
+                )
+                .await
+                .unwrap()
+            );
+            let (status, failure_count, available_at): (String, i64, i64) = query_as(
+                "SELECT status,failure_count,available_at FROM durable_tasks WHERE id='busy'",
+            )
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+            failures.push(failure_count);
+            // More deferrals than max_attempts, yet always requeued, never failed.
+            assert_eq!(status, "queued");
+            assert_eq!(available_at, now + DEFERRED_BUSY_SECONDS);
+        }
+        assert_eq!(failures, [0; 5]);
+    }
+
+    #[tokio::test]
+    async fn trickplay_claims_up_to_two_concurrently_without_blocking_other_exclusivity() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = IdentityStore::open(&temp.path().join("db.sqlite"))
+            .await
+            .unwrap();
+        query("INSERT INTO libraries(id,name,kind,node_id,root,enabled) VALUES('films','Films','films','local','/media',1)")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        task(&store, "tp-1", "trickplay", "", pipeline::TRICKPLAY).await;
+        task(&store, "tp-2", "trickplay", "", pipeline::TRICKPLAY).await;
+        task(&store, "tp-3", "trickplay", "", pipeline::TRICKPLAY).await;
+        task(&store, "other", "analyze", "fingerprint", 10).await;
+
+        let local = vec!["local".to_owned()];
+        let first = claim_batch(&store, &local, 100, 60).await.unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].id, "tp-1");
+
+        let second = claim_batch(&store, &local, 100, 60).await.unwrap();
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].id, "tp-2");
+
+        // Bounded concurrency = 2: a 3rd trickplay task waits until one slot completes.
+        assert!(
+            claim_batch(&store, &local, 100, 60)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        release(&store, "tp-1", "completed").await;
+        let third = claim_batch(&store, &local, 100, 60).await.unwrap();
+        assert_eq!(third.len(), 1);
+        assert_eq!(third[0].id, "tp-3");
+
+        // Non-trickplay task cannot claim while a trickplay lease is still active.
+        release(&store, "tp-2", "completed").await;
+        assert!(
+            claim_batch(&store, &local, 100, 60)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        release(&store, "tp-3", "completed").await;
+        let last = claim_batch(&store, &local, 100, 60).await.unwrap();
+        assert_eq!(last.len(), 1);
+        assert_eq!(last[0].id, "other");
+    }
+
+    #[tokio::test]
+    async fn trickplay_drains_instead_of_starving_higher_priority_scan_or_monitor() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = IdentityStore::open(&temp.path().join("db.sqlite"))
+            .await
+            .unwrap();
+        query("INSERT INTO libraries(id,name,kind,node_id,root,enabled) VALUES('films','Films','films','local','/media',1)")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        task(&store, "tp-1", "trickplay", "", pipeline::TRICKPLAY).await;
+        task(&store, "tp-2", "trickplay", "", pipeline::TRICKPLAY).await;
+        task(&store, "tp-3", "trickplay", "", pipeline::TRICKPLAY).await;
+
+        let local = vec!["local".to_owned()];
+        assert_eq!(
+            claim_batch(&store, &local, 100, 60).await.unwrap()[0].id,
+            "tp-1"
+        );
+        assert_eq!(
+            claim_batch(&store, &local, 100, 60).await.unwrap()[0].id,
+            "tp-2"
+        );
+
+        // A higher-priority library-monitor scan arrives while both trickplay slots are busy.
+        task(&store, "monitor", "scan", "", pipeline::MONITOR_SCAN).await;
+
+        // When tp-1 finishes, tp-3 must NOT refill the freed slot and ping-pong forever.
+        release(&store, "tp-1", "completed").await;
+        assert!(
+            claim_batch(&store, &local, 100, 60)
+                .await
+                .unwrap()
+                .is_empty(),
+            "trickplay must drain to 0 active slots when a higher-priority scan is queued"
+        );
+
+        // Once tp-2 finishes, the monitor scan claims immediately before tp-3.
+        release(&store, "tp-2", "completed").await;
+        let claimed = claim_batch(&store, &local, 100, 60).await.unwrap();
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].id, "monitor");
+
+        // After the monitor scan finishes, trickplay resumes cleanly.
+        release(&store, "monitor", "completed").await;
+        let resumed = claim_batch(&store, &local, 105, 60).await.unwrap();
+        assert_eq!(resumed.len(), 1);
+        assert_eq!(resumed[0].id, "tp-3");
+    }
+
+    #[tokio::test]
+    async fn identify_claims_concurrently_across_distinct_extensions_and_drains_for_scans() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = IdentityStore::open(&temp.path().join("db.sqlite"))
+            .await
+            .unwrap();
+        query("INSERT INTO libraries(id,name,kind,node_id,root,enabled) VALUES('films','Films','films','local','/media',1)")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        query("INSERT INTO automation_events(id,event_key,kind,library_id,asset_id,fingerprint,payload_json,created_at) VALUES('e1','e1','media.added','films','a1','f1','{}',1),('e2','e2','media.added','films','a2','f2','{}',1),('e3','e3','media.added','films','a3','f3','{}',1)")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        task(
+            &store,
+            "id-tmdb-1",
+            "analyze",
+            "",
+            pipeline::automation("metadata.search", 1000),
+        )
+        .await;
+        task(
+            &store,
+            "id-tvdb-1",
+            "analyze",
+            "",
+            pipeline::automation("metadata.search", 900),
+        )
+        .await;
+        task(
+            &store,
+            "id-tmdb-2",
+            "analyze",
+            "",
+            pipeline::automation("metadata.search", 800),
+        )
+        .await;
+        query("INSERT INTO automation_task_links(task_id,event_id,extension_id,operation,fingerprint,generation,provider) VALUES('id-tmdb-1','e1','tmdb','metadata.search','f1','1','tmdb'),('id-tvdb-1','e2','tvdb','metadata.search','f2','1','tvdb'),('id-tmdb-2','e3','tmdb','metadata.search','f3','1','tmdb')")
+            .execute(store.pool())
+            .await
+            .unwrap();
+
+        let local = vec!["local".to_owned()];
+        let first = claim_batch(&store, &local, 100, 60).await.unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].id, "id-tmdb-1");
+
+        // Distinct extension (tvdb) can run concurrently with tmdb, while the 2nd tmdb task waits.
+        let second = claim_batch(&store, &local, 100, 60).await.unwrap();
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].id, "id-tvdb-1");
+        assert!(
+            claim_batch(&store, &local, 100, 60)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // Higher-priority scan drains active identify tasks instead of refilling slots.
+        task(&store, "monitor", "scan", "", pipeline::MONITOR_SCAN).await;
+        release(&store, "id-tmdb-1", "completed").await;
+        assert!(
+            claim_batch(&store, &local, 100, 60)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        release(&store, "id-tvdb-1", "completed").await;
+        let scan = claim_batch(&store, &local, 100, 60).await.unwrap();
+        assert_eq!(scan.len(), 1);
+        assert_eq!(scan[0].id, "monitor");
+
+        release(&store, "monitor", "completed").await;
+        let resumed = claim_batch(&store, &local, 105, 60).await.unwrap();
+        assert_eq!(resumed.len(), 1);
+        assert_eq!(resumed[0].id, "id-tmdb-2");
     }
 }

@@ -149,6 +149,12 @@ pub enum NodeCommandType {
 /// older Node ignores it, so the field is additive within protocol `v1`. A command that is
 /// delivered after its deadline describes a situation that no longer exists (a browser
 /// that gave up on a relay, a scan the administrator already cancelled), so both sides drop it.
+///
+/// `epoch` is the ownership epoch of the Core that delivers the command (multi-Core fencing,
+/// `node_channel_owner.epoch`). It travels inside the signed response body, so it is
+/// authenticated by the existing body digest. It is additive like `expires_at`: an older Core
+/// sends none (the Node accepts the command as before) and an older Node ignores it. A Node
+/// refuses a command whose epoch is lower than the highest epoch it has seen.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeCommandEnvelope {
@@ -157,6 +163,8 @@ pub struct NodeCommandEnvelope {
     pub payload: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch: Option<i64>,
 }
 
 impl NodeCommandType {
@@ -208,6 +216,12 @@ pub struct TrickplayTaskOptions {
     /// so a Node of the previous release, which denies unknown fields, keeps working.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_cache_mb: Option<u32>,
+    /// Asset duration pre-read from Core's inventory probe to skip redundant ffprobe calls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_seconds: Option<f64>,
+    /// Chapter timestamps pre-read from Core's inventory probe for chapter thumbnail tasks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chapter_times: Option<Vec<f64>>,
 }
 
 /// Start window of an audio fingerprint, chosen by the administrator: `head_percent` of the
@@ -305,7 +319,22 @@ pub struct HeartbeatPayload {
     pub resource_pressure: Option<ResourcePressure>,
     pub indexed_assets: usize,
     pub timestamp: i64,
+    /// The Node acknowledges the channel commands it handled (durable outbox, multi-Core step
+    /// 4). Omitted when false: an older Node never acknowledges, and the Core then never
+    /// redelivers to it (at-most-once, as before).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub command_acks: bool,
+    /// Ids of the commands handled since the last accepted poll: executed, or ignored as a
+    /// duplicate or as expired (never those refused for a stale epoch). Sent in the signed body
+    /// of the next control poll, at most [`MAX_ACKED_COMMAND_IDS`]; omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acked_command_ids: Vec<String>,
 }
+
+/// Bound of [`HeartbeatPayload::acked_command_ids`] on both sides.
+pub const MAX_ACKED_COMMAND_IDS: usize = 256;
+/// Longest command id a Node acknowledges or a Core accepts in an acknowledgement.
+pub const MAX_COMMAND_ID_LEN: usize = 200;
 
 /// Core -> Node secret rotation request (`POST /internal/v1/node/rotate-secret`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1099,8 +1128,10 @@ mod tests {
                 "targetId": "asset-1"
             }),
             expires_at: Some(1_000),
+            epoch: Some(7),
         };
         let serialized = serde_json::to_string(&cmd).unwrap();
+        assert!(serialized.contains("\"epoch\":7"), "{serialized}");
         let deserialized: NodeCommandEnvelope = serde_json::from_str(&serialized).unwrap();
         assert_eq!(cmd, deserialized);
     }
@@ -1123,12 +1154,92 @@ mod tests {
     }
 
     #[test]
+    fn command_envelope_epoch_is_optional_on_the_wire() {
+        // An older Core sends no epoch: the command decodes and carries none.
+        let legacy = r#"{"commandId":"c","commandType":"scan","payload":null,"expiresAt":9}"#;
+        let decoded: NodeCommandEnvelope = serde_json::from_str(legacy).unwrap();
+        assert_eq!(decoded.epoch, None);
+        // Without an epoch the envelope serialises exactly as before.
+        let encoded = serde_json::to_string(&decoded).unwrap();
+        assert!(!encoded.contains("epoch"), "{encoded}");
+        assert_eq!(encoded, legacy);
+        // A newer Core's epoch decodes here, and a Node that predates the field ignores it
+        // (`NodeCommandEnvelope` never denied unknown fields).
+        let fenced = r#"{"commandId":"c","commandType":"ping","payload":null,"epoch":42}"#;
+        assert_eq!(
+            serde_json::from_str::<NodeCommandEnvelope>(fenced)
+                .unwrap()
+                .epoch,
+            Some(42)
+        );
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        #[allow(dead_code)]
+        struct PreviousEnvelope {
+            command_id: String,
+            command_type: NodeCommandType,
+            payload: serde_json::Value,
+            #[serde(default)]
+            expires_at: Option<i64>,
+        }
+        assert!(serde_json::from_str::<PreviousEnvelope>(fenced).is_ok());
+    }
+
+    #[test]
+    fn poll_acknowledgements_are_optional_on_the_wire() {
+        // An older Node's poll body (no acknowledgement fields) still decodes.
+        let legacy = r#"{"protocolVersion":"v1","nodeId":"n","roots":[],"publicUrl":null,"activeScans":0,"activeScanIds":[],"activeStreams":0,"indexedAssets":0,"timestamp":5}"#;
+        let decoded: HeartbeatPayload = serde_json::from_str(legacy).unwrap();
+        assert!(!decoded.command_acks);
+        assert!(decoded.acked_command_ids.is_empty());
+        // Nothing to acknowledge and no support declared: serialised exactly as before.
+        assert_eq!(serde_json::to_string(&decoded).unwrap(), legacy);
+        // A newer Node declares the support; empty acknowledgements are still omitted.
+        let empty = HeartbeatPayload {
+            command_acks: true,
+            ..decoded.clone()
+        };
+        let encoded = serde_json::to_string(&empty).unwrap();
+        assert!(encoded.contains(r#""commandAcks":true"#), "{encoded}");
+        assert!(!encoded.contains("ackedCommandIds"), "{encoded}");
+        let acked = HeartbeatPayload {
+            acked_command_ids: vec!["scan-1-a".into()],
+            ..empty
+        };
+        let encoded = serde_json::to_string(&acked).unwrap();
+        assert!(
+            encoded.contains(r#""ackedCommandIds":["scan-1-a"]"#),
+            "{encoded}"
+        );
+        assert_eq!(
+            serde_json::from_str::<HeartbeatPayload>(&encoded).unwrap(),
+            acked
+        );
+        // An older Core decodes a newer Node's poll: `HeartbeatPayload` never denied unknown
+        // fields, so the acknowledgements are ignored there.
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        #[allow(dead_code)]
+        struct PreviousHeartbeat {
+            protocol_version: String,
+            node_id: NodeId,
+            roots: Vec<String>,
+            public_url: Option<String>,
+            active_scans: u32,
+            indexed_assets: usize,
+            timestamp: i64,
+        }
+        assert!(serde_json::from_str::<PreviousHeartbeat>(&encoded).is_ok());
+    }
+
+    #[test]
     fn command_deadlines_are_strict_for_core_and_skew_tolerant_for_nodes() {
         let relay = NodeCommandEnvelope {
             command_id: "r".into(),
             command_type: NodeCommandType::StreamRelay,
             payload: serde_json::Value::Null,
             expires_at: None,
+            epoch: None,
         }
         .with_default_expiry(1_000);
         assert_eq!(relay.expires_at, Some(1_015));

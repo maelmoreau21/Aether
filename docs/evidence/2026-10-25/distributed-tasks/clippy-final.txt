@@ -1,2 +1,0 @@
-    Checking media-poc v0.1.0 (C:\Users\Mael\Documents\GitHub\Aether\crates\core)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 47.94s

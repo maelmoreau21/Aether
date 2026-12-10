@@ -49,7 +49,11 @@
     | 'trash'
     | 'playlist'
     | 'download'
-    | 'heart' | 'file';
+    | 'heart' | 'file'
+    | 'shuffle'
+    | 'repeat'
+    | 'chevron-up'
+    | 'chevron-down';
 
   const paths: Record<IconName, string> = {
     menu: 'M4 6h16M4 12h16M4 18h16',
@@ -102,7 +106,11 @@
     playlist: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
     download: 'M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2',
     heart: 'M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78Z',
-    file: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Zm0 0v5h5M9 13h6M9 17h4'
+    file: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Zm0 0v5h5M9 13h6M9 17h4',
+    shuffle: 'M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5',
+    repeat: 'm17 2 4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3',
+    'chevron-up': 'm18 15-6-6-6 6',
+    'chevron-down': 'm6 9 6 6 6-6'
   };
 </script>
 <script lang="ts">

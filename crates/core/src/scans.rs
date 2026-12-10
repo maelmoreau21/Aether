@@ -51,6 +51,8 @@ pub struct ScanJobs {
     pub(crate) engine_tick: tokio::sync::Mutex<()>,
     pub(crate) scheduler_tick: tokio::sync::Mutex<()>,
     cancel: Arc<AtomicBool>,
+    /// Set when shutdown begins: the readiness probe answers 503 so load balancers stop routing.
+    draining: AtomicBool,
     pub(crate) slots: Arc<Semaphore>,
     pub(crate) preparations: Arc<media_node::packaging::Preparations>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
@@ -65,7 +67,8 @@ impl Default for ScanJobs {
             engine_tick: tokio::sync::Mutex::new(()),
             scheduler_tick: tokio::sync::Mutex::new(()),
             cancel: Arc::new(AtomicBool::new(false)),
-            slots: Arc::new(Semaphore::new(1)),
+            draining: AtomicBool::new(false),
+            slots: Arc::new(Semaphore::new(2)),
             preparations: Arc::new(media_node::packaging::Preparations::default()),
             tasks: Mutex::new(Vec::new()),
             cancellations: Mutex::new(Default::default()),
@@ -124,6 +127,16 @@ impl ScanJobs {
         self.cancel.load(Ordering::Acquire)
     }
 
+    /// Stop accepting new work from load balancers (`/internal/v1/ready` answers 503) while
+    /// in-flight requests finish. Irreversible: the process is shutting down.
+    pub fn begin_draining(&self) {
+        self.draining.store(true, Ordering::Release);
+    }
+
+    pub fn is_draining(&self) -> bool {
+        self.draining.load(Ordering::Acquire)
+    }
+
     pub async fn shutdown(&self) {
         self.cancel_all();
         self.slots.close();
@@ -171,7 +184,7 @@ struct Status {
 /// it. A queued scan whose library moved to another Media Node can never be leased (the engine
 /// requires both to match) and blocks every new scan with 409: it is moved to the library's
 /// current node first.
-async fn waiting_reason(
+pub(crate) async fn waiting_reason(
     store: &crate::identity::IdentityStore,
     library: &str,
     now: i64,
@@ -189,18 +202,23 @@ async fn waiting_reason(
             "SELECT j.node_id,COALESCE(n.status,'revoked'),j.available_at,j.error,CAST(CASE \
                 WHEN EXISTS(SELECT 1 FROM automation_dependencies d JOIN durable_tasks p \
                 ON p.id=d.prerequisite_id WHERE d.task_id=j.id AND p.status!='completed') THEN 1 \
-                ELSE 0 END AS BIGINT),(SELECT b.category FROM durable_tasks b \
+                ELSE 0 END AS BIGINT),COALESCE((SELECT b.category FROM durable_tasks b \
                 WHERE b.node_id=j.node_id AND b.lease_until IS NOT NULL AND b.id!=j.id \
-                ORDER BY b.started_at LIMIT 1) \
+                ORDER BY b.started_at LIMIT 1),(SELECT b.category FROM durable_tasks b \
+                WHERE b.node_id=j.node_id AND b.status='queued' AND b.lease_until IS NULL \
+                AND b.available_at<=? AND b.id!=j.id AND (b.priority>j.priority \
+                OR (b.priority=j.priority AND b.created_at<j.created_at)) \
+                ORDER BY b.priority DESC,b.created_at,b.id LIMIT 1)) \
                 FROM durable_tasks j \
                 LEFT \
                 JOIN media_nodes n ON n.id=j.node_id \
                 WHERE (j.library_id=? OR j.library_id IN (SELECT library_id FROM library_folders \
-                WHERE parent_id=? AND active=1)) AND j.category='scan' AND j.status='queued' \
-                AND j.lease_until IS NULL \
+                WHERE parent_id=? AND active=1)) AND j.category='scan' AND j.owner<>'library-monitor' \
+                AND j.status='queued' AND j.lease_until IS NULL \
                 ORDER BY j.created_at,j.id \
                 LIMIT 1",
         )
+        .bind(now)
         .bind(library)
         .bind(library)
         .fetch_optional(&store.pool)
@@ -225,23 +243,11 @@ pub async fn router(
     root: PathBuf,
     jobs: Arc<ScanJobs>,
 ) -> Result<Router, sqlx::Error> {
-    // A stopped process cannot resume a probe. Keep its last inventory and report interruption.
-    crate::database::query("UPDATE scan_jobs SET status='error',errors_json='[\"Scan interrompu par un redémarrage\"]',errors_count=1,warnings_count=0 WHERE status IN ('queued','running')").execute(&auth.store.pool).await?;
-    crate::database::query("DELETE FROM scan_batch_receipts")
-        .execute(&auth.store.pool)
-        .await?;
-    crate::database::query("DELETE FROM active_scan_runs")
-        .execute(&auth.store.pool)
-        .await?;
-    crate::database::query("DELETE FROM active_task_runs")
-        .execute(&auth.store.pool)
-        .await?;
-    crate::database::query("DELETE FROM scan_staging_files")
-        .execute(&auth.store.pool)
-        .await?;
-    crate::database::query("DELETE FROM scan_staging_issues")
-        .execute(&auth.store.pool)
-        .await?;
+    // Register this Core, then release only the work no live Core can finish: another Core
+    // sharing the database (PostgreSQL) keeps its scans, run fences and staging.
+    let now = media_contracts::protocol::unix_now();
+    crate::core_instances::heartbeat(&auth.store, now).await?;
+    crate::core_instances::reclaim_orphans(&auth.store, now, true).await?;
     Ok(Router::new()
         .route("/api/v1/admin/libraries/{id}/scan", get(status).post(start))
         .layer(DefaultBodyLimit::max(4096))
@@ -277,6 +283,22 @@ async fn status(
     if exists == 0 {
         return Err(StatusCode::NOT_FOUND);
     }
+    // Clean up any orphaned durable scan_jobs row whose lease has already ended so the UI
+    // never stays frozen on "En cours" when no task is active in the scheduler.
+    let _ = crate::database::query(
+        "UPDATE scan_jobs \
+            SET status='error',errors_json='[\"Worker lease expired\"]',errors_count=1 \
+            WHERE (library_id=? OR library_id IN (SELECT library_id FROM library_folders WHERE parent_id=? AND active=1)) \
+            AND status IN ('queued','running') \
+            AND (EXISTS(SELECT 1 FROM active_scan_runs r WHERE r.library_id=scan_jobs.library_id AND r.scan_id LIKE '%:%') \
+            OR EXISTS(SELECT 1 FROM durable_tasks h WHERE h.category='scan' AND h.library_id=scan_jobs.library_id)) \
+            AND NOT EXISTS(SELECT 1 FROM durable_tasks j WHERE j.category='scan' AND j.library_id=scan_jobs.library_id AND j.lease_until IS NOT NULL)",
+    )
+    .bind(&id)
+    .bind(&id)
+    .execute(&state.auth.store.pool)
+    .await;
+
     let statuses: Vec<Status> = crate::database::query_as(
         "SELECT status,discovered,probed,reused,errors_json,errors_count,warnings_count FROM scan_jobs WHERE library_id=? OR library_id IN (SELECT library_id FROM library_folders WHERE parent_id=? AND active=1)",
     )
@@ -287,7 +309,7 @@ async fn status(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let pending: Option<String> = crate::database::query_scalar(
-        "SELECT status FROM durable_tasks WHERE (library_id=? OR library_id IN (SELECT library_id FROM library_folders WHERE parent_id=? AND active=1)) AND category='scan' AND status IN ('running','queued','paused') ORDER BY CASE status WHEN 'running' THEN 1 WHEN 'queued' THEN 2 ELSE 3 END LIMIT 1"
+        "SELECT status FROM durable_tasks WHERE (library_id=? OR library_id IN (SELECT library_id FROM library_folders WHERE parent_id=? AND active=1)) AND category='scan' AND owner<>'library-monitor' AND status IN ('running','queued','paused') ORDER BY CASE status WHEN 'running' THEN 1 WHEN 'queued' THEN 2 ELSE 3 END LIMIT 1"
     )
     .bind(&id)
     .bind(&id)
@@ -372,6 +394,64 @@ async fn start(
     ))
 }
 
+/// Cancel any background `library-monitor` poll on `library_id` (or its folders) so an explicit
+/// manual or scheduled scan can start immediately without a 409 conflict.
+pub(crate) async fn preempt_monitoring_polls(
+    store: &crate::identity::IdentityStore,
+    jobs: Option<&ScanJobs>,
+    library_id: &str,
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    let active_monitors: Vec<(String, i64)> = crate::database::query_as(
+        "SELECT id,attempt FROM durable_tasks \
+         WHERE (library_id=? OR library_id IN (SELECT library_id FROM library_folders WHERE parent_id=? AND active=1)) \
+         AND category='scan' AND owner='library-monitor' AND status IN ('queued','running','paused')",
+    )
+    .bind(library_id)
+    .bind(library_id)
+    .fetch_all(&store.pool)
+    .await?;
+    if active_monitors.is_empty() {
+        return Ok(());
+    }
+    if let Some(jobs) = jobs {
+        for (task_id, attempt) in &active_monitors {
+            jobs.cancel_scan(&format!("{task_id}:{attempt}"));
+        }
+    }
+    let _writer = store.task_writes.lock().await;
+    crate::database::query(
+        "UPDATE durable_tasks \
+         SET status='cancelled',lease_until=NULL,lease_owner=NULL,finished_at=?,updated_at=?,error='Preempted by library scan' \
+         WHERE (library_id=? OR library_id IN (SELECT library_id FROM library_folders WHERE parent_id=? AND active=1)) \
+         AND category='scan' AND owner='library-monitor' AND status IN ('queued','running','paused')",
+    )
+    .bind(now)
+    .bind(now)
+    .bind(library_id)
+    .bind(library_id)
+    .execute(&store.pool)
+    .await?;
+    for (task_id, attempt) in &active_monitors {
+        let fence = format!("{task_id}:{attempt}");
+        crate::database::query("DELETE FROM active_scan_runs WHERE scan_id=?")
+            .bind(&fence)
+            .execute(&store.pool)
+            .await?;
+    }
+    crate::database::query(
+        "UPDATE scan_jobs SET status='idle' \
+         WHERE (library_id=? OR library_id IN (SELECT library_id FROM library_folders WHERE parent_id=? AND active=1)) \
+         AND status IN ('queued','running') \
+         AND NOT EXISTS(SELECT 1 FROM durable_tasks j WHERE j.category='scan' AND j.owner<>'library-monitor' AND j.library_id=scan_jobs.library_id AND j.status IN ('queued','running','paused'))",
+    )
+    .bind(library_id)
+    .bind(library_id)
+    .execute(&store.pool)
+    .await?;
+    Ok(())
+}
+
 async fn enqueue_for_owner(
     auth: &AuthState,
     root: PathBuf,
@@ -392,14 +472,17 @@ async fn enqueue_for_owner(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     scopes.push(id.clone());
-    // Only another scan conflicts: queued previews, chapter images or analyses
-    // must never block a rescan of the library.
-    let active: i64 = crate::database::query_scalar("SELECT COUNT(*) FROM durable_tasks WHERE (library_id=? OR library_id IN (SELECT library_id FROM library_folders WHERE parent_id=? AND active=1)) AND category='scan' AND status IN ('queued','running','paused')")
+    // Only another real scan conflicts: queued previews, chapter images, analyses
+    // or background monitoring polls must never block a rescan of the library.
+    let active: i64 = crate::database::query_scalar("SELECT COUNT(*) FROM durable_tasks WHERE (library_id=? OR library_id IN (SELECT library_id FROM library_folders WHERE parent_id=? AND active=1)) AND category='scan' AND owner<>'library-monitor' AND status IN ('queued','running','paused')")
         .bind(&id).bind(&id).fetch_one(&auth.store.pool).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     if active != 0 {
         return Err(StatusCode::CONFLICT);
     }
     let timestamp = media_contracts::protocol::unix_now();
+    preempt_monitoring_polls(&auth.store, Some(&jobs), &id, timestamp)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     for scope in scopes {
         let key = uuid::Uuid::new_v4().to_string();
         crate::task_engine::enqueue_mode(
@@ -433,9 +516,19 @@ pub(crate) async fn execute_leased(
     id: String,
     scan_id: String,
     mode: RefreshMode,
+    is_monitor: bool,
 ) -> Result<(), StatusCode> {
     let _dispatch = jobs.dispatch.lock().await;
-    enqueue_one(auth, root, jobs.clone(), id, mode, Some(scan_id)).await
+    enqueue_one(
+        auth,
+        root,
+        jobs.clone(),
+        id,
+        mode,
+        Some(scan_id),
+        is_monitor,
+    )
+    .await
 }
 async fn enqueue_one(
     auth: &AuthState,
@@ -444,6 +537,7 @@ async fn enqueue_one(
     id: String,
     mode: RefreshMode,
     supplied_scan_id: Option<String>,
+    is_monitor: bool,
 ) -> Result<(), StatusCode> {
     let state = ScanState {
         auth: auth.clone(),
@@ -478,12 +572,34 @@ async fn enqueue_one(
             .await
             .map_err(|_| StatusCode::BAD_REQUEST)?;
     }
-    let result = crate::database::query("INSERT INTO scan_jobs(library_id,status,errors_count,warnings_count,refresh_mode) \
-            VALUES(?,'queued',0,0,?) ON CONFLICT(library_id) DO UPDATE \
-            SET refresh_mode=excluded.refresh_mode,status='queued',discovered=0,probed=0,reused=0,errors_json='[]',errors_count=0,warnings_count=0 \
-            WHERE scan_jobs.status NOT IN ('queued','running')").bind(&id).bind(mode.as_str()).execute(&state.auth.store.pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    if result.rows_affected() == 0 {
-        return Err(StatusCode::CONFLICT);
+    if is_monitor && node_id == "local" {
+        let active_job: i64 = crate::database::query_scalar(
+            "SELECT COUNT(*) FROM scan_jobs WHERE library_id=? AND status IN ('queued','running')",
+        )
+        .bind(&id)
+        .fetch_one(&state.auth.store.pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        if active_job != 0 {
+            return Err(StatusCode::CONFLICT);
+        }
+        crate::database::query(
+            "INSERT INTO scan_jobs(library_id,status,errors_count,warnings_count,refresh_mode) \
+             VALUES(?,'idle',0,0,?) ON CONFLICT(library_id) DO NOTHING",
+        )
+        .bind(&id)
+        .bind(mode.as_str())
+        .execute(&state.auth.store.pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    } else {
+        let result = crate::database::query("INSERT INTO scan_jobs(library_id,status,errors_count,warnings_count,refresh_mode) \
+                VALUES(?,'queued',0,0,?) ON CONFLICT(library_id) DO UPDATE \
+                SET refresh_mode=excluded.refresh_mode,status='queued',discovered=0,probed=0,reused=0,errors_json='[]',errors_count=0,warnings_count=0 \
+                WHERE scan_jobs.status NOT IN ('queued','running')").bind(&id).bind(mode.as_str()).execute(&state.auth.store.pool).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        if result.rows_affected() == 0 {
+            return Err(StatusCode::CONFLICT);
+        }
     }
     let scan_id = supplied_scan_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     crate::database::query("INSERT INTO active_scan_runs(library_id,scan_id,node_id) VALUES(?,?,?) ON CONFLICT(library_id) DO UPDATE SET scan_id=excluded.scan_id,node_id=excluded.node_id")
@@ -536,11 +652,19 @@ async fn enqueue_one(
                 };
                 let errors_json = serde_json::to_string(&vec![format!("Scan échoué: {detailed}")])
                     .unwrap_or_else(|_| "[\"Scan échoué\"]".into());
-                let _ = crate::database::query("UPDATE scan_jobs SET status='error',errors_json=?,errors_count=1,warnings_count=0 WHERE library_id=? AND EXISTS(SELECT 1 FROM active_scan_runs r WHERE r.library_id=scan_jobs.library_id AND r.scan_id=?)")
-                    .bind(errors_json)
-                    .bind(&job_id).bind(&scan_id)
-                    .execute(&store_err.pool)
-                    .await;
+                let _ = inventory::fence::report(
+                    &store_err,
+                    inventory::ScanAttempt {
+                        library_id: &job_id,
+                        node_id: &node_id,
+                        scan_id: &scan_id,
+                    },
+                    inventory::fence::JobReport::Failed {
+                        errors_json: &errors_json,
+                        reset_warnings: true,
+                    },
+                )
+                .await;
             }
             if let Ok(mut tokens) = runner_jobs.cancellations.lock() {
                 tokens.remove(&scan_id);
@@ -550,14 +674,18 @@ async fn enqueue_one(
         let result: Result<(), Box<dyn std::error::Error + Send + Sync>> = async {
             let _permit = slots.acquire().await?;
             if cancel.load(Ordering::Acquire) || runner_jobs.is_cancelled() { return Err("Scan arrêté".into()); }
-            crate::database::query("UPDATE scan_jobs SET status='running' WHERE library_id=? AND EXISTS(SELECT 1 FROM active_scan_runs r WHERE r.library_id=scan_jobs.library_id AND r.scan_id=?)").bind(&job_id).bind(&scan_id).execute(&store.pool).await?;
+            if !is_monitor {
+                crate::database::query("UPDATE scan_jobs SET status='running' WHERE library_id=? AND EXISTS(SELECT 1 FROM active_scan_runs r WHERE r.library_id=scan_jobs.library_id AND r.scan_id=?)").bind(&job_id).bind(&scan_id).execute(&store.pool).await?;
+            }
             let root = crate::local_mounts::validate(std::path::Path::new(&root), &allowed_root).await?;
             if kind == "music" {
                 let count = crate::music::scan_fenced(&store, &job_id, &root, &cancel, Some(&scan_id)).await?;
-                crate::database::query("UPDATE scan_jobs \
-                        SET status='completed',discovered=?,probed=?,reused=0 \
-                        WHERE library_id=? AND EXISTS(SELECT 1 FROM active_scan_runs r \
-                        WHERE r.library_id=scan_jobs.library_id AND r.scan_id=?)").bind(count as i64).bind(count as i64).bind(&job_id).bind(&scan_id).execute(&store.pool).await?;
+                inventory::fence::report(
+                    &store,
+                    inventory::ScanAttempt { library_id: &job_id, node_id: "local", scan_id: &scan_id },
+                    inventory::fence::JobReport::Counted { discovered: count as i64, probed: count as i64 },
+                )
+                .await?;
                 if let Some((task_id, attempt_str)) = scan_id.split_once(':')
                     && let Ok(attempt) = attempt_str.parse::<i64>()
                 {
@@ -571,6 +699,7 @@ async fn enqueue_one(
                         None,
                     )
                     .await;
+                    crate::task_engine::WAKE.notify_one();
                 }
                 return Ok(());
             }
@@ -594,11 +723,13 @@ async fn enqueue_one(
                     let job_id = job_id_stage.clone();
                     async move {
                         let _effects = crate::task_engine::EFFECT_GATE.lock().await;
-                        if !crate::nodes::scan_run_authorized(&store,&job_id,"local",&scan_id).await {
-                            return Err(std::io::Error::other("Scan attempt fenced"));
+                        // Attempt, lease and owner are re-verified inside the staging transaction.
+                        let attempt = inventory::ScanAttempt { library_id: &job_id, node_id: "local", scan_id: &scan_id };
+                        match inventory::stage_fenced_batch(&store, attempt, &batch).await {
+                            Ok(true) => Ok(()),
+                            Ok(false) => Err(std::io::Error::other("Scan attempt fenced")),
+                            Err(e) => Err(std::io::Error::other(e.to_string())),
                         }
-                        inventory::stage_batch(&store, &scan_id, &job_id, &batch).await
-                            .map_err(|e| std::io::Error::other(e.to_string()))
                     }
                 }
             ).await?;
@@ -608,11 +739,15 @@ async fn enqueue_one(
                 return Err("Scan stopped or preempted for playback".into());
             }
 
+            // In-process ordering with control actions only: the publication transaction itself
+            // re-verifies attempt, lease and owner, and serializes the library across Cores.
             let _effects = crate::task_engine::EFFECT_GATE.lock().await;
-            if !crate::nodes::scan_run_authorized(&store, &job_id, "local", &scan_id).await {
+            let attempt = inventory::ScanAttempt { library_id: &job_id, node_id: "local", scan_id: &scan_id };
+            if inventory::publish_fenced_scan(&store, attempt, &root, report.complete).await?
+                == inventory::Publication::Fenced
+            {
                 return Err("Tentative de scan expirée".into());
             }
-            inventory::publish_staged_scan(&store, &scan_id, &job_id, &root, report.complete).await?;
             let conflicts = inventory::editorial_warnings(&store, &job_id).await?;
             let total_errors = (report.errors_count as i64) + (conflicts.len() as i64);
             let total_warnings = report.warnings_count as i64;
@@ -621,19 +756,39 @@ async fn enqueue_one(
             // Purge staging tables to strictly bound SQLite storage growth
             let _ = inventory::clean_staging(&store, &scan_id).await;
 
-            crate::database::query("UPDATE scan_jobs SET status=?,discovered=?,probed=?,reused=?,errors_json=?,errors_count=?,warnings_count=? WHERE library_id=? AND EXISTS(SELECT 1 FROM active_scan_runs r WHERE r.library_id=scan_jobs.library_id AND r.scan_id=?)")
-                // Unreadable subfolders are warnings (publication stays partial via
-                // `report.complete`); only an interrupted traversal fails the scan.
-                .bind(if report.interrupted { "error" } else { "completed" })
-                .bind(report.discovered as i64)
-                .bind(report.probed as i64)
-                .bind(report.reused as i64)
-                .bind(serde_json::to_string(&errors)?)
-                .bind(total_errors)
-                .bind(total_warnings)
-                .bind(&job_id).bind(&scan_id)
-                .execute(&store.pool)
+            let should_report = if is_monitor {
+                let prev: Option<(String, i64)> = crate::database::query_as(
+                    "SELECT status, discovered FROM scan_jobs WHERE library_id=?",
+                )
+                .bind(&job_id)
+                .fetch_optional(&store.pool)
                 .await?;
+                report.probed > 0
+                    || prev.as_ref().is_none_or(|(status, discovered)| {
+                        status == "idle" || *discovered != report.discovered as i64
+                    })
+            } else {
+                true
+            };
+            if should_report {
+                let errors_json = serde_json::to_string(&errors)?;
+                inventory::fence::report(
+                    &store,
+                    attempt,
+                    inventory::fence::JobReport::Finished {
+                        // Unreadable subfolders are warnings (publication stays partial via
+                        // `report.complete`); only an interrupted traversal fails the scan.
+                        status: if report.interrupted { "error" } else { "completed" },
+                        discovered: report.discovered as i64,
+                        probed: report.probed as i64,
+                        reused: report.reused as i64,
+                        errors_json: &errors_json,
+                        errors_count: total_errors,
+                        warnings_count: total_warnings,
+                    },
+                )
+                .await?;
+            }
             if let Some((task_id, attempt_str)) = scan_id.split_once(':')
                 && let Ok(attempt) = attempt_str.parse::<i64>()
             {
@@ -647,6 +802,7 @@ async fn enqueue_one(
                     if report.interrupted { Some("Scan interrupted") } else { None },
                 )
                 .await;
+                crate::task_engine::WAKE.notify_one();
             }
             Ok(())
         }.await;
@@ -668,28 +824,49 @@ async fn enqueue_one(
             } else {
                 sanitized
             };
-            let err_msg = format!("Scan échoué: {detailed_msg}");
-            let errors_json = serde_json::to_string(&vec![err_msg])
-                .unwrap_or_else(|_| "[\"Scan échoué ou interrompu\"]".into());
-            let _ =
-                crate::database::query("UPDATE scan_jobs SET status='error',errors_json=?,errors_count=1,warnings_count=0 WHERE library_id=? AND EXISTS(SELECT 1 FROM active_scan_runs r WHERE r.library_id=scan_jobs.library_id AND r.scan_id=?)")
-                    .bind(errors_json)
-                    .bind(&job_id).bind(&scan_id)
-                    .execute(&store.pool)
-                    .await;
+            if !is_monitor {
+                let err_msg = format!("Scan échoué: {detailed_msg}");
+                let errors_json = serde_json::to_string(&vec![err_msg])
+                    .unwrap_or_else(|_| "[\"Scan échoué ou interrompu\"]".into());
+                let _ = inventory::fence::report(
+                    &store,
+                    inventory::ScanAttempt {
+                        library_id: &job_id,
+                        node_id: &node_id_err,
+                        scan_id: &scan_id,
+                    },
+                    inventory::fence::JobReport::Failed {
+                        errors_json: &errors_json,
+                        reset_warnings: true,
+                    },
+                )
+                .await;
+            }
             if let Some((task_id, attempt_str)) = scan_id_err.split_once(':')
                 && let Ok(attempt) = attempt_str.parse::<i64>()
             {
                 let now = media_contracts::protocol::unix_now();
+                let task_error = if LOCAL_STREAMS.load(Ordering::Relaxed) > 0
+                    || detailed_msg.contains("preempted for playback")
+                    || detailed_msg.contains("node_busy_playback_priority")
+                    || detailed_msg.contains("preparation_busy")
+                    || detailed_msg.contains("Scan arrêté")
+                    || detailed_msg.contains("Music scan interrupted")
+                {
+                    "playback_preempted"
+                } else {
+                    detailed_msg.as_str()
+                };
                 let _ = crate::task_engine::finish(
                     &store_err,
                     task_id,
                     attempt,
                     &node_id_err,
                     now,
-                    Some(&detailed_msg),
+                    Some(task_error),
                 )
                 .await;
+                crate::task_engine::WAKE.notify_one();
             }
         }
         if let Ok(mut tokens) = runner_jobs.cancellations.lock() {
@@ -758,6 +935,28 @@ mod tests {
             .execute(pool)
             .await
             .unwrap();
+        // Between two leases the node is briefly idle: the queued work that outranks the
+        // scan still explains the wait, instead of flickering to "dispatching".
+        crate::database::query(
+            "INSERT INTO durable_tasks(id,library_id,owner,idempotency_key,node_id,category,\
+                priority,created_at,updated_at,available_at) \
+                VALUES('next','films','admin','next','nas','analyze',999,0,0,0)",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            waiting_reason(&store, "films", 100).await.unwrap(),
+            Some(("node_busy".into(), Some("analyze".into())))
+        );
+        crate::database::query("DELETE FROM durable_tasks WHERE id='next'")
+            .execute(pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            waiting_reason(&store, "films", 100).await.unwrap(),
+            Some(("dispatching".into(), None))
+        );
         crate::database::query(
             "UPDATE durable_tasks SET available_at=500,error='node timeout' WHERE id='scan'",
         )
@@ -838,8 +1037,13 @@ mod tests {
             login["csrfToken"].as_str().unwrap().parse().unwrap(),
         );
         let jobs = Arc::new(ScanJobs::default());
-        // Hold the only probe slot to prove queued jobs cannot race a second launch.
-        let permit = jobs.slots.clone().acquire_owned().await.unwrap();
+        // Hold all probe slots to prove queued jobs cannot race a second launch.
+        let permits = jobs
+            .slots
+            .clone()
+            .acquire_many_owned(u32::try_from(jobs.slots.available_permits()).unwrap())
+            .await
+            .unwrap();
         let state = ScanState {
             auth: auth.clone(),
             root: root.clone(),
@@ -877,7 +1081,7 @@ mod tests {
             "queued"
         );
         jobs.shutdown().await;
-        drop(permit);
+        drop(permits);
         assert_eq!(
             status(State(state.clone()), Path("films".into()), headers.clone())
                 .await
@@ -910,6 +1114,402 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(status, "error");
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn local_monitor_poll_is_not_prematurely_finished_by_previous_completed_scan_job() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = tokio::fs::canonicalize(temp.path()).await.unwrap();
+        let store = crate::identity::IdentityStore::open(&root.join("monitor.sqlite"))
+            .await
+            .unwrap();
+        let pool = &store.pool;
+        crate::database::query(
+            "INSERT INTO libraries(id,name,kind,node_id,root,enabled,options_json) \
+             VALUES('films','Films','films','local',?,1,'{\"realtimeMonitoring\":true}')",
+        )
+        .bind(root.to_str().unwrap())
+        .execute(pool)
+        .await
+        .unwrap();
+        // Simulate a library that already completed an earlier scan: scan_jobs stays 'completed'.
+        crate::database::query(
+            "INSERT INTO scan_jobs(library_id,status,discovered,probed,reused,errors_count,warnings_count,refresh_mode) \
+             VALUES('films','completed',1,1,0,0,0,'incremental')",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+
+        let auth = AuthState::new(store.clone(), "http://127.0.0.1:3000".into())
+            .await
+            .unwrap();
+        let jobs = Arc::new(ScanJobs::default());
+        let now = media_contracts::protocol::unix_now();
+        // Hold all scan permits so the monitor scan stays active while dispatch_once ticks again.
+        let permits = jobs
+            .slots
+            .clone()
+            .acquire_many_owned(u32::try_from(jobs.slots.available_permits()).unwrap())
+            .await
+            .unwrap();
+
+        // Queue and dispatch a local library-monitor poll.
+        crate::scheduler::run_due(&auth, &root, &jobs, now + 120)
+            .await
+            .unwrap();
+        crate::scheduler::dispatch_once(&auth, &root, &jobs, now + 120)
+            .await
+            .unwrap();
+
+        // A second dispatch pass while the monitor scan is still running must NOT mark it completed
+        // or clear its active_scan_runs fence because of the stale 'completed' scan_jobs row.
+        crate::scheduler::dispatch_once(&auth, &root, &jobs, now + 121)
+            .await
+            .unwrap();
+
+        let (status, lease_until): (String, Option<i64>) = crate::database::query_as(
+            "SELECT status, lease_until FROM durable_tasks WHERE owner='library-monitor' ORDER BY created_at DESC LIMIT 1",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            status, "running",
+            "local library-monitor must stay running while its scan task is active"
+        );
+        assert!(
+            lease_until.is_some(),
+            "local library-monitor lease must not be cleared prematurely"
+        );
+        let active_fences: i64 = crate::database::query_scalar(
+            "SELECT COUNT(*) FROM active_scan_runs WHERE library_id='films'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            active_fences, 1,
+            "active_scan_runs fence must remain intact for the running local monitor"
+        );
+
+        // Release permits and let the monitor finish cleanly.
+        drop(permits);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let current: String = crate::database::query_scalar(
+                "SELECT status FROM durable_tasks WHERE owner='library-monitor' ORDER BY created_at DESC LIMIT 1",
+            )
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            if current == "completed" {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "local library-monitor did not complete cleanly (status={current})"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        jobs.shutdown().await;
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn default_options_enable_monitoring_and_orphaned_durable_scan_recovers() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = tokio::fs::canonicalize(temp.path()).await.unwrap();
+        let store = crate::identity::IdentityStore::open(&root.join("monitor-default.sqlite"))
+            .await
+            .unwrap();
+        let pool = &store.pool;
+        // Default options_json ('{}') omits realtimeMonitoring; LibraryOptions defaults it to true.
+        crate::database::query(
+            "INSERT INTO libraries(id,name,kind,node_id,root,enabled,options_json) \
+             VALUES('films','Films','films','local',?,1,'{}')",
+        )
+        .bind(root.to_str().unwrap())
+        .execute(pool)
+        .await
+        .unwrap();
+        // Simulate an orphaned durable scan: durable task finished, active_scan_runs gone,
+        // yet scan_jobs remained stuck in 'running' with stale refresh_mode='new_only'.
+        crate::database::query(
+            "INSERT INTO durable_tasks(id,library_id,node_id,owner,category,refresh_mode,status,priority,idempotency_key,available_at,created_at,updated_at,finished_at) \
+             VALUES('old-scan','films','local','admin','scan','new_only','error',200,'old-scan',10,10,10,10)",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        crate::database::query(
+            "INSERT INTO scan_jobs(library_id,status,discovered,probed,reused,errors_count,warnings_count,refresh_mode) \
+             VALUES('films','running',0,0,0,0,0,'new_only')",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+
+        let auth = AuthState::new(store.clone(), "http://127.0.0.1:3000".into())
+            .await
+            .unwrap();
+        let jobs = Arc::new(ScanJobs::default());
+        let now = media_contracts::protocol::unix_now();
+
+        // run_due must queue a library-monitor poll even with default '{}' options_json.
+        crate::scheduler::run_due(&auth, &root, &jobs, now + 120)
+            .await
+            .unwrap();
+        let queued: i64 = crate::database::query_scalar(
+            "SELECT COUNT(*) FROM durable_tasks WHERE library_id='films' AND owner='library-monitor' AND status='queued'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            queued, 1,
+            "default options_json must enable realtime monitoring"
+        );
+
+        // dispatch_once must recover the orphaned scan_jobs row and execute the monitor scan.
+        crate::scheduler::dispatch_once(&auth, &root, &jobs, now + 120)
+            .await
+            .unwrap();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let current: String = crate::database::query_scalar(
+                "SELECT status FROM durable_tasks WHERE owner='library-monitor' ORDER BY created_at DESC LIMIT 1",
+            )
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            if current == "completed" {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "recovered monitor scan did not complete (status={current})"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        jobs.shutdown().await;
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn local_monitor_playback_preemption_avoids_error_backoff() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = tokio::fs::canonicalize(temp.path()).await.unwrap();
+        let store = crate::identity::IdentityStore::open(&root.join("monitor-preempt.sqlite"))
+            .await
+            .unwrap();
+        let pool = &store.pool;
+        crate::database::query(
+            "INSERT INTO libraries(id,name,kind,node_id,root,enabled,options_json) \
+             VALUES('films','Films','films','local',?,1,'{\"realtimeMonitoring\":true}')",
+        )
+        .bind(root.to_str().unwrap())
+        .execute(pool)
+        .await
+        .unwrap();
+
+        let auth = AuthState::new(store.clone(), "http://127.0.0.1:3000".into())
+            .await
+            .unwrap();
+        let jobs = Arc::new(ScanJobs::default());
+        let now = media_contracts::protocol::unix_now();
+        let permits = jobs
+            .slots
+            .clone()
+            .acquire_many_owned(u32::try_from(jobs.slots.available_permits()).unwrap())
+            .await
+            .unwrap();
+
+        crate::scheduler::run_due(&auth, &root, &jobs, now + 120)
+            .await
+            .unwrap();
+        crate::scheduler::dispatch_once(&auth, &root, &jobs, now + 120)
+            .await
+            .unwrap();
+
+        let (task_id, attempt): (String, i64) = crate::database::query_as(
+            "SELECT id, attempt FROM durable_tasks WHERE owner='library-monitor' ORDER BY created_at DESC LIMIT 1",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        // Cancel the running local monitor as playback preemption does, then release permits.
+        jobs.cancel_scan(&format!("{task_id}:{attempt}"));
+        drop(permits);
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let (status, failures, err_msg): (String, i64, String) = crate::database::query_as(
+                "SELECT status, failure_count, error FROM durable_tasks WHERE id=?",
+            )
+            .bind(&task_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            if status != "running" {
+                assert_ne!(
+                    status, "error",
+                    "playback preemption must not mark library-monitor as error (err={err_msg})"
+                );
+                assert_eq!(failures, 0);
+                assert_eq!(err_msg, "playback_preempted");
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "preempted monitor did not release lease"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        jobs.shutdown().await;
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn incremental_series_rescan_preserves_provider_metadata_and_external_ids() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = tokio::fs::canonicalize(temp.path()).await.unwrap();
+        let store = crate::identity::IdentityStore::open(&root.join("series-preserve.sqlite"))
+            .await
+            .unwrap();
+        let pool = &store.pool;
+        crate::database::query(
+            "INSERT INTO libraries(id,name,kind,node_id,root,enabled) VALUES('shows','Shows','series','local',?,1)",
+        )
+        .bind(root.to_str().unwrap())
+        .execute(pool)
+        .await
+        .unwrap();
+
+        let make_ep = |rel: &str, ep_num: u32| media_contracts::inventory::ScannedFile {
+            relative_path: rel.into(),
+            identity_key: format!("show/s01e{ep_num:02}"),
+            title: format!("S01E{ep_num:02}"),
+            size: 1000,
+            modified_ns: "1".into(),
+            mime: "video/x-matroska".into(),
+            series_identity_key: Some("show".into()),
+            series_title: Some("Show".into()),
+            series_year: Some(2024),
+            season_number: Some(1),
+            episode_number: Some(ep_num),
+            ..Default::default()
+        };
+
+        // First scan publishes Show S01E01.
+        inventory::stage_batch(
+            &store,
+            "scan-1",
+            "shows",
+            &inventory::InventoryBatch {
+                scan_id: media_contracts::ids::ScanId::new("scan-1"),
+                sequence: 1,
+                files: vec![make_ep("Show/Season 1/Show.S01E01.mkv", 1)],
+                errors: Vec::new(),
+                warnings: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+        inventory::publish_staged_scan(&store, "scan-1", "shows", &root, true)
+            .await
+            .unwrap();
+
+        // Provider enrichment writes TMDb ID and editorial metadata on the series work.
+        crate::database::query(
+            "UPDATE inventory_works SET title='Show Officiel', external_ids_json='{\"tmdb\":\"12345\"}', editorial_json='{\"plot\":\"Provider plot\",\"provenance\":\"extension:tmdb\"}' \
+             WHERE library_id='shows' AND kind='series'",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+
+        // Second incremental scan adds S01E02 (no tvshow.nfo on disk).
+        let mut ep1_reused = make_ep("Show/Season 1/Show.S01E01.mkv", 1);
+        ep1_reused.reused = true;
+        inventory::stage_batch(
+            &store,
+            "scan-2",
+            "shows",
+            &inventory::InventoryBatch {
+                scan_id: media_contracts::ids::ScanId::new("scan-2"),
+                sequence: 1,
+                files: vec![ep1_reused, make_ep("Show/Season 1/Show.S01E02.mkv", 2)],
+                errors: Vec::new(),
+                warnings: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+        inventory::publish_staged_scan(&store, "scan-2", "shows", &root, true)
+            .await
+            .unwrap();
+
+        let (title, ext_ids, editorial): (String, String, String) = crate::database::query_as(
+            "SELECT title, external_ids_json, editorial_json FROM inventory_works WHERE library_id='shows' AND kind='series'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(title, "Show Officiel");
+        assert!(ext_ids.contains("\"tmdb\":\"12345\""), "ext_ids={ext_ids}");
+        assert!(editorial.contains("Provider plot"), "editorial={editorial}");
+        let ep_count: i64 = crate::database::query_scalar(
+            "SELECT COUNT(*) FROM inventory_works WHERE library_id='shows' AND kind='episode'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(ep_count, 2);
+
+        // Adding a later episode to an existing ongoing season advances the parent series's
+        // `added_at` so it surfaces in "Recently Added", while respecting manual overrides.
+        crate::database::query("UPDATE inventory_works SET added_at=1000 WHERE library_id='shows'")
+            .execute(pool)
+            .await
+            .unwrap();
+        let mut ep1_reused_again = make_ep("Show/Season 1/Show.S01E01.mkv", 1);
+        ep1_reused_again.reused = true;
+        let mut ep2_reused = make_ep("Show/Season 1/Show.S01E02.mkv", 2);
+        ep2_reused.reused = true;
+        inventory::stage_batch(
+            &store,
+            "scan-3",
+            "shows",
+            &inventory::InventoryBatch {
+                scan_id: media_contracts::ids::ScanId::new("scan-3"),
+                sequence: 1,
+                files: vec![
+                    ep1_reused_again,
+                    ep2_reused,
+                    make_ep("Show/Season 1/Show.S01E03.mkv", 3),
+                ],
+                errors: Vec::new(),
+                warnings: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+        inventory::publish_staged_scan(&store, "scan-3", "shows", &root, true)
+            .await
+            .unwrap();
+        let (series_added, ep_cached): (i64, i64) = crate::database::query_as(
+            "SELECT added_at, episode_count_cached FROM inventory_works WHERE library_id='shows' AND kind='series'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert!(
+            series_added > 1000,
+            "adding an episode to an ongoing season must advance the parent series added_at (got {series_added})"
+        );
+        assert_eq!(ep_cached, 3);
         store.close().await;
     }
 }

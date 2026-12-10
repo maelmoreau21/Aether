@@ -1,10 +1,17 @@
 //! One outbound transport boundary. No redirects; DNS results are checked before use.
-use std::{io, net::IpAddr, time::Duration};
+use std::{io, net::IpAddr, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::TcpStream,
 };
-use tokio_native_tls::{TlsConnector, native_tls};
+use tokio_rustls::{
+    TlsConnector,
+    rustls::{
+        self, ClientConfig, RootCertStore,
+        crypto::aws_lc_rs::{self, kx_group},
+        pki_types::{CertificateDer, ServerName, pem::PemObject},
+    },
+};
 
 pub trait Connection: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Connection for T {}
@@ -53,7 +60,81 @@ fn permitted(ip: IpAddr, host: &str, port: u16, tls: bool) -> bool {
     exact && (tls || std::env::var("MEDIA_INTERNAL_TRUSTED_HTTP").as_deref() == Ok("true"))
 }
 
+/// TLS client settings for every internal link (Node -> Core).
+///
+/// One crypto provider, aws-lc-rs, with the hybrid post-quantum group
+/// X25519MLKEM768 (FIPS 203) offered first: a peer that supports it negotiates
+/// it, and a classical-only peer still completes the handshake over X25519.
+/// Roots are the system store plus, when given, every certificate of the PEM in
+/// `extra_ca_pem` (the operator's `MEDIA_INTERNAL_CA_FILE`). TLS 1.2 and 1.3 only.
+pub fn client_config(extra_ca_pem: Option<&[u8]>) -> io::Result<Arc<ClientConfig>> {
+    let mut roots = RootCertStore::empty();
+    // An unreadable system store leaves only the operator CA, as with OpenSSL before.
+    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+    if let Some(pem) = extra_ca_pem {
+        let mut added = 0usize;
+        for cert in CertificateDer::pem_slice_iter(pem) {
+            roots
+                .add(cert.map_err(io::Error::other)?)
+                .map_err(io::Error::other)?;
+            added += 1;
+        }
+        if added == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "internal CA file holds no PEM certificate",
+            ));
+        }
+    }
+    let mut provider = aws_lc_rs::default_provider();
+    provider.kx_groups = vec![
+        kx_group::X25519MLKEM768,
+        kx_group::X25519,
+        kx_group::SECP256R1,
+        kx_group::SECP384R1,
+    ];
+    let config = ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
+        .map_err(io::Error::other)?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(Arc::new(config))
+}
+
+/// Built once per process: the system store and the CA file are read at the first
+/// HTTPS connection, so a renewed CA file needs a Node restart.
+async fn default_client_config() -> io::Result<Arc<ClientConfig>> {
+    static CONFIG: tokio::sync::OnceCell<Arc<ClientConfig>> = tokio::sync::OnceCell::const_new();
+    CONFIG
+        .get_or_try_init(|| async {
+            let pem = match std::env::var("MEDIA_INTERNAL_CA_FILE") {
+                Ok(path) if !path.trim().is_empty() => Some(tokio::fs::read(path.trim()).await?),
+                _ => None,
+            };
+            client_config(pem.as_deref())
+        })
+        .await
+        .cloned()
+}
+
 pub async fn connect(raw: &str) -> io::Result<Box<dyn Connection>> {
+    let tls = if validate_url(raw)?.scheme() == "https" {
+        Some(default_client_config().await?)
+    } else {
+        None
+    };
+    connect_inner(raw, tls).await
+}
+
+/// [`connect`] with explicit TLS settings from [`client_config`], for tests and tools.
+pub async fn connect_with(raw: &str, tls: Arc<ClientConfig>) -> io::Result<Box<dyn Connection>> {
+    connect_inner(raw, Some(tls)).await
+}
+
+async fn connect_inner(
+    raw: &str,
+    tls: Option<Arc<ClientConfig>>,
+) -> io::Result<Box<dyn Connection>> {
     let u = validate_url(raw)?;
     let host = u
         .host_str()
@@ -79,21 +160,10 @@ pub async fn connect(raw: &str) -> io::Result<Box<dyn Connection>> {
         if u.scheme() == "http" {
             return Ok(Box::new(tcp) as Box<dyn Connection>);
         }
-        let mut builder = native_tls::TlsConnector::builder();
-        builder.min_protocol_version(Some(native_tls::Protocol::Tlsv12));
-        if let Ok(path) = std::env::var("MEDIA_INTERNAL_CA_FILE") {
-            let pem = tokio::fs::read(path).await?;
-            builder.add_root_certificate(
-                native_tls::Certificate::from_pem(&pem).map_err(io::Error::other)?,
-            );
-        }
-        let connector = TlsConnector::from(builder.build().map_err(io::Error::other)?);
-        Ok(Box::new(
-            connector
-                .connect(host, tcp)
-                .await
-                .map_err(io::Error::other)?,
-        ) as Box<dyn Connection>)
+        let tls = tls.ok_or_else(|| io::Error::other("missing TLS settings"))?;
+        let name = ServerName::try_from(host.to_owned())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+        Ok(Box::new(TlsConnector::from(tls).connect(name, tcp).await?) as Box<dyn Connection>)
     })
     .await
     .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "internal connection timeout"))?

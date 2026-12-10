@@ -42,7 +42,7 @@ Le projet privilégie la **lecture directe** et n'impose aucun transcodage vidé
 | **Suivi** | Reprise de lecture, progression par utilisateur, éléments vus/non vus et « Continuer à regarder » |
 | **Administration** | Comptes, groupes, droits par bibliothèque, clés API limitées au catalogue, tâches et scans planifiés |
 | **Authentification** | Comptes locaux et connexion OpenID Connect (OIDC), notamment avec Authentik |
-| **Stockage** | SQLite par défaut, PostgreSQL 18 externe en option pour un Core unique |
+| **Stockage** | SQLite par défaut, PostgreSQL 19 externe en option pour un Core unique |
 | **Sauvegardes** | Sauvegardes administratives planifiables, chiffrées et authentifiées (clé obligatoire, voir le [guide de mise à niveau](docs/UPGRADE_1.0.md)), restauration hors ligne |
 | **Distribution** | Mode autonome avec SQLite (recommandé en v1.0) ou mode distribué Core + Media Nodes en statut **expérimental / bêta (*ready for testing*)** |
 
@@ -52,7 +52,7 @@ Le projet privilégie la **lecture directe** et n'impose aucun transcodage vidé
 
 - **Backend :** Rust (édition 2024), Axum, Tokio, SQLx.
 - **Frontend :** Svelte 5, SvelteKit, TypeScript, Vite ; application compilée et servie par le Core.
-- **Base de données :** SQLite (mode WAL) ou PostgreSQL 18 externe.
+- **Base de données :** SQLite (mode WAL) ou PostgreSQL 19 externe.
 - **Médias :** `ffprobe` pour l'inspection des fichiers ; stratégie de lecture directe et de flux autorisés.
 - **Déploiement :** Docker / Docker Compose, avec images Linux multi-architecture `amd64` et `arm64` (Raspberry Pi, NAS ARM).
 
@@ -67,9 +67,9 @@ Il couvre le premier administrateur, le démarrage et l’installation des exten
 - Un dossier de films ou de séries accessible en lecture par le conteneur.
 - Pour l'accès depuis un autre appareil : un **reverse proxy HTTPS** (Traefik, Caddy, Nginx ou Synology DSM).
 
-### 1. Déploiement ultra-simple en 30 secondes (`compose.yaml`)
+### 1. Déploiement ultra-simple en 30 secondes (`compose.standalone.yaml`)
 
-Pour 95 % des utilisateurs (un seul conteneur, base SQLite intégrée, zéro configuration distribuée), utilisez le fichier standard [`compose.yaml`](compose.yaml) :
+Pour 95 % des utilisateurs (un seul conteneur, base SQLite intégrée, zéro configuration distribuée), utilisez le fichier minimal [`compose.standalone.yaml`](compose.standalone.yaml) :
 
 ```yaml
 services:
@@ -92,10 +92,10 @@ volumes:
 Lancez ensuite :
 
 ```bash
-docker compose -f compose.yaml up -d
+docker compose -f compose.standalone.yaml up -d
 ```
 
-> Pour construire depuis les sources ou personnaliser les limites matérielles (Synology DSM, cache de préparation), utilisez `docker-compose.yml` (`cp .env.example .env && docker compose up -d --build`). Les fichiers `compose.distributed.yaml`, `compose.multi-machine.example.yaml` et `compose.postgres-multimachine.example.yaml` sont réservés aux déploiements multi-machines avancés.
+> Pour construire depuis les sources ou personnaliser les limites matérielles (Synology DSM, cache de préparation), utilisez `docker-compose.yml`, le fichier pris par défaut par `docker compose` dans ce dossier (`cp .env.example .env && docker compose up -d --build`) ; il ajoute aussi le volume de sauvegardes. Les fichiers `compose.distributed.yaml`, `compose.multi-machine.example.yaml` et `compose.postgres-multimachine.example.yaml` sont réservés aux déploiements multi-machines avancés.
 
 ### 2. Assistant de premier démarrage (`/setup`)
 
@@ -219,7 +219,7 @@ L'**index thématique complet** de la documentation (démarrer, architecture, m�
 | Installation Docker | [Guide Docker](docs/DEPLOYMENT_DOCKER.md) |
 | NAS Synology et distribution | [Guide Synology](docs/DEPLOYMENT_SYNOLOGY.md) |
 | Multi-Node et architecture | [Architecture](ARCHITECTURE.md) |
-| PostgreSQL 18 | [Configuration PostgreSQL](docs/POSTGRESQL.md) |
+| PostgreSQL 19 | [Configuration PostgreSQL](docs/POSTGRESQL.md) |
 | Authentification SSO | [OIDC](docs/OIDC.md) |
 | Formats et limites des médias | [Formats médias](docs/MEDIA_FORMATS.md) · [Compatibilité de lecture](docs/STREAMING_COMPATIBILITY.md) |
 | Administration et sauvegardes | [Console](docs/ADMIN_CONSOLE.md) · [Sauvegardes](docs/ADMIN_BACKUPS.md) |

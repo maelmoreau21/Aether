@@ -1,7 +1,7 @@
 //! Direct capabilities, live playback authorization and streamed Core relay responses.
 use super::NodesState;
 use super::channel::{
-    ACTIVE_CHANNELS, PENDING_STREAMS, RelayStreamResponse, register_pending_stream,
+    ACTIVE_CHANNELS, PENDING_STREAMS, RelayStreamResponse, register_pending_stream_for_node,
 };
 use super::registry::{MediaNodeRecord, NodeRuntimeRegistry, refresh_node_in_registry};
 use super::transport::{signed_core_response, validate_public_url, verify_signed_node_call};
@@ -218,7 +218,12 @@ pub async fn relay_from_remote_node(
             .map(str::to_owned);
         let stream_id = format!("str-{}", uuid::Uuid::new_v4().simple());
         let (tx, rx) = tokio::sync::oneshot::channel::<RelayStreamResponse>();
-        if !register_pending_stream(&mut *PENDING_STREAMS.lock().await, stream_id.clone(), tx) {
+        if !register_pending_stream_for_node(
+            &mut *PENDING_STREAMS.lock().await,
+            stream_id.clone(),
+            rec.id.clone(),
+            tx,
+        ) {
             return error(StatusCode::SERVICE_UNAVAILABLE, "node_relay_busy");
         }
 
@@ -242,6 +247,7 @@ pub async fn relay_from_remote_node(
                     command_id: format!("cmd-{}", uuid::Uuid::new_v4().simple()),
                     command_type: NodeCommandType::StreamRelay,
                     expires_at: None,
+                    epoch: None,
                     payload: serde_json::to_value(StreamRelayRequest {
                         head: request.method() == Method::HEAD,
                         stream_id: stream_id.clone(),
@@ -288,6 +294,7 @@ pub async fn relay_from_remote_node(
                         header::CONTENT_RANGE,
                         header::ACCEPT_RANGES,
                         header::CACHE_CONTROL,
+                        header::ETAG,
                         axum::http::HeaderName::from_static("x-media-preparation-error"),
                     ] {
                         if let Some(val) = stream_res.headers.get(&header_name) {
@@ -527,6 +534,7 @@ pub async fn relay_from_remote_node(
         header::CONTENT_RANGE,
         header::ACCEPT_RANGES,
         header::CACHE_CONTROL,
+        header::ETAG,
         axum::http::HeaderName::from_static("x-media-preparation-error"),
     ] {
         if let Some(val) = parts.headers.get(&header_name) {

@@ -79,9 +79,9 @@ Le serveur conserve les contrôles de confidentialité et ne change pas les
 permissions des dossiers montés. Un mode trop ouvert est désormais indiqué
 explicitement dans la console et dans les journaux.
 
-## Clients PostgreSQL 18
+## Clients PostgreSQL 19
 
-Les images Core et autonome installent uniquement `postgresql-client-18`, pas
+Les images Core et autonome installent uniquement `postgresql-client-19`, pas
 de serveur PostgreSQL. L'installation utilise le dépôt PGDG pour Debian Bookworm
 et une clé limitée à ce dépôt avec `signed-by`. La procédure de référence est
 la [documentation officielle PostgreSQL pour Debian](https://www.postgresql.org/download/linux/debian/).

@@ -142,7 +142,7 @@ fenêtres demandées sur tout le scénario, **5 004 087 octets** préparés, au 
 d'une copie vidéo de 336 Mio. Annulation pendant un fetch retardé reçu par le
 serveur : nettoyage navigateur **2,1 ms**, aucun élément audio résiduel, fermeture
 HTTP amont observée dans cet essai. Ce sont des observations ponctuelles, pas
-une borne garantie. [Rapport Docker/Nginx](evidence/2026-10-22/nas-preparation/docker-proxy-long.json).
+une borne garantie. Rapport Docker/Nginx (`docs/evidence/2026-10-22/nas-preparation/docker-proxy-long.json`).
 
 Les tests observent un vrai signal PCM FR/EN distinct, des images décodées,
 FR/EN/FR répété sans rechargement vidéo, le passage d'une frontière de fenêtres,

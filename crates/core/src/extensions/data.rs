@@ -163,7 +163,7 @@ impl Row {
                 .map_err(|_| Error::Corrupt)?
                 .len()
                 > 32 * 1024
-            || format!("{:x}", Sha256::digest(self.value.as_bytes())) != self.sha256
+            || hex::encode(Sha256::digest(self.value.as_bytes())) != self.sha256
             || !matches!(self.durability.as_str(), "cache" | "durable")
         {
             return Err(Error::Corrupt);
@@ -496,7 +496,7 @@ async fn execute_inner(
                 return Err(Error::Quota);
             }
             let version = uuid::Uuid::new_v4().to_string();
-            let hash = format!("{:x}", Sha256::digest(value.as_bytes()));
+            let hash = hex::encode(Sha256::digest(value.as_bytes()));
             query("INSERT INTO extension_data(extension_id,scope,scope_id,key,value,version,expires_at,durability,value_bytes,sha256) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(extension_id,scope,scope_id,key) DO UPDATE \
                     SET value=excluded.value,version=excluded.version,expires_at=excluded.expires_at,durability=excluded.durability,value_bytes=excluded.value_bytes,sha256=excluded.sha256")
  .bind(&c.extension_id).bind(scope).bind(&id).bind(&key).bind(&value).bind(&version).bind(expires_at).bind(&durability).bind(bytes).bind(hash).execute(&mut *tx).await?;

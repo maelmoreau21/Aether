@@ -4,17 +4,37 @@
   import { resolve } from '$app/paths';
   import { session } from '../auth/session';
   import { history, loadHistory, markWatched } from './watch-state';
-  import { isResumable } from '../player/progress';
+  import { isResumable, type Progress } from '../player/progress';
   import { serverPresentation } from '../config/presentation';
   import Icon from '../ui/Icon.svelte';
   import type { Work } from './api';
   import { selectArtwork } from './artwork-selection';
   import { imagePreviewUrl } from './image-url';
   import { t } from '../i18n';
+  import { quickPlay } from './quick-play';
   let { works = [] }: { works?: Work[] } = $props();
-  // landscape.jpg is the 16:9 artwork made for resume cards; backdrop and thumb are fallbacks.
-  function thumbnail(id: string, seriesId?: string) { const work=works.find(work=>work.id===(seriesId || id)); const artwork=selectArtwork(work, $session); return imagePreviewUrl(artwork.landscape || artwork.backdrop || artwork.thumb,640); }
+  // Prefer episode still for episodes, then 16:9 landscape/backdrop/thumb, server-provided imageUrl, or poster.
+  function thumbnail(item: Progress) {
+    const work = works.find(work => work.id === (item.seriesId || item.workId));
+    const artwork = selectArtwork(work, $session);
+    return imagePreviewUrl(
+      (item.kind === 'episode' ? item.thumbUrl : null) ||
+        artwork.landscape ||
+        artwork.backdrop ||
+        artwork.thumb ||
+        item.imageUrl ||
+        artwork.poster,
+      640
+    );
+  }
   let failedImages = $state<string[]>([]);
+  // The centred play badge resumes playback in place; the rest of the card opens the title's page.
+  const play = quickPlay();
+  function resume(event: MouseEvent, item: Progress) {
+    if (!play || !(event.target instanceof Element) || !event.target.closest('.play-btn-circle')) return;
+    event.preventDefault();
+    void play({ id: item.workId } as Work, item.position);
+  }
 
   let error = $state('');
   let track = $state<HTMLDivElement>();
@@ -131,12 +151,13 @@
       onscroll={updateScrollState}
     >
       {#each continuing as item (item.workId)}
-        {@const image = thumbnail(item.workId,item.seriesId)}
+        {@const image = thumbnail(item)}
         <div class="continue-item">
         <a
           class="continue-card"
           href={resolve(`${item.kind === 'episode' ? 'series/' : 'films/'}?work=${encodeURIComponent(item.seriesId ?? item.workId)}`)}
           aria-label={$t('catalog_resume', { title: item.title })}
+          onclick={event => resume(event, item)}
         >
           <div class="card-thumb">
             {#if image && !failedImages.includes(image)}<img class="resume-image" src={image} alt="" width="640" height="360" loading="lazy" decoding="async" use:fitArtwork onerror={() => failedImages = [...failedImages, image]} />{/if}
@@ -279,6 +300,8 @@
   }
 
   .continue-card:hover .thumb-overlay, .continue-card:focus-visible .thumb-overlay { opacity: 1; }
+  /* Touch screens have no hover: keep the play badge visible so tapping it is a deliberate choice. */
+  @media (hover: none) { .thumb-overlay { opacity: 1; background: transparent; } }
 
   .play-btn-circle {
     display: grid;
@@ -288,7 +311,10 @@
     border-radius: 18px;
     background: var(--on-media);
     color: #0b0e18;
+    cursor: pointer;
+    transition: transform var(--t-fast) var(--ease);
   }
+  .play-btn-circle:hover { transform: scale(1.08); }
 
   .card-progress-track {
     position: absolute;

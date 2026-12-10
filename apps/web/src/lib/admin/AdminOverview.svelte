@@ -5,6 +5,7 @@
   import type { CoreHealth, AdminNode, Library, Scan } from './types';
   import type { Work } from '../catalog/api';
   import { selectArtwork } from '../catalog/artwork-selection';
+  import { imagePreviewUrl } from '../catalog/image-url';
   import { session } from '../auth/session';
   import { clusterEnabled } from '../config/presentation';
   import ClientIcon from '../ui/ClientIcon.svelte';
@@ -42,10 +43,25 @@
   const ordered=$derived([...sessions].sort((a,b)=>Number(!!b.playbackId)-Number(!!a.playbackId)||b.lastSeenAt-a.lastSeenAt));
   async function refresh(){if(!active||loading)return;loading=true;try{sessions=(await adminRequest<{sessions:Activity[]}>('/api/v1/admin/activity')).sessions;activityError='';updated=$fmt.time(new Date());for(const item of sessions)if(item.workId)void loadArt(item);}catch{activityError=$t('activity_unavailable_try_again');sessions=[];}finally{loading=false;}}
   const keyOf=(item:Activity)=>item.workId?`${item.workId}:${item.seriesId??''}`:'';
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  const workCache = new Map<string, Promise<Work | null>>();
+  function fetchWork(id: string): Promise<Work | null> {
+    let entry = workCache.get(id);
+    if (!entry) {
+      entry = adminRequest<Work>(`/api/v1/catalog/${encodeURIComponent(id)}?episodeLimit=1`).catch(() => {
+        workCache.delete(id);
+        return null;
+      });
+      workCache.set(id, entry);
+    }
+    return entry;
+  }
   async function images(id:string|null|undefined,kinds:string[]):Promise<{urls:string[];logo:string|null}>{
     if(!id)return{urls:[],logo:null};
-    try{const chosen=selectArtwork(await adminRequest<Work>(`/api/v1/catalog/${encodeURIComponent(id)}?episodeLimit=1`),$session);return{urls:kinds.map(kind=>chosen[kind]).filter((url):url is string=>!!url),logo:chosen.logo??null};}
-    catch{return{urls:[],logo:null};}
+    const work = await fetchWork(id);
+    if (!work) return { urls: [], logo: null };
+    const chosen = selectArtwork(work, $session);
+    return { urls: kinds.map(kind => chosen[kind]).filter((url): url is string => !!url), logo: chosen.logo ?? null };
   }
   async function loadArt(item:Activity){
     const key=keyOf(item);
@@ -59,17 +75,12 @@
   const heading=(item:Activity)=>item.seriesTitle?`${item.seriesTitle}`:item.title??'Œuvre indisponible';
   const episodeLine=(item:Activity)=>item.seriesTitle?`${item.seasonNumber!=null&&item.episodeNumber!=null?`S${item.seasonNumber} · É${item.episodeNumber} — `:''}${item.title??''}`:'';
   $effect(()=>{if(active)untrack(()=>void refresh());});
-  onMount(()=>{const timer=setInterval(()=>void refresh(),10000);return()=>clearInterval(timer);});
+  onMount(()=>{const timer=setInterval(()=>{if(document.visibilityState!=='visible')return;void refresh();},10000);return()=>clearInterval(timer);});
   const percent=(item:Activity)=>item.duration?Math.min(100,Math.max(0,((item.position??0)/item.duration)*100)):0;
   const ago=(seconds:number)=>{const delta=Math.max(0,Math.floor(Date.now()/1000-seconds));return delta<60?$t('sched_ago_now'):`il y a ${Math.floor(delta/60)} min`;};
 </script>
 
-<section id="overview" aria-labelledby="overview-heading" class="overview">
-  <header class="page-head">
-    <div><h2 id="overview-heading">{$t('admin_nav_overview')}</h2><p>{$t('the_essentials_of_your_server')}</p></div>
-    <button class="ghost" disabled={loading} onclick={()=>void refresh()}>{$t('refresh')}</button>
-  </header>
-
+<section id="overview" aria-label={$t('admin_nav_overview')} class="overview">
   <div class="stats">
     <a class="stat stat-link" href="#server-section">
       <span class="stat-icon" class:ok={coreHealth?.status==='ok'} class:warn={coreHealth && coreHealth.status!=='ok'}><Icon name="server" size={18} /></span>
@@ -113,7 +124,13 @@
           <span class="count-pill" class:active={playing.length > 0}>{playing.length}</span>
         {/if}
       </div>
-      {#if updated&&!activityError}<small>{$t('updated_at', { updated })}</small>{/if}
+      <div class="block-actions">
+        {#if updated&&!activityError}<small>{$t('updated_at', { updated })}</small>{/if}
+        <button type="button" class="refresh-btn" disabled={loading} onclick={()=>void refresh()} aria-label={$t('refresh')}>
+          <Icon name="refresh" size={14} />
+          <span>{$t('refresh')}</span>
+        </button>
+      </div>
     </div>
     {#if activityError}<p class="empty" role="alert">{activityError}</p>
     {:else if sessions.length}
@@ -124,7 +141,7 @@
           {@const bg=background(item)}
           <li class="session" class:watching={!!item.playbackId}>
             <div class="session-media">
-              {#if bg}<img class="backdrop" src={bg} alt="" onerror={()=>nextBackground(item)} />{/if}
+              {#if bg}<img class="backdrop" src={imagePreviewUrl(bg, 640)} alt="" loading="lazy" decoding="async" onerror={()=>nextBackground(item)} />{/if}
               <div class="scrim"></div>
               <div class="client">
                 <span class="client-icon"><ClientIcon kind={client.kind} size={26} /></span>
@@ -133,7 +150,7 @@
               {#if item.playbackId}
                 <div class="now">
                   <div class="title-block">
-                    {#if art?.logo}<img class="logo" src={art.logo} alt={heading(item)} />{:else}<strong class="title">{heading(item)}</strong>{/if}
+                    {#if art?.logo}<img class="logo" src={imagePreviewUrl(art.logo, 640)} alt={heading(item)} loading="lazy" decoding="async" onerror={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }} />{:else}<strong class="title">{heading(item)}</strong>{/if}
                     {#if episodeLine(item)}<span class="episode">{episodeLine(item)}</span>{/if}
                     {#if item.year}<span>{item.year}</span>{/if}
                   </div>
@@ -182,20 +199,31 @@
     {:else}<p class="empty">{loading?'Chargement…':$t('no_recently_active_users')}</p>{/if}
   </section>
 
-  <section class="block technical" aria-labelledby="technical-heading">
-    <div class="block-head"><h3 id="technical-heading">{$t('technical_information')}</h3></div>
-    <div class="tech-grid">
-      <div class="tech"><Icon name="server" size={20} /><div><small>{$t('server_version')}</small><strong>{coreHealth?.version??$t('not_reported')}</strong></div></div>
-      <div class="tech"><Icon name="shield" size={20} /><div><small>{$t('mode')}</small><strong>{coreHealth?.mode??$t('not_communicated')}</strong></div></div>
-      <div class="tech"><Icon name="tv" size={20} /><div><small>{$t('nodes')}</small><strong>{nodesError?'Indisponible':nodes.length?$t('connected_out_of', { connected, count: nodes.length }):$t('admin_no_nodes')}</strong></div></div>
+  <section class="tech-strip" aria-labelledby="technical-heading">
+    <div class="tech-row">
+      <h3 id="technical-heading" class="tech-title">{$t('technical_information')}</h3>
+      <dl class="tech-items">
+        <div class="tech-item">
+          <dt><Icon name="server" size={14} /><span>{$t('server_version')}</span></dt>
+          <dd>{coreHealth?.version??$t('not_reported')}</dd>
+        </div>
+        <div class="tech-item">
+          <dt><Icon name="shield" size={14} /><span>{$t('mode')}</span></dt>
+          <dd>{coreHealth?.mode??$t('not_communicated')}</dd>
+        </div>
+        <div class="tech-item">
+          <dt><Icon name="tv" size={14} /><span>{$t('nodes')}</span></dt>
+          <dd>{nodesError?'Indisponible':nodes.length?$t('connected_out_of', { connected, count: nodes.length }):$t('admin_no_nodes')}</dd>
+        </div>
+      </dl>
     </div>
     {#if nodes.length}
-      <ul class="node-list">
+      <ul class="node-chips">
         {#each nodes as node (node.id)}
-          <li>
+          <li class="node-chip">
             <span class="dot" class:ok={node.status==='connected'} class:warn={node.status==='disconnected'}></span>
             <strong>{node.name}</strong>
-            <span class="pill">{node.kind==='local'?'Local':'Distant'}</span>
+            <span class="node-kind">{node.kind==='local'?'Local':'Distant'}</span>
             <span class="node-version">{node.version||$t('admin_version_not_reported')}</span>
           </li>
         {/each}
@@ -205,14 +233,11 @@
 </section>
 
 <style>
-  .overview { display: grid; gap: 24px; min-width: 0; font-family: var(--font); color: var(--tx); }
-  .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; }
-  h2 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; }
-  .page-head p { margin: 4px 0 0; font-size: 14px; color: var(--mu); }
+  .overview { display: grid; gap: 16px; min-width: 0; font-family: var(--font); color: var(--tx); }
   h3 { margin: 0; font-size: 16px; font-weight: 600; }
   small { font-size: 12px; color: var(--mu); }
-  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
-  .stat { display: flex; align-items: center; gap: 14px; min-width: 0; padding: 16px 18px; background: var(--pn); border: 1px solid var(--line); border-radius: var(--r-md); color: inherit; text-decoration: none; transition: background-color var(--t-fast) ease, border-color var(--t-fast) ease; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+  .stat { display: flex; align-items: center; gap: 14px; min-width: 0; padding: 14px 16px; background: var(--pn); border: 1px solid var(--line); border-radius: var(--r-md); color: inherit; text-decoration: none; transition: background-color var(--t-fast) ease, border-color var(--t-fast) ease; }
   .stat-link:hover { background: var(--pn-2); border-color: var(--line-2); }
   .stat-link:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
   .stat-icon { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: var(--r-sm); background: var(--pn-2); color: var(--mu); }
@@ -223,17 +248,19 @@
   .stat strong { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
   .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--line-2); }
   .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); }
-  .callout { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 18px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--warn-soft); font-size: 14px; }
+  .callout { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--warn-soft); font-size: 14px; }
   .callout a { color: var(--ac); font-weight: 600; text-decoration: none; }
-  .block { padding: 20px; background: var(--pn); border: 1px solid var(--line); border-radius: var(--r-md); min-width: 0; }
+  .block { padding: 18px 20px; background: var(--pn); border: 1px solid var(--line); border-radius: var(--r-md); min-width: 0; }
   .block-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
   .block-title-row { display: inline-flex; align-items: center; gap: 8px; }
+  .block-actions { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .count-pill { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 22px; padding: 0 8px; border-radius: var(--r-pill); background: var(--pn-2); color: var(--mu); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
   .count-pill.active { background: var(--ac-soft); color: var(--ac); }
   .empty { margin: 0; font-size: 14px; color: var(--mu); } .empty[role='alert'] { color: var(--err); }
-  .ghost { min-height: 38px; padding: 8px 16px; background: transparent; color: var(--tx); border: 1px solid var(--line-2); border-radius: var(--r-md); font: inherit; font-size: 13px; cursor: pointer; }
-  .ghost:hover { background: var(--pn-2); } .ghost:disabled { opacity: 0.5; cursor: not-allowed; }
-  .ghost:focus-visible, .callout a:focus-visible { outline: 2px solid var(--ac); outline-offset: 3px; }
+  .refresh-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 12px; background: transparent; color: var(--tx); border: 1px solid var(--line-2); border-radius: var(--r-sm); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; transition: background-color var(--t-fast) ease, border-color var(--t-fast) ease; }
+  .refresh-btn:hover:not(:disabled) { background: var(--pn-2); border-color: var(--line-2); }
+  .refresh-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .refresh-btn:focus-visible, .callout a:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
 
   /* Session cards: image of what is playing, client, title, progress and user. */
   .session-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 14px; }
@@ -270,16 +297,18 @@
   .session-btn:disabled { opacity: 0.45; cursor: not-allowed; }
   .session-btn:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
 
-  /* Technical information: always visible. */
-  .tech-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
-  .tech { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--pn-2); color: var(--mu); }
-  .tech div { display: grid; gap: 2px; min-width: 0; }
-  .tech strong { color: var(--tx); font-size: 14px; overflow-wrap: anywhere; }
-  .node-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 2px; }
-  .node-list li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 4px; border-top: 1px solid var(--line); font-size: 13px; }
-  .node-list li:first-child { border-top: 0; }
-  .node-list strong { font-size: 14px; }
-  .pill { padding: 2px 8px; border-radius: var(--r-pill); background: var(--pn-2); color: var(--mu); font-size: 11px; font-weight: 700; }
-  .node-version { margin-left: auto; color: var(--mu); font-variant-numeric: tabular-nums; }
-  @media (max-width: 520px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .node-version { margin-left: 0; width: 100%; } }
+  /* Compact technical status strip. */
+  .tech-strip { display: grid; gap: 10px; padding: 12px 16px; background: var(--pn); border: 1px solid var(--line); border-radius: var(--r-md); min-width: 0; }
+  .tech-row { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; }
+  .tech-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--mu); }
+  .tech-items { display: flex; align-items: center; gap: 8px 20px; flex-wrap: wrap; margin: 0; }
+  .tech-item { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+  .tech-item dt { display: inline-flex; align-items: center; gap: 5px; color: var(--mu); }
+  .tech-item dd { margin: 0; font-weight: 600; color: var(--tx); font-variant-numeric: tabular-nums; }
+  .node-chips { list-style: none; margin: 0; padding: 10px 0 0; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .node-chip { display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px; border-radius: var(--r-pill); background: var(--pn-2); border: 1px solid var(--line); font-size: 12px; }
+  .node-chip strong { font-size: 12px; font-weight: 600; }
+  .node-kind { color: var(--mu); }
+  .node-version { color: var(--mu); font-variant-numeric: tabular-nums; }
+  @media (max-width: 520px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

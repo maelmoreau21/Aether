@@ -67,6 +67,9 @@ pub(crate) async fn dispatch(
             eprintln!("automation task could not persist failure: {failure}");
         }
         task_engine::WAKE.notify_one();
+        if !link.operation.starts_with("intro.") {
+            crate::extensions::ARTWORK_WAKE.notify_one();
+        }
     }));
     Ok(true)
 }

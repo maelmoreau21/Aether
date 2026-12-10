@@ -257,6 +257,14 @@ async fn pair_node(
         )
             .into_response();
     }
+    // A new pairing may be with another installation: its channel epochs restart.
+    if let Err(err) = state.channel_epoch.reset().await {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": err.to_string() })),
+        )
+            .into_response();
+    }
 
     let roots = state
         .config
@@ -338,6 +346,8 @@ async fn node_heartbeat(
         resource_pressure,
         indexed_assets,
         timestamp: unix_now(),
+        command_acks: false,
+        acked_command_ids: Vec::new(),
     };
     let secret = identity.shared_secret.unwrap_or_default();
     signed_json_response(
@@ -479,16 +489,7 @@ async fn inventory_sync(
                 .into_response();
         }
     };
-    let mut validated_root = None;
-    for allowed in &state.config.allowed_roots {
-        if let Ok(valid) =
-            crate::validate_library_root(Path::new(&sync.root_snapshot), allowed).await
-        {
-            validated_root = Some(valid);
-            break;
-        }
-    }
-    if validated_root.is_none() {
+    if !validate_inventory_sync_roots(&sync, &state.config.allowed_roots).await {
         return (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({ "error": "invalid_library_root" })),
@@ -509,6 +510,48 @@ async fn inventory_sync(
         StatusCode::OK,
         &serde_json::json!({ "status": "synced" }),
     )
+}
+
+pub(super) async fn validate_inventory_sync_roots(
+    sync: &LibraryInventorySync,
+    allowed_roots: &[std::path::PathBuf],
+) -> bool {
+    let mut validated = std::collections::HashSet::new();
+    let check_root = |root: &str| {
+        let root_owned = root.to_owned();
+        async move {
+            for allowed in allowed_roots {
+                if crate::validate_library_root(Path::new(&root_owned), allowed)
+                    .await
+                    .is_ok()
+                {
+                    return true;
+                }
+            }
+            false
+        }
+    };
+    if !check_root(&sync.root_snapshot).await {
+        return false;
+    }
+    validated.insert(sync.root_snapshot.as_str());
+    for asset in &sync.assets {
+        if !validated.contains(asset.root_snapshot.as_str()) {
+            if !check_root(&asset.root_snapshot).await {
+                return false;
+            }
+            validated.insert(asset.root_snapshot.as_str());
+        }
+    }
+    for image in &sync.images {
+        if !validated.contains(image.root_snapshot.as_str()) {
+            if !check_root(&image.root_snapshot).await {
+                return false;
+            }
+            validated.insert(image.root_snapshot.as_str());
+        }
+    }
+    true
 }
 
 /// Self-enroll this Node with Core using a single-use enrollment token.
@@ -634,5 +677,7 @@ pub async fn enroll_with_core(
     }
 
     state.persist_identity().await?;
+    // A new enrollment may be with another installation: its channel epochs restart.
+    state.channel_epoch.reset().await?;
     Ok(())
 }

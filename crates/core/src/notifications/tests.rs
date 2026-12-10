@@ -148,7 +148,7 @@ async fn application_events_are_opt_in_owned_revocable_and_imports_are_silent() 
             },
             publisher_id: "test".into(),
             wasm: STANDARD.encode(&wasm),
-            sha256: format!("{:x}", Sha256::digest(&wasm)),
+            sha256: hex::encode(Sha256::digest(&wasm)),
             signature: String::new(),
         };
         package.signature = STANDARD.encode(key.sign(&package.signing_bytes().unwrap()).as_ref());

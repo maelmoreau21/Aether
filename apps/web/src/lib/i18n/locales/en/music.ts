@@ -24,6 +24,8 @@ export const music: Readonly<Record<keyof typeof source, string>> = {
   close_the_music_panel: 'Close the music panel',
   music_panel: 'Music panel',
   remove_from_the_queue: 'Remove {title} from the queue',
+  move_up_in_queue: 'Move {title} up in the queue',
+  move_down_in_queue: 'Move {title} down in the queue',
   loading_lyrics: 'Loading lyrics…',
   no_lyrics_available_add_a_lrc: 'No lyrics available. Add a .lrc or .txt file with the same name as the track, then run the scan again.',
   playback_options: 'Playback options',
@@ -41,6 +43,4 @@ export const music: Readonly<Record<keyof typeof source, string>> = {
   play_the_music: 'Play the music',
   pause_the_music: 'Pause the music',
   up_next_label: 'Up next',
-  no_album_on_page: 'No album is set on this page. Find these tracks under Tracks.',
-  no_artist_on_page: 'No artist is set on this page. Find these tracks under Tracks.',
 };

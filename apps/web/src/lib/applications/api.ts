@@ -12,7 +12,21 @@ export const defaultFeatures: Readonly<Features> = Object.freeze({ requests: fal
 export const features = writable<Features>({ ...defaultFeatures });
 let pending: Promise<Features> | undefined;
 let loadedAt = 0;
-onSessionGenerationChange(() => { features.set({ ...defaultFeatures }); pending = undefined; loadedAt = 0; });
+let cachedDestinations: DestinationServer[] | undefined;
+let pendingDestinations: Promise<DestinationServer[]> | undefined;
+let cachedPolicy: MyPolicy | undefined;
+let pendingPolicy: Promise<MyPolicy> | undefined;
+const discoverCache = new Map<string, { at: number; data: { results: SearchResult[]; errors: { error: string }[]; restricted?: boolean } }>();
+onSessionGenerationChange(() => {
+  features.set({ ...defaultFeatures });
+  pending = undefined;
+  loadedAt = 0;
+  cachedDestinations = undefined;
+  pendingDestinations = undefined;
+  cachedPolicy = undefined;
+  pendingPolicy = undefined;
+  discoverCache.clear();
+});
 
 const errors: Readonly<Record<string, string>> = translatedLabels({
   extension_disabled: 'err_extension_unavailable', extension_unavailable: 'err_extension_unavailable', feature_unavailable: 'err_extension_unavailable',
@@ -40,6 +54,7 @@ const errors: Readonly<Record<string, string>> = translatedLabels({
   remote_unavailable: 'err_remote_unavailable', connection_unavailable: 'err_connection_unavailable', not_found: 'err_not_found',
   invalid_reject_reason: 'err_invalid_reject_reason', empty_selection: 'err_empty_selection', invalid_request_selection: 'err_empty_selection', invalid_priority: 'err_invalid_priority',
   request_permission_denied: 'err_request_permission', request_period_quota_exceeded: 'err_request_period_quota',
+  request_advanced_permission_denied: 'err_request_advanced_permission',
   invalid_request_policy: 'err_invalid_policy', policy_target_is_profile: 'err_policy_profile', group_not_found: 'err_not_found', user_not_found: 'err_not_found',
   invalid_quality_profile: 'err_invalid_quality_profile'
 });
@@ -90,11 +105,46 @@ export interface SearchResult {
   canRequest?: boolean; autoApprove?: boolean;
 }
 export interface QualityProfile { id: number; name: string }
+export interface ArrTag { id: number; label: string }
+export interface RootFolderOption { id?: number | null; path: string; accessible?: boolean; freeSpace?: number | null }
+export interface ServerSystemStatus { appName?: string | null; version?: string | null; instanceName?: string | null }
+export interface ServerOptions {
+  rootFolders: RootFolderOption[];
+  qualityProfiles: QualityProfile[];
+  metadataProfiles: QualityProfile[];
+  languageProfiles?: QualityProfile[];
+  tags?: ArrTag[];
+}
+export interface ServerTestResult {
+  ok: boolean;
+  version?: string | null;
+  appName?: string | null;
+  instanceName?: string | null;
+  system?: ServerSystemStatus;
+  options?: ServerOptions;
+}
+export interface ServerSettings {
+  externalUrl?: string | null;
+  tags: number[];
+  availableTags: ArrTag[];
+  searchOnAdd: boolean;
+  minimumAvailability: 'announced' | 'inCinemas' | 'released' | 'preDB';
+  seriesType: 'standard' | 'daily' | 'anime';
+  seasonFolder: boolean;
+  languageProfileId?: number | null;
+  animeQualityProfileId?: number | null;
+  animeRootFolder?: string | null;
+  animeLanguageProfileId?: number | null;
+  animeTags: number[];
+  monitorNewItems: 'none' | 'all' | 'new';
+  lastStatus?: ServerSystemStatus | null;
+}
 export interface RequestSelection { seasons?: number[]; episodes?: { season: number; episode: number }[]; albumIds?: string[]; monitorFuture?: boolean; serverId?: string; qualityProfileId?: number }
 export interface RequestEvent { status?: string; action?: string; createdAt: number; message?: string; code?: string | null; actorLabel?: string | null }
 export interface DownloadProgress { percent: number; totalBytes: number; remainingBytes: number; status: string; timeleft?: string | null; items: number }
 export interface MediaRequest extends SearchResult { id: string; status: string; createdAt: number; updatedAt?: number; userId?: string; own?: boolean; workId?: string | null; error?: string; errorCode?: string | null; selection?: RequestSelection; progress?: DownloadProgress | null; events?: RequestEvent[]; authorLabel?: string | null; sourceStatus?: string | null }
-export interface RemoteServer { id: string; name: string; kind: 'radarr' | 'sonarr' | 'lidarr'; baseUrl: string; hasApiKey?: boolean; libraryId: string; rootFolder: string; qualityProfileId: number; qualityProfiles?: QualityProfile[]; metadataProfileId?: number; isDefault: boolean; enabled: boolean }
+export interface RemoteServer { id: string; name: string; kind: 'radarr' | 'sonarr' | 'lidarr'; baseUrl: string; hasApiKey?: boolean; libraryId: string; libraryName?: string; rootFolder: string; qualityProfileId: number; qualityProfiles?: QualityProfile[]; metadataProfileId?: number; settings?: ServerSettings; isDefault: boolean; enabled: boolean }
+export interface DestinationServer { id: string; name: string; kind: 'radarr' | 'sonarr' | 'lidarr'; libraryId: string; libraryName?: string; isDefault?: boolean; qualityProfileId: number; qualityProfiles?: QualityProfile[] }
 export interface ReportContext { engine?: string; errorCode?: string; audioTrackId?: string; subtitleTrackId?: string }
 export interface ReportInput { category: string; description: string; workId?: string; trackId?: string; assetId?: string; positionSeconds?: number; endSeconds?: number; context?: ReportContext }
 export interface ReportSubject { kind: string; title: string; year?: number | null; artist?: string; album?: string; workId?: string; trackId?: string; image?: string }
@@ -196,10 +246,10 @@ export function reportPayload(input: ReportInput): ReportInput {
 }
 
 export interface QuotaRule { limit: number; days: number }
-export interface ClassRule { allow?: boolean; autoApprove?: boolean; quota?: QuotaRule }
+export interface ClassRule { allow?: boolean; autoApprove?: boolean; advanced?: boolean; quota?: QuotaRule }
 export interface PolicyRule { film?: ClassRule; series?: ClassRule; music?: ClassRule }
 export interface EffectiveQuota { limit: number; days: number; used: number; remaining: number; resetsAt?: number | null }
-export interface EffectiveClassPolicy { allow: boolean; autoApprove: boolean; destination?: boolean; quota: EffectiveQuota | null }
+export interface EffectiveClassPolicy { allow: boolean; autoApprove: boolean; advanced?: boolean; configured?: boolean; destination?: boolean; quota: EffectiveQuota | null }
 export interface MyPolicy {
   administrator: boolean;
   pending: number;
@@ -219,14 +269,44 @@ export function posterUrl(poster: { src: string; path: string } | null | undefin
 
 /** Combined discovery search across configured servers with rights and library annotations. */
 export async function discoverRequests(q: string, signal?: AbortSignal): Promise<{ results: SearchResult[]; errors: { error: string }[]; restricted?: boolean }> {
-  return applicationRequest<{ results: SearchResult[]; errors: { error: string }[]; restricted?: boolean }>(
-    `/api/v1/requests/discover?q=${encodeURIComponent(q.trim())}`,
+  const trimmed = q.trim();
+  const hit = discoverCache.get(trimmed);
+  if (hit && Date.now() - hit.at < 30_000) return hit.data;
+  const data = await applicationRequest<{ results: SearchResult[]; errors: { error: string }[]; restricted?: boolean }>(
+    `/api/v1/requests/discover?q=${encodeURIComponent(trimmed)}`,
     { signal }
   );
+  if (discoverCache.size >= 32) {
+    const oldest = discoverCache.keys().next().value;
+    if (oldest !== undefined) discoverCache.delete(oldest);
+  }
+  discoverCache.set(trimmed, { at: Date.now(), data });
+  return data;
 }
 
-export async function loadMyPolicy(): Promise<MyPolicy> {
-  return applicationRequest<MyPolicy>('/api/v1/requests/policy');
+export async function loadDestinations(signal?: AbortSignal, force = false): Promise<DestinationServer[]> {
+  if (!force && cachedDestinations) return cachedDestinations;
+  if (!force && pendingDestinations) return pendingDestinations;
+  const generation = getSessionGeneration();
+  const task = applicationRequest<{ servers: DestinationServer[] }>('/api/v1/requests/destinations', { signal }).then(d => {
+    const servers = d.servers ?? [];
+    if (generation === getSessionGeneration()) cachedDestinations = servers;
+    return servers;
+  });
+  pendingDestinations = task;
+  try { return await task; } finally { if (pendingDestinations === task) pendingDestinations = undefined; }
+}
+
+export async function loadMyPolicy(signal?: AbortSignal, force = false): Promise<MyPolicy> {
+  if (!force && cachedPolicy) return cachedPolicy;
+  if (!force && pendingPolicy) return pendingPolicy;
+  const generation = getSessionGeneration();
+  const task = applicationRequest<MyPolicy>('/api/v1/requests/policy', { signal }).then(policy => {
+    if (generation === getSessionGeneration()) cachedPolicy = policy;
+    return policy;
+  });
+  pendingPolicy = task;
+  try { return await task; } finally { if (pendingPolicy === task) pendingPolicy = undefined; }
 }
 export async function loadPolicyOverview(): Promise<PolicyOverview> {
   return applicationRequest<PolicyOverview>('/api/v1/admin/acquisition/policies');

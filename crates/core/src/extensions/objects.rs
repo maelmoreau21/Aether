@@ -28,7 +28,7 @@ fn database(_: sqlx::Error) -> ObjectError {
     error("storage_failed")
 }
 fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 #[derive(sqlx::FromRow)]
@@ -240,7 +240,7 @@ async fn execute_inner(
                 offset += bytes.len() as i64;
                 hash.update(bytes);
             }
-            if format!("{:x}", hash.finalize()) != row.sha256 {
+            if hex::encode(hash.finalize()) != row.sha256 {
                 return Err(error("object_corrupt"));
             }
             query("UPDATE extension_objects SET complete=1 WHERE id=?")

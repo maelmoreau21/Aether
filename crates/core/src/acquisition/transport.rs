@@ -41,6 +41,36 @@ fn allowed_ip(ip: IpAddr) -> bool {
     }
 }
 
+/// Loopback, private, carrier-grade NAT or unique-local: the networks a Docker or LAN service lives on.
+fn local_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, ..] = ip.octets();
+            ip.is_loopback() || ip.is_private() || (a == 100 && (64..128).contains(&b))
+        }
+        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+            Some(v4) => local_ip(IpAddr::V4(v4)),
+            None => ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00,
+        },
+    }
+}
+
+/// Updating Radarr/Sonarr/Lidarr recreates its container, which often gets a new address on the
+/// same network. The pin therefore follows a move inside the address class saved by the
+/// administrator (local stays local, public stays public), so a public name can never be
+/// rebound towards the LAN, while an update no longer silently breaks every request.
+fn follows_pin(pinned: &[IpAddr], resolved: &[IpAddr]) -> bool {
+    if resolved.iter().all(|ip| pinned.contains(ip)) {
+        return true;
+    }
+    let Some(first) = pinned.first() else {
+        return false;
+    };
+    let class = local_ip(*first);
+    pinned.iter().all(|ip| local_ip(*ip) == class)
+        && resolved.iter().all(|ip| local_ip(*ip) == class)
+}
+
 fn base(value: &str) -> Result<url::Url, Error> {
     let mut url = url::Url::parse(value)
         .map_err(|_| err(StatusCode::UNPROCESSABLE_ENTITY, "invalid_connection_url"))?;
@@ -118,7 +148,7 @@ pub async fn request(
     }
     let url = base(&connection.base_url)?;
     let ips = addresses(&url).await?;
-    if ips.iter().any(|ip| !connection.allowed_ips.contains(ip)) {
+    if !follows_pin(&connection.allowed_ips, &ips) {
         return Err(err(StatusCode::FORBIDDEN, "connection_address_changed"));
     }
     let host = url
@@ -199,34 +229,11 @@ const IMAGE_HOSTS: [&str; 3] = ["image.tmdb.org", "artworks.thetvdb.com", "thetv
 static IMAGE_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(32);
 
 /// Unlike an administrator-configured connection, a public host must never resolve to a
-/// private, loopback or link-local address (DNS rebinding towards the local network).
+/// private, loopback or link-local address (DNS rebinding towards the local network). Shares
+/// the global-unicast allowlist of the other outbound fetches, which also refuses the IPv6
+/// forms that embed an IPv4 address (NAT64, 6to4, Teredo).
 fn public_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => {
-            let [a, b, ..] = ip.octets();
-            !(ip.is_private()
-                || ip.is_loopback()
-                || ip.is_link_local()
-                || ip.is_unspecified()
-                || ip.is_broadcast()
-                || ip.is_multicast()
-                || ip.is_documentation()
-                || a == 0
-                || a >= 240
-                || (a == 100 && (64..128).contains(&b)))
-        }
-        IpAddr::V6(ip) => {
-            if let Some(v4) = ip.to_ipv4_mapped() {
-                return public_ip(IpAddr::V4(v4));
-            }
-            let first = ip.segments()[0];
-            !(ip.is_unspecified()
-                || ip.is_loopback()
-                || ip.is_multicast()
-                || (first & 0xfe00) == 0xfc00
-                || (first & 0xffc0) == 0xfe80)
-        }
-    }
+    crate::extensions::repositories::public_ip(ip)
 }
 
 /// One small poster from a fixed artwork host: HTTPS only, resolved address pinned and public,
@@ -477,8 +484,16 @@ mod tests {
             "fd00::1",
             "fe80::1",
             "::ffff:192.168.1.4",
+            // IPv6 forms carrying a private IPv4 address: NAT64, 6to4, IPv4-compatible.
+            "64:ff9b::a00:5",
+            "2002:c0a8:104::1",
+            "::7f00:1",
         ] {
             assert!(!public_ip(ip.parse().unwrap()), "{ip}");
+            assert!(
+                crate::extensions::runtime::is_forbidden_ip(ip.parse().unwrap()),
+                "{ip}"
+            );
         }
         for ip in ["8.8.8.8", "104.18.20.1", "2606:4700::1"] {
             assert!(public_ip(ip.parse().unwrap()), "{ip}");
@@ -517,6 +532,25 @@ mod tests {
         ] {
             assert!(base(url).is_err());
         }
+    }
+    #[test]
+    fn pin_follows_a_redeployed_container_but_never_changes_address_class() {
+        let ips =
+            |list: &[&str]| -> Vec<IpAddr> { list.iter().map(|s| s.parse().unwrap()).collect() };
+        // Radarr updated: Docker gave the container a new bridge address.
+        assert!(follows_pin(&ips(&["172.18.0.5"]), &ips(&["172.18.0.9"])));
+        assert!(follows_pin(&ips(&["192.168.1.10"]), &ips(&["10.0.0.4"])));
+        assert!(follows_pin(&ips(&["203.0.113.7"]), &ips(&["198.51.100.2"])));
+        // A public name rebound towards the LAN, or the reverse, stays refused.
+        assert!(!follows_pin(&ips(&["203.0.113.7"]), &ips(&["192.168.1.4"])));
+        assert!(!follows_pin(&ips(&["203.0.113.7"]), &ips(&["127.0.0.1"])));
+        assert!(!follows_pin(&ips(&["172.18.0.5"]), &ips(&["203.0.113.7"])));
+        assert!(!follows_pin(
+            &ips(&["172.18.0.5"]),
+            &ips(&["172.18.0.6", "203.0.113.7"])
+        ));
+        // No saved pin: nothing to follow.
+        assert!(!follows_pin(&[], &ips(&["172.18.0.5"])));
     }
     #[tokio::test]
     async fn broker_pins_destination_and_never_follows_redirects() {

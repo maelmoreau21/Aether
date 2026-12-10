@@ -151,7 +151,7 @@ L'endpoint interne `/api/v1/health` est volontairement placé en amont du middle
 |---|---|---|
 | `MEDIA_PORT` | `3000` | Port d'écoute interne du serveur HTTP |
 | `MEDIA_BIND_ADDR` | `0.0.0.0` | Adresse IP d'écoute à l'intérieur du conteneur |
-| `MEDIA_TRUSTED_PROXIES` | boucle locale + plages privées (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`, `fe80::/10`) | Proxys dont `X-Forwarded-For`/`X-Real-IP` sont crus pour les limites de connexion (adresses ou CIDR séparés par des virgules, `none` pour n'en croire aucun). Un pair hors liste est identifié par son adresse TCP ; la chaîne est lue depuis la droite. Si le port du Core est exposé directement via un proxy Docker qui masque l'adresse source, indiquez seulement l'adresse de votre reverse proxy |
+| `MEDIA_TRUSTED_PROXIES` | boucle locale + réseaux Docker (`127/8`, `::1`, `172.16/12`) | Proxys dont `X-Forwarded-For`/`X-Real-IP`/`X-Forwarded-Proto` sont crus (adresses ou CIDR séparés par des virgules, `none` pour n'en croire aucun). Un pair hors liste est identifié par son adresse TCP ; la chaîne est lue depuis la droite. Les plages du réseau local (`10/8`, `192.168/16`, `fc00::/7`, `fe80::/10`) ne sont plus crues par défaut : un navigateur du LAN pouvait y choisir l'adresse sous laquelle ses tentatives de connexion étaient comptées. Un reverse proxy sur une autre machine du LAN ou dans Kubernetes/Podman (`10.x`) doit être indiqué ici ; sinon tous les clients apparaissent avec son adresse et un avertissement est écrit une fois dans le journal du serveur |
 | `MEDIA_PUBLIC_URL` | `http://127.0.0.1:3000` | Origine publique canonique (`https://...` pour LAN/Internet, ou `http://` uniquement sur loopback `127.0.0.1`/`localhost`/`[::1]`) |
 | `MEDIA_DB_PATH` | `/data/core.sqlite3` | Chemin du fichier SQLite dans le volume persistant |
 | `MEDIA_SQLITE_BUSY_TIMEOUT_SECS` | `15` | Délai d'attente max sur verrou d'écriture SQLite avant erreur BUSY (45s+ recommandé sur 10k+ médias) |
@@ -162,8 +162,9 @@ L'endpoint interne `/api/v1/health` est volontairement placé en amont du middle
 | `MEDIA_TRANSCODE_MAX_SESSIONS` | `2` | Transcodages simultanés (1 à 16) ; au-delà, `transcode_capacity_reached` |
 | `MEDIA_DLNA_API_KEY` | absente | Active le serveur DLNA/UPnP pour les vieilles TV et consoles : une clé d'API `catalog:read` (Administration › Clés d'API). Le réseau voit exactement ce que la clé peut lire ; la révoquer coupe le DLNA immédiatement |
 | `MEDIA_DLNA_NAME` | `Aether` | Nom affiché par les TV pour le serveur DLNA |
+| `MEDIA_SHUTDOWN_DRAIN_SECONDS` | `0` | Secondes (0 à 120) pendant lesquelles le Core continue de servir après le signal d'arrêt en répondant 503 sur `/internal/v1/ready`, pour qu'un répartiteur de charge le retire avant la fermeture du port (voir § 7). Garder `stop_grace_period` supérieur à cette durée |
 
-**DLNA/UPnP.** Les TV découvrent le serveur par SSDP (UDP 1900, multicast `239.255.255.250`) : le conteneur doit être en `network_mode: host` (le multicast ne traverse pas le pont Docker) et le port 1900/UDP ouvert sur le pare-feu de l'hôte. Seules les adresses privées, de bouclage et de lien local sont servies ; les fichiers sont lus en lecture directe (pas de transcodage), la TV doit donc décoder le format d'origine.
+**DLNA/UPnP.** Les TV découvrent le serveur par SSDP (UDP 1900, multicast `239.255.255.250`) : le conteneur doit être en `network_mode: host` (le multicast ne traverse pas le pont Docker) et le port 1900/UDP ouvert sur le pare-feu de l'hôte. Seules les adresses privées, de bouclage et de lien local sont servies (derrière un proxy inverse de confiance, c'est l'adresse du client transmise par le proxy qui compte, pas celle du proxy) ; les fichiers sont lus en lecture directe (pas de transcodage), la TV doit donc décoder le format d'origine.
 
 **Accélération matérielle.** VA-API : exposer le périphérique (`devices: ["/dev/dri:/dev/dri"]`) et ajouter le groupe `render` de l'hôte (`group_add`). NVIDIA : NVIDIA Container Toolkit, `runtime: nvidia` (ou `deploy.resources.reservations.devices`) et `NVIDIA_DRIVER_CAPABILITIES=compute,video,utility` ; les bibliothèques du pilote sont injectées à l'exécution, l'image n'en contient aucune. Le FFmpeg de l'image inclut x264 : ce binaire est sous GPL, compatible avec l'AGPLv3 du projet (`/usr/share/media-probe/LICENSE`).
 
@@ -246,6 +247,30 @@ docker compose down
 - Les tâches de scan en cours sont annulées proprement.
 - Les connexions SQLite sont vidées et le journal WAL est synchronisé.
 - Au redémarrage (`docker compose up -d`), les scans interrompus sont automatiquement marqués en état `error` avec le libellé `"Scan interrompu par un redémarrage"` et l'inventaire existant est intégralement préservé.
+
+### Sondes de vie et de disponibilité (répartiteur de charge)
+
+- `GET /api/v1/health` et `GET /internal/v1/health` sont des sondes de **vie** : 200 tant que le
+  processus répond. C'est ce qu'utilise le `HEALTHCHECK` Docker ; ne pas s'en servir pour router.
+- `GET /internal/v1/ready` est la sonde de **disponibilité** destinée à un répartiteur de charge
+  (HAProxy, Traefik, nginx…). Elle répond `200 {"ready":true,"mode":…}` seulement si la base
+  répond à `SELECT 1` en moins de 2 s et si le processus n'est pas en cours d'arrêt ; sinon
+  `503 {"ready":false,"mode":…,"reason":"database"|"draining"}`. Elle ne demande pas
+  d'authentification et n'expose aucun détail d'erreur.
+- **Drainage** : dès le signal d'arrêt (`SIGINT`, envoyé par `tini`), la sonde passe à 503
+  (`draining`) pendant que les requêtes en cours se terminent, et le Core ne réclame plus de
+  nouvelle tâche (celles en cours continuent). Avec
+  `MEDIA_SHUTDOWN_DRAIN_SECONDS`, le Core attend ce délai avant de fermer son port, ce qui laisse
+  au répartiteur le temps d'observer le 503 (choisir un délai supérieur à l'intervalle de sonde
+  multiplié par le seuil d'échec) ; `stop_grace_period` doit couvrir ce délai plus l'arrêt des
+  tâches. À l'arrêt propre, le Core retire aussi sa ligne de `core_instances` : les autres Core
+  partageant la même base PostgreSQL reprennent ses tâches locales sans attendre l'expiration de
+  son battement (45 s).
+
+> Plusieurs Core derrière un même répartiteur sur une base PostgreSQL commune restent
+> **expérimentaux** et ne sont pas prêts pour la production (voir `docs/MULTI_CORE_ROADMAP.md`) ;
+> un second Core sur SQLite n'est pas pris en charge. La sonde de disponibilité est aussi utile avec
+> un seul Core, par exemple pour un basculement actif/passif ou une mise à jour progressive.
 
 ### Sauvegarde et restauration fiables (SQLite WAL & Docker)
 
@@ -384,7 +409,7 @@ Mesures réelles enregistrées lors de la validation automatisée de bout en bou
 
 | Métrique | Valeur mesurée | Note |
 |---|---|---|
-| **Taille du contenu de l'image** | **213 Mo** | Image optimisée multi-stage Debian bookworm-slim avec `ffprobe` et `tini` |
+| **Taille du contenu de l'image** | **213 Mo** | Image optimisée multi-stage Debian trixie-slim avec `ffprobe` et `tini` |
 | **Empreinte disque des couches** | 790 Mo | Couches d'image décompressées sur l'hôte Docker |
 | **Délai de démarrage vers `healthy`** | **6,34 secondes** | Migrations SQLite automatiques, initialisation du pool et première sonde HTTP réussie |
 | **Mémoire RSS du conteneur au repos (idle)** | **2,88 Mo** | Empreinte mémoire minimale après démarrage complet et service HTTP actif |

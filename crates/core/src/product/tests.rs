@@ -764,6 +764,118 @@ async fn music_scan_metadata_stable_identity_and_range() {
         cover_res.headers().get("content-type").unwrap(),
         "image/jpeg"
     );
+    let albums = value(
+        request(
+            &app,
+            "/api/v1/music/albums",
+            "GET",
+            &cookie,
+            "",
+            Value::Null,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(albums["total"], 1);
+    assert_eq!(albums["items"][0]["albumArtist"], "Un artiste");
+    assert_eq!(albums["items"][0]["trackCount"], 1);
+    assert_eq!(
+        albums["items"][0]["coverUrl"],
+        format!("/api/v1/music/tracks/{id}/cover")
+    );
+    let artists = value(
+        request(
+            &app,
+            "/api/v1/music/artists",
+            "GET",
+            &cookie,
+            "",
+            Value::Null,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(artists["total"], 1);
+    assert_eq!(artists["items"][0]["artist"], "Un artiste");
+    assert_eq!(artists["items"][0]["albumCount"], 1);
+    assert_eq!(artists["items"][0]["trackCount"], 1);
+    let filtered_by_album = value(
+        request(
+            &app,
+            "/api/v1/music?artist=Un%20artiste&album=Un%20album",
+            "GET",
+            &cookie,
+            "",
+            Value::Null,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(filtered_by_album["total"], 1);
+    assert!(filtered_by_album["items"][0]["discNumber"].is_null());
+
+    // Embedded cover art submitted as base64 is deduplicated into AssetStore and served via /cover.
+    use base64::Engine as _;
+    let embedded_track = media_node::music::MusicTrack {
+        relative_path: "embedded.opus".into(),
+        size: 100,
+        modified_ns: "12345".into(),
+        title: "Embedded Cover Song".into(),
+        artist: "Embedded Artist".into(),
+        album: "Embedded Album".into(),
+        album_artist: "Embedded Artist".into(),
+        track_number: Some(1),
+        disc_number: Some(2),
+        duration: Some(42.0),
+        codec: "opus".into(),
+        mime: "audio/ogg".into(),
+        lyrics: String::new(),
+        cover_path: None,
+        cover_size: None,
+        cover_modified_ns: None,
+        cover_mime: None,
+        cover_bytes_b64: Some(base64::engine::general_purpose::STANDARD.encode(&jpg)),
+    };
+    crate::music::publish_track(
+        &store,
+        "music",
+        &root.to_string_lossy(),
+        "manual-scan",
+        embedded_track,
+    )
+    .await
+    .unwrap();
+    let embedded_list = value(
+        request(
+            &app,
+            "/api/v1/music?album=Embedded%20Album",
+            "GET",
+            &cookie,
+            "",
+            Value::Null,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(embedded_list["total"], 1);
+    assert_eq!(embedded_list["items"][0]["discNumber"], 2);
+    let embedded_id = embedded_list["items"][0]["id"].as_str().unwrap();
+    let embedded_cover = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/music/tracks/{embedded_id}/cover"))
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(embedded_cover.status(), StatusCode::OK);
+    assert_eq!(
+        embedded_cover.headers().get("content-type").unwrap(),
+        "image/jpeg"
+    );
 
     std::fs::remove_file(root.join("track.opus")).unwrap();
     crate::music::scan(&store, "music", &root, &cancel)
@@ -799,7 +911,7 @@ async fn granular_parental_tags_schedules_downloads_and_library_images() {
             .await
             .unwrap();
         query("INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at,expires_at) VALUES(?,?,unixepoch(),unixepoch(),unixepoch()+3600)")
-            .bind(format!("{:x}",Sha256::digest(token.as_bytes()))).bind(id).execute(&store.pool).await.unwrap();
+            .bind(hex::encode(Sha256::digest(token.as_bytes()))).bind(id).execute(&store.pool).await.unwrap();
     }
     let root_string = root.to_string_lossy().to_string();
     query("INSERT INTO libraries(id,name,kind,node_id,root,enabled) VALUES('films','Films','films','local',?,1)").bind(&root_string).execute(&store.pool).await.unwrap();
@@ -832,10 +944,9 @@ async fn granular_parental_tags_schedules_downloads_and_library_images() {
     let a = format!("aether_session={}", "a".repeat(64));
     let b_token = "b".repeat(64);
     let b = format!("aether_session={b_token}");
-    let csrf = format!(
-        "{:x}",
-        Sha256::digest(format!("csrf:{}", "a".repeat(64)).as_bytes())
-    );
+    let csrf = hex::encode(Sha256::digest(
+        format!("csrf:{}", "a".repeat(64)).as_bytes(),
+    ));
     let app = crate::secure_app(
         crate::node::Inventory::local(root.clone()).await.unwrap(),
         3000,

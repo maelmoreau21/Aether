@@ -35,13 +35,14 @@
   import { moveFocus } from '../tv/navigation';
   import StreamStatistics from './StreamStatistics.svelte';
   import NextEpisodeCard from './NextEpisodeCard.svelte';
-  let { catalogue, createPlayer, nextTitle, nextLabel = '', nextImage = '', onNext }: {
+  let { catalogue, createPlayer, nextTitle, nextLabel = '', nextImage = '', onNext, onClose }: {
     catalogue: Media[]; createPlayer: PlayerFactory; nextTitle?: string;
     /** « Saison 1 · Épisode 3 » de l'épisode suivant. */
     nextLabel?: string;
     /** Vignette de l'épisode suivant (ou image de la série en repli). */
     nextImage?: string;
     onNext?: () => void;
+    onClose?: () => void;
   } = $props();
   let autoplayNext = $state(false);
   let skipBackSeconds = $state(10);
@@ -646,10 +647,12 @@
     restoreNavigation();
     void leavingFullscreen.then(() => requestAnimationFrame(restoreNavigation));
     busy = false; error = ''; paused = true;
+    onClose?.();
   }
   export function changeMedia(media: Media, requireOpen = false) {
     if (!opened) { if (!requireOpen) open(media); return; }
     if (!engine || busy) return;
+    generation++;
     collector?.stop(); collector = undefined; collectorWork = '';
     manualAudio = undefined; manualSubtitle = undefined; manualForeignSubtitle = undefined;
     triedMediaIds.clear();
@@ -811,6 +814,7 @@
   }
   function selectSource(id: string) {
     if (!engine || busy || id === active?.id) return;
+    generation++;
     const media = catalogue.find(media => media.id === id);
     if (media) { const restore = engine.state(); engine.pause(); void prepare(media, restore); }
   }

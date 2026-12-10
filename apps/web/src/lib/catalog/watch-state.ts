@@ -1,9 +1,13 @@
-import { writable } from 'svelte/store';
+import { derived, writable } from 'svelte/store';
 import { getSessionGeneration, onSessionGenerationChange } from '../auth/session';
 import { type Progress, writeProgress, readProgress } from '../player/progress';
 
 import { tr } from '../i18n';
 export const history = writable<Progress[]>([]);
+export const historyByWorkId = derived(
+  history,
+  ($history) => new Map<string, Progress>($history.map((item) => [item.workId, item]))
+);
 let pending: Promise<void> | undefined;
 let loaded = 0;
 onSessionGenerationChange(() => { history.set([]); pending = undefined; loaded = 0; });

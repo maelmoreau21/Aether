@@ -291,7 +291,11 @@ pub async fn apply_missing_metadata(
                             if let Some(r) = ep.get("runtimeMinutes").and_then(Value::as_u64) {
                                 ep_meta.insert("runtime".into(), json!(r));
                             }
-                            if let Some(st) = ep.get("stillUrl").and_then(Value::as_str) {
+                            if let Some(st) = ep
+                                .get("stillUrl")
+                                .and_then(Value::as_str)
+                                .filter(|s| s.starts_with("https://"))
+                            {
                                 ep_meta.insert("still_url".into(), json!(st));
                                 ep_meta.insert("thumb_url".into(), json!(st));
                             }
@@ -317,15 +321,14 @@ pub async fn apply_missing_metadata(
                 .await?;
         }
 
-        let (has_poster, has_backdrop): (i64, i64) = query_as(
-            "SELECT CAST((SELECT COUNT(*) FROM work_image_entries WHERE work_id=? AND kind='poster') + (SELECT COUNT(*) FROM work_posters WHERE work_id=?) AS INTEGER), CAST((SELECT COUNT(*) FROM work_image_entries WHERE work_id=? AND kind='backdrop') AS INTEGER)"
+        let has_poster: i64 = query_scalar(
+            "SELECT CAST((SELECT COUNT(*) FROM work_image_entries WHERE work_id=? AND kind='poster') + (SELECT COUNT(*) FROM work_posters WHERE work_id=?) AS INTEGER)",
         )
-        .bind(&work)
         .bind(&work)
         .bind(&work)
         .fetch_one(&mut **tx)
         .await
-        .unwrap_or((0, 0));
+        .unwrap_or(0);
 
         let images_allowed = crate::library_options::LibraryOptions::provider_priority(
             &options.image_providers,
@@ -363,78 +366,36 @@ pub async fn apply_missing_metadata(
             None
         };
 
-        let backdrop_url = if has_backdrop == 0 && options.fetch_backdrop && images_allowed {
-            proposal
-                .get("backdropUrl")
-                .or_else(|| proposal.get("backdrop_url"))
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .or_else(|| {
-                    proposal
-                        .get("backdrops")
-                        .and_then(Value::as_array)
-                        .and_then(|arr| arr.first())
-                        .and_then(|p| p.get("url").and_then(Value::as_str))
-                        .map(str::to_string)
-                })
-                .or_else(|| {
-                    proposal
-                        .get("images")
-                        .and_then(Value::as_array)
-                        .and_then(|arr| {
-                            arr.iter().find(|img| {
-                                img.get("imageType").and_then(Value::as_str) == Some("backdrop")
-                            })
-                        })
-                        .and_then(|p| p.get("url").and_then(Value::as_str))
-                        .map(str::to_string)
-                })
-        } else {
-            None
-        };
-
-        // The background image filler completes the other kinds (logo, banner…) or the
-        // multi-image pool of this newly identified work on its next pass.
+        // Fast-integration pass: fetch only the primary poster during identification so
+        // every new work appears quickly; backdrops, episode stills, extra kinds (logo,
+        // banner…) and multi-image pools are filled right after by the artwork pass.
         crate::extensions::request_artwork_check();
-        if (poster_url.is_some() || backdrop_url.is_some())
+        if let Some(url) = poster_url
             && let Some(store) = crate::identity::active_store()
         {
             let ext_id = extension.to_string();
             let work_id = work.clone();
             tokio::spawn(async move {
-                if let Some(url) = poster_url {
-                    let _ = crate::extensions::adapters::import_image_direct(
-                        &store,
-                        &ext_id,
-                        crate::extensions::adapters::ImportImage {
-                            work_id: work_id.clone(),
-                            url,
-                            kind: "poster".into(),
-                            language: None,
-                            append: false,
-                            apply_collection_policy: false,
-                        },
-                    )
-                    .await;
-                }
-                if let Some(url) = backdrop_url {
-                    let _ = crate::extensions::adapters::import_image_direct(
-                        &store,
-                        &ext_id,
-                        crate::extensions::adapters::ImportImage {
-                            work_id: work_id.clone(),
-                            url,
-                            kind: "backdrop".into(),
-                            language: None,
-                            append: false,
-                            apply_collection_policy: false,
-                        },
-                    )
-                    .await;
-                }
+                let _ = crate::extensions::adapters::import_image_direct(
+                    &store,
+                    &ext_id,
+                    crate::extensions::adapters::ImportImage {
+                        work_id,
+                        url,
+                        kind: "poster".into(),
+                        language: None,
+                        append: false,
+                        apply_collection_policy: false,
+                    },
+                )
+                .await;
             });
         }
     }
+    // No shared generation bump here: this runs once per result, also inside the long scan and
+    // publication transactions (editorial refresh), which bump once just before their commit.
+    // Holding the generation row from the first result to the end of such a transaction would
+    // block every other catalogue writer. The drain path bumps once per task result.
     Ok(())
 }
 

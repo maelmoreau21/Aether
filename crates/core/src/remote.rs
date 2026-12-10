@@ -113,7 +113,7 @@ async fn upgrade(
     match state.auth.authenticate(&headers).await {
         Ok(identity) => ws
             .max_message_size(MAX_MESSAGE_BYTES)
-            .on_upgrade(move |socket| session(socket, state, identity.user.id))
+            .on_upgrade(move |socket| session(socket, state, identity.user.id, identity.token_hash))
             .into_response(),
         Err(status) => crate::error(status, "authentication_required"),
     }
@@ -164,7 +164,7 @@ struct Hello {
     kind_of_message: String,
 }
 
-async fn session(socket: WebSocket, state: RemoteState, user: String) {
+async fn session(socket: WebSocket, state: RemoteState, user: String, token_hash: String) {
     let (mut sink, mut stream) = socket.split();
     // The device introduces itself first; anything else closes the socket.
     let hello = match tokio::time::timeout(HELLO_TIMEOUT, stream.next()).await {
@@ -221,7 +221,22 @@ async fn session(socket: WebSocket, state: RemoteState, user: String) {
 
     let mut window = tokio::time::Instant::now();
     let mut commands = 0u32;
-    while let Some(Ok(message)) = stream.next().await {
+    // A revoked session (sign-out, password change, disabled account) closes the socket.
+    let mut recheck = tokio::time::interval(crate::auth::LIVE_SESSION_RECHECK);
+    recheck.tick().await;
+    loop {
+        let message = tokio::select! {
+            message = stream.next() => match message {
+                Some(Ok(message)) => message,
+                _ => break,
+            },
+            _ = recheck.tick() => {
+                if state.auth.session_still_valid(&token_hash).await {
+                    continue;
+                }
+                break;
+            }
+        };
         let Message::Text(text) = message else {
             if matches!(message, Message::Close(_)) {
                 break;

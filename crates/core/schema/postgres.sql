@@ -2850,6 +2850,7 @@ CREATE TABLE acquisition_servers (
  base_url TEXT NOT NULL, api_key TEXT NOT NULL, allowed_ips_json TEXT NOT NULL,
  library_id TEXT NOT NULL REFERENCES libraries(id), root_folder TEXT NOT NULL, quality_profile_id BIGINT NOT NULL,
  quality_profiles_json TEXT NOT NULL DEFAULT '[]',
+ settings_json TEXT NOT NULL DEFAULT '{}',
  metadata_profile_id BIGINT, is_default BIGINT NOT NULL DEFAULT 0 CHECK(is_default IN (0,1)), enabled BIGINT NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)), generation TEXT NOT NULL
 );
 CREATE TABLE media_requests (
@@ -3258,3 +3259,63 @@ CREATE TABLE auth_challenges (
  expires_at BIGINT NOT NULL
 );
 CREATE INDEX auth_challenges_expiry ON auth_challenges(expires_at);
+-- Schema v4 (database.rs MIGRATIONS, 0004_core_instances): Core processes sharing the database
+-- (multi-Core) and the Core owning each durable lease (NULL = no owner, or taken before v4).
+CREATE TABLE core_instances (
+ id TEXT PRIMARY KEY NOT NULL,
+ started_at BIGINT NOT NULL,
+ heartbeat_at BIGINT NOT NULL,
+ hostname TEXT NOT NULL DEFAULT '',
+ version TEXT NOT NULL DEFAULT ''
+);
+ALTER TABLE durable_tasks ADD COLUMN lease_owner TEXT;
+
+-- Schema v5 (database.rs MIGRATIONS, 0005_node_channel_owner): the Core owning each Media
+-- Node's command channel (multi-Core), under a lease, with a strictly increasing epoch.
+CREATE TABLE node_channel_owner (
+ node_id TEXT PRIMARY KEY NOT NULL REFERENCES media_nodes(id) ON DELETE CASCADE,
+ core_id TEXT NOT NULL,
+ epoch BIGINT NOT NULL,
+ lease_until BIGINT NOT NULL,
+ uplink_url TEXT NOT NULL DEFAULT ''
+);
+
+-- Schema v6 (database.rs MIGRATIONS, 0006_node_commands): durable outbox of Media Node
+-- commands (multi-Core), written by any Core, delivered by the channel owner, acknowledged.
+CREATE TABLE node_commands (
+ id TEXT PRIMARY KEY NOT NULL,
+ node_id TEXT NOT NULL REFERENCES media_nodes(id) ON DELETE CASCADE,
+ command_type TEXT NOT NULL,
+ payload_json TEXT NOT NULL,
+ state TEXT NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','delivered','acked','expired','cancelled')),
+ epoch BIGINT,
+ attempts BIGINT NOT NULL DEFAULT 0,
+ idempotent BIGINT NOT NULL DEFAULT 0,
+ expires_at BIGINT NOT NULL,
+ created_at BIGINT NOT NULL,
+ seq BIGINT NOT NULL,
+ delivered_at BIGINT,
+ acked_at BIGINT,
+ origin_core TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX node_commands_pending ON node_commands(node_id, state, seq);
+CREATE INDEX node_commands_created ON node_commands(created_at);
+-- Same step v6: pending key of a two-phase Node secret rotation (NULL = none), promoted by
+-- the Node's first request signed with it.
+ALTER TABLE media_nodes ADD COLUMN pending_key_id TEXT;
+ALTER TABLE media_nodes ADD COLUMN pending_secret TEXT;
+ALTER TABLE media_nodes ADD COLUMN pending_since BIGINT;
+
+-- Schema v7 (database.rs MIGRATIONS, 0007_scan_publication_marker): scan attempt whose staged
+-- inventory the library job last published (multi-Core publication fencing).
+ALTER TABLE scan_jobs ADD COLUMN published_scan_id TEXT;
+
+-- Schema v8 (database.rs MIGRATIONS, 0008_node_health): last telemetry of each Media Node,
+-- written by the Core receiving its heartbeats while other Cores are live (multi-Core).
+CREATE TABLE node_health (
+ node_id TEXT PRIMARY KEY NOT NULL REFERENCES media_nodes(id) ON DELETE CASCADE,
+ core_id TEXT NOT NULL,
+ epoch BIGINT NOT NULL DEFAULT 0,
+ sampled_at BIGINT NOT NULL,
+ telemetry_json TEXT NOT NULL
+);

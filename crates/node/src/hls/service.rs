@@ -30,10 +30,13 @@ use http_body_util::{BodyExt, Full};
 use std::{
     collections::HashMap,
     io,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
-use tokio::{process::Command, sync::Semaphore};
+use tokio::{
+    process::Command,
+    sync::{Mutex as AsyncMutex, Semaphore},
+};
 
 /// Keyframe indexes and initialization sections kept per Node (a few KB each).
 const CACHE_ENTRIES: usize = 64;
@@ -443,12 +446,58 @@ const ENCODE_SLOT_WAIT: Duration = Duration::from_secs(20);
 /// viewer's segment fail after a quarter of a second.
 const COPY_SLOT_WAIT: Duration = Duration::from_secs(3);
 
-fn remember<T>(map: &Mutex<HashMap<String, T>>, key: String, value: T) {
-    let mut map = map.lock().unwrap_or_else(|e| e.into_inner());
-    if map.len() >= CACHE_ENTRIES && !map.contains_key(&key) {
-        map.clear();
+struct BoundedCache<T> {
+    entries: HashMap<String, (u64, T)>,
+    tick: u64,
+}
+
+impl<T> Default for BoundedCache<T> {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::new(),
+            tick: 0,
+        }
     }
-    map.insert(key, value);
+}
+
+impl<T: Clone> BoundedCache<T> {
+    fn get(&mut self, key: &str) -> Option<T> {
+        let entry = self.entries.get_mut(key)?;
+        self.tick += 1;
+        entry.0 = self.tick;
+        Some(entry.1.clone())
+    }
+
+    fn insert(&mut self, key: String, value: T) {
+        if self.entries.len() >= CACHE_ENTRIES
+            && !self.entries.contains_key(&key)
+            && let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (used, _))| *used)
+                .map(|(k, _)| k.clone())
+        {
+            self.entries.remove(&oldest);
+        }
+        self.tick += 1;
+        self.entries.insert(key, (self.tick, value));
+    }
+}
+
+fn flight_lock(
+    map: &Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
+    key: &str,
+) -> Arc<AsyncMutex<()>> {
+    let mut map = map.lock().unwrap_or_else(|e| e.into_inner());
+    if map.len() > CACHE_ENTRIES * 2 {
+        map.retain(|_, v| v.strong_count() > 0);
+    }
+    if let Some(existing) = map.get(key).and_then(Weak::upgrade) {
+        return existing;
+    }
+    let gate = Arc::new(AsyncMutex::new(()));
+    map.insert(key.to_owned(), Arc::downgrade(&gate));
+    gate
 }
 
 fn bytes_response(
@@ -471,8 +520,10 @@ fn bytes_response(
 
 pub struct HlsStreams {
     slots: Arc<Semaphore>,
-    indexes: Mutex<HashMap<String, Arc<Keyframes>>>,
-    inits: Mutex<HashMap<String, Bytes>>,
+    indexes: Mutex<BoundedCache<Arc<Keyframes>>>,
+    inits: Mutex<BoundedCache<Bytes>>,
+    index_in_flight: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
+    init_in_flight: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
 }
 impl Default for HlsStreams {
     fn default() -> Self {
@@ -480,8 +531,10 @@ impl Default for HlsStreams {
             // Packet copies are I/O bound and take a fraction of their playback
             // time: a few in parallel cover several viewers.
             slots: Arc::new(Semaphore::new(6)),
-            indexes: Mutex::new(HashMap::new()),
-            inits: Mutex::new(HashMap::new()),
+            indexes: Mutex::new(BoundedCache::default()),
+            inits: Mutex::new(BoundedCache::default()),
+            index_in_flight: Mutex::new(HashMap::new()),
+            init_in_flight: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -500,7 +553,17 @@ impl HlsStreams {
             .unwrap_or_else(|e| e.into_inner())
             .get(&key)
         {
-            return Ok(found.clone());
+            return Ok(found);
+        }
+        let gate = flight_lock(&self.index_in_flight, &key);
+        let _flight = gate.lock().await;
+        if let Some(found) = self
+            .indexes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+        {
+            return Ok(found);
         }
         let mut file = opened.try_clone_std()?;
         let read = tokio::task::spawn_blocking(move || keyframes::read(&mut file, video))
@@ -513,7 +576,10 @@ impl HlsStreams {
             | io::ErrorKind::UnexpectedEof => coded(io::ErrorKind::Unsupported, "hls_unavailable"),
             _ => error,
         })?);
-        remember(&self.indexes, key, frames.clone());
+        self.indexes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, frames.clone());
         Ok(frames)
     }
 
@@ -582,7 +648,7 @@ impl HlsStreams {
                 .body(crate::stream::empty_body())
                 .map_err(io::Error::other);
         }
-        opened.verify_unchanged_sync()?;
+        opened.verify_unchanged_sync_async().await?;
         // Checked from the playlist on, so a player drops a variant this Node cannot encode.
         let plan = match request.encode {
             Some(encode) => Some(
@@ -620,27 +686,40 @@ impl HlsStreams {
                     .inits
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .get(&key)
-                    .cloned();
+                    .get(&key);
                 let init = match cached {
                     Some(init) => init,
                     None => {
-                        let first = *cut
-                            .first()
-                            .ok_or_else(|| coded(io::ErrorKind::Unsupported, "hls_unavailable"))?;
-                        let pipe = self
-                            .spawn(
-                                opened,
-                                &request,
-                                first,
-                                cut.len() == 1,
-                                frames.hevc,
-                                encoder,
-                            )
-                            .await?;
-                        let init = initialization(pipe).await?;
-                        remember(&self.inits, key, init.clone());
-                        init
+                        let gate = flight_lock(&self.init_in_flight, &key);
+                        let _flight = gate.lock().await;
+                        if let Some(init) = self
+                            .inits
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .get(&key)
+                        {
+                            init
+                        } else {
+                            let first = *cut.first().ok_or_else(|| {
+                                coded(io::ErrorKind::Unsupported, "hls_unavailable")
+                            })?;
+                            let pipe = self
+                                .spawn(
+                                    opened,
+                                    &request,
+                                    first,
+                                    cut.len() == 1,
+                                    frames.hevc,
+                                    encoder,
+                                )
+                                .await?;
+                            let init = initialization(pipe).await?;
+                            self.inits
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .insert(key, init.clone());
+                            init
+                        }
                     }
                 };
                 bytes_response(&method, "video/mp4", SEGMENT_CACHE, init)

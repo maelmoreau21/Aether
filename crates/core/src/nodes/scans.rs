@@ -1,6 +1,6 @@
 //! Remote task/scan dispatch, fenced result ingestion and inventory synchronization.
 use super::NodesState;
-use super::channel::ACTIVE_CHANNELS;
+use super::outbox;
 use super::registry::{load_node, refresh_node_in_registry};
 use super::transport::{signed_core_response, verify_signed_node_call};
 use crate::error;
@@ -36,30 +36,22 @@ use sqlx::Row;
 use std::io;
 
 /// Every result must belong to the current physical scan and, for durable tasks,
-/// to an unexpired running attempt. Legacy scans also receive a unique fence.
+/// to an unexpired running attempt (owned by this Core when it runs locally). Legacy scans also
+/// receive a unique fence. An early refusal only: every effect re-verifies the same fence inside
+/// its own transaction (`inventory::fence`).
 pub(crate) async fn scan_run_authorized(
     store: &IdentityStore,
     library: &str,
     node: &str,
     scan: &str,
 ) -> bool {
-    let valid: i64 = crate::database::query_scalar(
-        "SELECT COUNT(*) \
-            FROM active_scan_runs r \
-            JOIN libraries l ON l.id=r.library_id \
-            JOIN media_nodes n ON n.id=l.node_id \
-            WHERE r.library_id=? AND r.node_id=? AND r.scan_id=? AND ((l.enabled=1 \
-            AND NOT EXISTS(SELECT 1 FROM library_folders own WHERE own.library_id=l.id)) \
-            OR EXISTS(SELECT 1 FROM library_folders f JOIN libraries parent \
-            ON parent.id=f.parent_id WHERE f.library_id=l.id AND f.active=1 AND parent.enabled=1)) \
-            AND l.node_id=r.node_id AND n.status!='revoked'",
-    )
-    .bind(library)
-    .bind(node)
-    .bind(scan)
-    .fetch_one(&store.pool)
-    .await
-    .unwrap_or(0);
+    let valid: i64 = crate::database::query_scalar(inventory::fence::ACTIVE_RUN_SQL)
+        .bind(library)
+        .bind(node)
+        .bind(scan)
+        .fetch_one(&store.pool)
+        .await
+        .unwrap_or(0);
     if valid != 1 {
         return false;
     }
@@ -67,8 +59,20 @@ pub(crate) async fn scan_run_authorized(
         let Ok(attempt) = attempt.parse::<i64>() else {
             return false;
         };
-        let live:i64=crate::database::query_scalar("SELECT COUNT(*) FROM durable_tasks WHERE id=? AND attempt=? AND node_id=? AND library_id=? AND status='running' AND lease_until>?")
-            .bind(id).bind(attempt).bind(node).bind(library).bind(unix_now()).fetch_one(&store.pool).await.unwrap_or(0);
+        let live: i64 = crate::database::query_scalar(
+            "SELECT COUNT(*) FROM durable_tasks WHERE id=? AND attempt=? AND node_id=? \
+                AND library_id=? AND status='running' AND lease_until>? \
+                AND (node_id<>'local' OR lease_owner IS NULL OR lease_owner=?)",
+        )
+        .bind(id)
+        .bind(attempt)
+        .bind(node)
+        .bind(library)
+        .bind(unix_now())
+        .bind(store.instance_id())
+        .fetch_one(&store.pool)
+        .await
+        .unwrap_or(0);
         return live == 1;
     }
     true
@@ -126,15 +130,27 @@ pub(crate) async fn dispatch_remote_task(
     if rec.status == "revoked" {
         return Err("Node revoked".into());
     }
-    if let Some(sender) = ACTIVE_CHANNELS.read().await.get(node).cloned() {
-        return sender
-            .try_send(NodeCommandEnvelope {
+    // Through the durable outbox when the Node polls a Core (this one or another).
+    if outbox::node_reachable(store, node).await {
+        return outbox::enqueue(
+            store,
+            node,
+            NodeCommandEnvelope {
                 command_id: format!("task-{}", request.run_id),
                 command_type: NodeCommandType::Task,
                 expires_at: None,
+                epoch: None,
                 payload: serde_json::to_value(request).map_err(|_| "Task encoding failed")?,
-            })
-            .map_err(|_| "node_busy_playback_priority".into());
+            },
+        )
+        .await
+        .map(|_| ())
+        .map_err(|error| match error {
+            outbox::EnqueueError::Full => "node_busy_playback_priority".into(),
+            outbox::EnqueueError::Database(_) => {
+                "Node task unavailable; waiting for reconnection".into()
+            }
+        });
     }
     let base = rec.base_url.as_deref().ok_or("Node offline")?;
     let body = serde_json::to_vec(request).map_err(|_| "Task encoding failed")?;
@@ -263,15 +279,20 @@ pub(crate) async fn cancel_remote_scan(
     if rec.status == "revoked" {
         return Err("Node revoked".into());
     }
-    if let Some(sender) = ACTIVE_CHANNELS.read().await.get(node).cloned() {
-        sender
-            .try_send(NodeCommandEnvelope {
+    if outbox::node_reachable(store, node).await {
+        outbox::enqueue(
+            store,
+            node,
+            NodeCommandEnvelope {
                 command_id: format!("cancel-{scan}"),
                 command_type: NodeCommandType::CancelScan,
                 expires_at: None,
+                epoch: None,
                 payload: serde_json::json!({"scanId":scan}),
-            })
-            .map_err(|_| "Node channel busy")?;
+            },
+        )
+        .await
+        .map_err(|_| "Node channel busy")?;
         // Sending is not an execution acknowledgement: retain capacity until expiry.
         return Err("Cancellation sent; awaiting worker expiry".into());
     }
@@ -418,16 +439,23 @@ pub(super) async fn receive_scan_batch(
         return error(StatusCode::FORBIDDEN, "library_not_owned_by_node");
     }
 
-    if inventory::stage_batch(
+    // The attempt and its lease are re-verified inside the staging transaction. The channel
+    // epoch is not: a batch is the Node's own signed call, bound to the durable attempt, and
+    // stays valid on whichever Core receives it while that attempt holds its lease.
+    match inventory::stage_fenced_batch(
         &state.auth.store,
-        &scan_id,
-        sub.library_id.as_str(),
+        inventory::ScanAttempt {
+            library_id: sub.library_id.as_str(),
+            node_id: &rec.id,
+            scan_id: &scan_id,
+        },
         &sub.batch,
     )
     .await
-    .is_err()
     {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, "stage_batch_failed");
+        Ok(true) => {}
+        Ok(false) => return error(StatusCode::CONFLICT, "stale_scan_attempt"),
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "stage_batch_failed"),
     }
 
     let ack = BatchAck {
@@ -470,6 +498,11 @@ pub(super) async fn receive_scan_complete(
         return error(StatusCode::FORBIDDEN, "scan_identity_mismatch");
     }
     let lib_id = comp.library_id.as_str();
+    let attempt = inventory::ScanAttempt {
+        library_id: lib_id,
+        node_id: &rec.id,
+        scan_id: &scan_id,
+    };
 
     // Update library root to canonical root_snapshot reported by the Node if needed
     let lib_row: Option<(String,)> = crate::database::query_as(
@@ -494,19 +527,32 @@ pub(super) async fn receive_scan_complete(
         // A scan started on the previous configuration cannot undo an admin edit.
         let errors =
             serde_json::json!(["Library configuration changed; retry required"]).to_string();
-        let _=crate::database::query("UPDATE scan_jobs SET status='error',errors_json=?,errors_count=1 WHERE library_id=? AND EXISTS(SELECT 1 FROM active_scan_runs r WHERE r.library_id=scan_jobs.library_id AND r.scan_id=?)")
-            .bind(errors).bind(lib_id).bind(&scan_id).execute(&state.auth.store.pool).await;
+        let _ = inventory::fence::report(
+            &state.auth.store,
+            attempt,
+            inventory::fence::JobReport::Failed {
+                errors_json: &errors,
+                reset_warnings: false,
+            },
+        )
+        .await;
         let _ = inventory::clean_staging(&state.auth.store, &scan_id).await;
         return error(StatusCode::CONFLICT, "scan_configuration_changed");
     }
 
-    if !comp.root_snapshot.is_empty() {
-        let _ = crate::database::query("UPDATE libraries SET root=? WHERE id=? AND node_id=?")
-            .bind(&comp.root_snapshot)
-            .bind(lib_id)
-            .bind(&rec.id)
-            .execute(&state.auth.store.pool)
-            .await;
+    if !comp.root_snapshot.is_empty()
+        && matches!(
+            fenced_write(
+                &state.auth.store,
+                attempt,
+                "UPDATE libraries SET root=? WHERE id=? AND node_id=?",
+                &[&comp.root_snapshot, lib_id, &rec.id],
+            )
+            .await,
+            Ok(inventory::fence::Hold::Lost)
+        )
+    {
+        return error(StatusCode::CONFLICT, "stale_scan_attempt");
     }
 
     let library_kind: Option<String> =
@@ -517,50 +563,118 @@ pub(super) async fn receive_scan_complete(
             .ok()
             .flatten();
     if library_kind.as_deref() == Some("music") {
-        if comp.finished.complete {
-            let _=crate::database::query("UPDATE music_tracks SET available=0 WHERE library_id=? AND scan_id!=? AND EXISTS(SELECT 1 FROM music_scan_runs WHERE library_id=? AND scan_id=?)").bind(lib_id).bind(&scan_id).bind(lib_id).bind(&scan_id).execute(&state.auth.store.pool).await;
+        if comp.finished.complete
+            && matches!(
+                fenced_write(
+                    &state.auth.store,
+                    attempt,
+                    "UPDATE music_tracks SET available=0 WHERE library_id=? AND scan_id!=? \
+                    AND EXISTS(SELECT 1 FROM music_scan_runs WHERE library_id=? AND scan_id=?)",
+                    &[lib_id, &scan_id, lib_id, &scan_id],
+                )
+                .await,
+                Ok(inventory::fence::Hold::Lost)
+            )
+        {
+            return error(StatusCode::CONFLICT, "stale_scan_attempt");
         }
     } else {
         let root_path = std::path::Path::new(&comp.root_snapshot);
-        if let Err(err) = inventory::publish_staged_scan(
+        // One transaction, fenced inside it: a replayed completion (or the same completion on two
+        // Cores) publishes once; an attempt that lost its lease publishes nothing.
+        match inventory::publish_fenced_scan(
             &state.auth.store,
-            &scan_id,
-            lib_id,
+            attempt,
             root_path,
             comp.finished.complete,
         )
         .await
         {
-            eprintln!("[REMOTE SCAN PUBLISH ERROR in {lib_id}]: {err:?}");
-            let _ = inventory::clean_staging(&state.auth.store, &scan_id).await;
-            let _ = crate::database::query(
-            "UPDATE scan_jobs SET status='error', errors_json='[\"Échec de publication du scan distant\"]', errors_count=1 WHERE library_id=?",
-        )
-        .bind(lib_id)
-        .execute(&state.auth.store.pool)
-        .await;
-            return error(StatusCode::INTERNAL_SERVER_ERROR, "publish_scan_failed");
+            Ok(inventory::Publication::Published | inventory::Publication::AlreadyPublished) => {}
+            Ok(inventory::Publication::Fenced) => {
+                let _ = inventory::clean_staging(&state.auth.store, &scan_id).await;
+                return error(StatusCode::CONFLICT, "stale_scan_attempt");
+            }
+            Err(err) => {
+                eprintln!("[REMOTE SCAN PUBLISH ERROR in {lib_id}]: {err:?}");
+                let _ = inventory::clean_staging(&state.auth.store, &scan_id).await;
+                let _ = inventory::fence::report(
+                    &state.auth.store,
+                    attempt,
+                    inventory::fence::JobReport::Failed {
+                        errors_json: "[\"Échec de publication du scan distant\"]",
+                        reset_warnings: false,
+                    },
+                )
+                .await;
+                return error(StatusCode::INTERNAL_SERVER_ERROR, "publish_scan_failed");
+            }
         }
     }
     let conflicts = inventory::editorial_warnings(&state.auth.store, lib_id)
         .await
         .unwrap_or_default();
+    let staged_errors_count: i64 = crate::database::query_scalar(
+        "SELECT COUNT(*) FROM scan_staging_issues WHERE scan_id=? AND kind='error'",
+    )
+    .bind(&scan_id)
+    .fetch_one(&state.auth.store.pool)
+    .await
+    .unwrap_or(0);
+    let staged_warnings_count: i64 = crate::database::query_scalar(
+        "SELECT COUNT(*) FROM scan_staging_issues WHERE scan_id=? AND kind='warning'",
+    )
+    .bind(&scan_id)
+    .fetch_one(&state.auth.store.pool)
+    .await
+    .unwrap_or(0);
+    let staged_issues: Vec<(String, String)> = crate::database::query_as(
+        "SELECT relative_path, message FROM scan_staging_issues WHERE scan_id=? \
+         ORDER BY CASE kind WHEN 'error' THEN 0 ELSE 1 END, relative_path ASC LIMIT 100",
+    )
+    .bind(&scan_id)
+    .fetch_all(&state.auth.store.pool)
+    .await
+    .unwrap_or_default();
     let _ = inventory::clean_staging(&state.auth.store, &scan_id).await;
 
-    let errors_json = serde_json::to_string(&conflicts).unwrap_or_else(|_| "[]".to_owned());
-    let _ = crate::database::query(
-        "UPDATE scan_jobs SET status=?, discovered=?, probed=?, reused=?, errors_json=?, errors_count=?, warnings_count=0 WHERE library_id=?",
+    let all_issues: Vec<String> = staged_issues
+        .into_iter()
+        .map(|(path, message)| {
+            if path.is_empty() {
+                message
+            } else {
+                format!("{path}: {message}")
+            }
+        })
+        .chain(conflicts.iter().cloned())
+        .take(100)
+        .collect();
+    let errors_json = serde_json::to_string(&all_issues).unwrap_or_else(|_| "[]".to_owned());
+    let _ = inventory::fence::report(
+        &state.auth.store,
+        attempt,
+        inventory::fence::JobReport::Finished {
+            // Older Nodes do not report interruption: keep their former "incomplete means error".
+            status: if comp
+                .finished
+                .interrupted
+                .map_or(comp.finished.complete, |interrupted| !interrupted)
+            {
+                "completed"
+            } else {
+                "error"
+            },
+            discovered: comp.finished.discovered as i64,
+            probed: comp.finished.probed as i64,
+            reused: comp.finished.reused as i64,
+            errors_json: &errors_json,
+            errors_count: staged_errors_count + (conflicts.len() as i64),
+            warnings_count: staged_warnings_count,
+        },
     )
-    // Older Nodes do not report interruption: keep their former "incomplete means error".
-    .bind(if comp.finished.interrupted.map_or(comp.finished.complete, |interrupted| !interrupted) { "completed" } else { "error" })
-    .bind(comp.finished.discovered as i64)
-    .bind(comp.finished.probed as i64)
-    .bind(comp.finished.reused as i64)
-    .bind(errors_json)
-    .bind(conflicts.len() as i64)
-    .bind(lib_id)
-    .execute(&state.auth.store.pool)
     .await;
+    crate::task_engine::WAKE.notify_one();
 
     let inventory_sync = build_library_inventory_sync(&state.auth.store, lib_id)
         .await
@@ -573,6 +687,37 @@ pub(super) async fn receive_scan_complete(
         inventory_sync,
     };
     signed_core_response(&rec, &nonce, StatusCode::OK, &resp)
+}
+
+/// One statement of a remote completion, written only while the attempt still owns its running
+/// scan (checked inside the same transaction, see `inventory::fence`). Skipped, and reported as
+/// such, when the attempt lost the scan or already published it (replayed completion).
+async fn fenced_write(
+    store: &IdentityStore,
+    attempt: inventory::ScanAttempt<'_>,
+    sql: &'static str,
+    binds: &[&str],
+) -> Result<inventory::fence::Hold, sqlx::Error> {
+    let mut conn = store.pool.acquire().await?;
+    let (mut tx, hold) = inventory::fence::begin(
+        &mut conn,
+        attempt,
+        inventory::fence::Effect::Publish,
+        store.instance_id(),
+        unix_now(),
+    )
+    .await?;
+    if hold != inventory::fence::Hold::Held {
+        tx.rollback().await?;
+        return Ok(hold);
+    }
+    let mut statement = crate::database::query(sql);
+    for value in binds {
+        statement = statement.bind(*value);
+    }
+    statement.execute(&mut *tx).await?;
+    crate::database::commit(tx).await?;
+    Ok(hold)
 }
 
 pub(super) async fn receive_scan_fail(
@@ -607,13 +752,20 @@ pub(super) async fn receive_scan_fail(
     let _ = inventory::clean_staging(&state.auth.store, &scan_id).await;
     let err_json = serde_json::to_string(&vec![format!("Scan Node échoué: {}", fail.message)])
         .unwrap_or_else(|_| "[\"Scan Node échoué\"]".to_owned());
-    let _ = crate::database::query(
-        "UPDATE scan_jobs SET status='error', errors_json=?, errors_count=1 WHERE library_id=?",
+    let _ = inventory::fence::report(
+        &state.auth.store,
+        inventory::ScanAttempt {
+            library_id: fail.library_id.as_str(),
+            node_id: &rec.id,
+            scan_id: &scan_id,
+        },
+        inventory::fence::JobReport::Failed {
+            errors_json: &err_json,
+            reset_warnings: false,
+        },
     )
-    .bind(err_json)
-    .bind(fail.library_id.as_str())
-    .execute(&state.auth.store.pool)
     .await;
+    crate::task_engine::WAKE.notify_one();
 
     signed_core_response(
         &rec,
@@ -718,7 +870,7 @@ pub async fn sync_all_libraries_for_node(
     if rec.status != NodeStatus::Connected.as_str() {
         return Ok(());
     }
-    let is_channel_active = super::channel::channel_is_active(node_id).await;
+    let is_channel_active = outbox::node_reachable(store, node_id).await;
     if !is_channel_active && rec.base_url.is_none() {
         return Ok(());
     }
@@ -741,11 +893,10 @@ pub async fn sync_all_libraries_for_node(
                 command_id: format!("sync-{}", sync.library_id),
                 command_type: NodeCommandType::SyncInventory,
                 expires_at: None,
+                epoch: None,
                 payload: serde_json::to_value(&sync).unwrap_or_default(),
             };
-            let channels = ACTIVE_CHANNELS.read().await;
-            if let Some(sender) = channels.get(node_id) {
-                let _ = sender.send(cmd).await;
+            if outbox::enqueue(store, node_id, cmd).await.is_ok() {
                 continue;
             }
         }
@@ -837,17 +988,15 @@ pub async fn dispatch_remote_scan(
         excluded_patterns,
     };
 
-    let is_channel_active = super::channel::channel_is_active(node_id).await;
-    if is_channel_active {
+    if outbox::node_reachable(store, node_id).await {
         let cmd = NodeCommandEnvelope {
             command_id: format!("scan-{scan_id}"),
             command_type: NodeCommandType::Scan,
             expires_at: None,
+            epoch: None,
             payload: serde_json::to_value(&start_req).unwrap_or_default(),
         };
-        let sender = ACTIVE_CHANNELS.read().await.get(node_id).cloned();
-        let sent = sender.is_some_and(|sender| sender.try_send(cmd).is_ok());
-        if sent {
+        if outbox::enqueue(store, node_id, cmd).await.is_ok() {
             let _ = crate::database::query(
                 "UPDATE media_nodes SET status='connected', last_seen_at=? WHERE id=? AND status != 'revoked'",
             )

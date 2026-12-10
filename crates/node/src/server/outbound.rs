@@ -2,15 +2,16 @@
 
 use super::control_transport::post_signed_to_core;
 use super::control_transport::send_signed_http_request;
+use super::epoch::EpochVerdict;
 use super::playback::ActiveStreamGuard;
 use super::playback::node_error_response;
 use super::playback::prepare_asset;
 use super::playback::{chapter_request, trickplay_request};
 use super::scans::cancel_scan;
-use super::scans::register_scan;
 use super::scans::run_node_task;
 use super::scans::run_remote_scan_task;
 use super::scans::yield_background_for_playback;
+use super::scans::{register_scan, register_task};
 use super::state::NodeIdentityState;
 use super::state::NodeServerState;
 use axum::body::Body;
@@ -49,6 +50,12 @@ use std::io;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+
+/// Error prefix of [`send_signed_http_request`] for the signed `409 Conflict` a Core answers when
+/// another Core owns this Node's channel (`channel_owned_elsewhere`).
+const CHANNEL_OWNED_ELSEWHERE_STATUS: &str = "HTTP 409 ";
+/// Pause before polling again after such a refusal.
+const CHANNEL_OWNED_ELSEWHERE_RETRY: Duration = Duration::from_millis(500);
 
 /// Maintain persistent outbound control connection to Core. Automatically reconnects.
 pub fn start_channel_worker(state: NodeServerState) -> tokio::task::JoinHandle<()> {
@@ -90,6 +97,9 @@ pub fn start_channel_worker(state: NodeServerState) -> tokio::task::JoinHandle<(
                 .collect();
 
             let resource_pressure = Some(state.resources.sample().await);
+            // Handled commands are acknowledged in this poll's signed body, and forgotten only
+            // once the Core accepted it (a failed poll sends them again).
+            let acks = state.commands.pending_acks();
             let hb = HeartbeatPayload {
                 protocol_version: PROTOCOL_VERSION.to_owned(),
                 version: Some(media_contracts::version::current_version().to_string()),
@@ -109,6 +119,8 @@ pub fn start_channel_worker(state: NodeServerState) -> tokio::task::JoinHandle<(
                 resource_pressure,
                 indexed_assets,
                 timestamp: unix_now(),
+                command_acks: true,
+                acked_command_ids: acks.clone(),
             };
 
             let body = serde_json::to_vec(&hb).unwrap_or_default();
@@ -132,6 +144,7 @@ pub fn start_channel_worker(state: NodeServerState) -> tokio::task::JoinHandle<(
             {
                 Ok((status, _headers, resp_bytes)) => {
                     if status.is_success() {
+                        state.commands.acknowledged(&acks);
                         let Ok(cmd) = serde_json::from_slice::<NodeCommandEnvelope>(&resp_bytes)
                         else {
                             tokio::time::sleep(backoff).await;
@@ -139,11 +152,35 @@ pub fn start_channel_worker(state: NodeServerState) -> tokio::task::JoinHandle<(
                             continue;
                         };
                         backoff = Duration::from_secs(1);
+                        if let EpochVerdict::Stale { highest } =
+                            state.channel_epoch.admit(cmd.epoch).await
+                        {
+                            // A former owner of the channel, unaware that another Core took
+                            // it over: never act on its commands. Not acknowledged either: the
+                            // current owner redelivers it if it is idempotent.
+                            eprintln!(
+                                "{}",
+                                serde_json::json!({"event":"node_command_stale_epoch","commandId":cmd.command_id,"commandType":cmd.command_type,"epoch":cmd.epoch,"highestEpoch":highest})
+                            );
+                            continue;
+                        }
                         if cmd.is_expired_with_skew(unix_now()) {
                             // Delivered long after its deadline: the situation it described is gone.
                             eprintln!(
                                 "{}",
                                 serde_json::json!({"event":"node_command_expired","commandId":cmd.command_id,"expiresAt":cmd.expires_at})
+                            );
+                            if cmd.command_type != NodeCommandType::Ping {
+                                state.commands.acknowledge(&cmd.command_id);
+                            }
+                            continue;
+                        }
+                        if state.commands.already_handled(&cmd) {
+                            // Redelivered by the Core's outbox (acknowledgement lost or late):
+                            // already handled once, acknowledged again, never run twice.
+                            eprintln!(
+                                "{}",
+                                serde_json::json!({"event":"node_command_duplicate","commandId":cmd.command_id,"commandType":cmd.command_type})
                             );
                             continue;
                         }
@@ -153,7 +190,7 @@ pub fn start_channel_worker(state: NodeServerState) -> tokio::task::JoinHandle<(
                                 if let Ok(req) =
                                     serde_json::from_value::<NodeTaskRequest>(cmd.payload)
                                 {
-                                    match register_scan(&state, &req.run_id) {
+                                    match register_task(&state, &req.run_id, &req.category) {
                                         Ok(cancel) => {
                                             let bg = state.clone();
                                             tokio::spawn(async move {
@@ -203,6 +240,11 @@ pub fn start_channel_worker(state: NodeServerState) -> tokio::task::JoinHandle<(
                             NodeCommandType::SyncInventory => {
                                 if let Ok(sync) =
                                     serde_json::from_value::<LibraryInventorySync>(cmd.payload)
+                                    && super::routes::validate_inventory_sync_roots(
+                                        &sync,
+                                        &state.config.allowed_roots,
+                                    )
+                                    .await
                                 {
                                     {
                                         let mut inv = state
@@ -218,15 +260,19 @@ pub fn start_channel_worker(state: NodeServerState) -> tokio::task::JoinHandle<(
                                 if let Ok(rot) =
                                     serde_json::from_value::<RotateSecretRequest>(cmd.payload)
                                 {
-                                    {
+                                    let _identity_change = state.identity_changes.lock().await;
+                                    let changed = {
                                         let mut guard = state
                                             .identity
                                             .write()
                                             .unwrap_or_else(|e| e.into_inner());
-                                        guard.shared_secret = Some(rot.new_secret);
-                                        guard.key_id = rot.new_key_id;
+                                        apply_channel_rotation(&mut guard, rot)
+                                    };
+                                    // The next poll signs with the new key: the Core promotes
+                                    // it then (two-phase rotation) and refuses the old one.
+                                    if changed {
+                                        let _ = state.persist_identity().await;
                                     }
-                                    let _ = state.persist_identity().await;
                                 }
                             }
                             NodeCommandType::Revoke => {
@@ -277,6 +323,16 @@ pub fn start_channel_worker(state: NodeServerState) -> tokio::task::JoinHandle<(
                         backoff = (backoff * 2).min(Duration::from_secs(5));
                     }
                 }
+                Err(err) if err.to_string().starts_with(CHANNEL_OWNED_ELSEWHERE_STATUS) => {
+                    // Signed refusal of a Core that does not own this channel (multi-Core): poll
+                    // again shortly through the configured, logical Core URL.
+                    eprintln!(
+                        "{}",
+                        serde_json::json!({"event":"node_channel_owned_elsewhere","core":core_url})
+                    );
+                    backoff = Duration::from_secs(1);
+                    tokio::time::sleep(CHANNEL_OWNED_ELSEWHERE_RETRY).await;
+                }
                 Err(_err) => {
                     tokio::time::sleep(backoff).await;
                     backoff = (backoff * 2).min(Duration::from_secs(5));
@@ -284,6 +340,25 @@ pub fn start_channel_worker(state: NodeServerState) -> tokio::task::JoinHandle<(
             }
         }
     })
+}
+
+/// Apply a secret rotation received over the channel; returns whether the identity changed.
+///
+/// The Core may deliver the same rotation again (acknowledgement lost, Node restarted since):
+/// the key already in use is left as is, without a rewrite of the identity file. A rotation
+/// addressed to another Node, or without a key, is ignored.
+fn apply_channel_rotation(identity: &mut NodeIdentityState, rot: RotateSecretRequest) -> bool {
+    if rot.node_id != identity.node_id || rot.new_key_id.is_empty() || rot.new_secret.is_empty() {
+        return false;
+    }
+    if identity.key_id == rot.new_key_id
+        && identity.shared_secret.as_deref() == Some(rot.new_secret.as_str())
+    {
+        return false;
+    }
+    identity.key_id = rot.new_key_id;
+    identity.shared_secret = Some(rot.new_secret);
+    true
 }
 
 async fn handle_channel_scan(state: NodeServerState, req: RemoteScanStartRequest) {
@@ -340,13 +415,21 @@ async fn handle_channel_stream_relay(state: NodeServerState, req: StreamRelayReq
             .inventory
             .read()
             .unwrap_or_else(|e| e.into_inner())
-            .grant_for_image(&identity.node_id, &req.target_id)
+            .grant_for_image_in_roots(
+                &identity.node_id,
+                &req.target_id,
+                &state.config.allowed_roots,
+            )
     } else {
         state
             .inventory
             .read()
             .unwrap_or_else(|e| e.into_inner())
-            .grant_for_asset(&identity.node_id, &req.target_id)
+            .grant_for_asset_in_roots(
+                &identity.node_id,
+                &req.target_id,
+                &state.config.allowed_roots,
+            )
     };
 
     let Some(grant) = grant else {
@@ -495,20 +578,6 @@ async fn handle_channel_stream_relay(state: NodeServerState, req: StreamRelayReq
                 "sheetCount": cached.sheet_count,
                 "mime": cached.mime,
                 "thumbnailCount": cached.thumbnail_count,
-                "urlPrefix": format!("/api/v1/assets/{}/trickplay/", req.target_id)
-            })
-        } else if let Some(jellyfin) = state.trickplay.check_jellyfin(&trickplay_req).await {
-            serde_json::json!({
-                "status": "ready",
-                "source": "jellyfin",
-                "intervalMs": jellyfin.interval_ms,
-                "width": jellyfin.width,
-                "height": jellyfin.height,
-                "columns": jellyfin.columns,
-                "rows": jellyfin.rows,
-                "sheetCount": jellyfin.sheet_count,
-                "mime": jellyfin.mime,
-                "thumbnailCount": jellyfin.thumbnail_count,
                 "urlPrefix": format!("/api/v1/assets/{}/trickplay/", req.target_id)
             })
         } else {
@@ -689,4 +758,64 @@ async fn send_stream_uplink_error(
     let mut res = Response::new(Body::empty());
     *res.status_mut() = status;
     send_stream_uplink_body(state, core_url, identity, stream_id, res).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use media_contracts::ids::NodeId;
+
+    fn identity() -> NodeIdentityState {
+        NodeIdentityState {
+            node_id: NodeId::new("nas"),
+            name: "NAS".into(),
+            public_url: None,
+            core_internal_url: None,
+            shared_secret: Some("old-secret".into()),
+            key_id: "key-old".into(),
+            revoked: false,
+        }
+    }
+
+    fn rotation(node: &str, key_id: &str, secret: &str) -> RotateSecretRequest {
+        RotateSecretRequest {
+            protocol_version: PROTOCOL_VERSION.to_owned(),
+            node_id: NodeId::new(node),
+            new_key_id: key_id.into(),
+            new_secret: secret.into(),
+            timestamp: 0,
+            nonce: "n".into(),
+        }
+    }
+
+    #[test]
+    fn channel_rotation_is_idempotent_for_the_key_in_use() {
+        let mut id = identity();
+        assert!(apply_channel_rotation(
+            &mut id,
+            rotation("nas", "key-new", "new-secret")
+        ));
+        assert_eq!(id.key_id, "key-new");
+        assert_eq!(id.shared_secret.as_deref(), Some("new-secret"));
+        // Redelivered after a lost acknowledgement or a restart: nothing changes.
+        assert!(!apply_channel_rotation(
+            &mut id,
+            rotation("nas", "key-new", "new-secret")
+        ));
+        assert_eq!(id.key_id, "key-new");
+        assert_eq!(id.shared_secret.as_deref(), Some("new-secret"));
+    }
+
+    #[test]
+    fn channel_rotation_for_another_node_or_without_key_is_ignored() {
+        let mut id = identity();
+        assert!(!apply_channel_rotation(
+            &mut id,
+            rotation("other", "key-new", "new-secret")
+        ));
+        assert!(!apply_channel_rotation(&mut id, rotation("nas", "", "s")));
+        assert!(!apply_channel_rotation(&mut id, rotation("nas", "k", "")));
+        assert_eq!(id.key_id, "key-old");
+        assert_eq!(id.shared_secret.as_deref(), Some("old-secret"));
+    }
 }

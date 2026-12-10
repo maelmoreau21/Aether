@@ -9,7 +9,7 @@ use crate::inventory::{
 use crate::node::scanner::ScannedFile;
 use std::path::Path;
 
-/// Where a scenario runs. SQLite is always available; PostgreSQL 18 needs
+/// Where a scenario runs. SQLite is always available; PostgreSQL 19 needs
 /// `MEDIA_TEST_POSTGRES_URL` (the `#[ignore]` variants below), each in its own schema.
 #[derive(Clone)]
 enum Backend {
@@ -28,7 +28,7 @@ impl Backend {
 
 async fn postgres_backend() -> (Backend, String, sqlx::PgPool) {
     let connection = std::env::var("MEDIA_TEST_POSTGRES_URL")
-        .expect("set MEDIA_TEST_POSTGRES_URL to a disposable PostgreSQL 18 server");
+        .expect("set MEDIA_TEST_POSTGRES_URL to a disposable PostgreSQL 19 server");
     let pool = sqlx::PgPool::connect(&connection).await.unwrap();
     let schema = format!("translations_{}", uuid::Uuid::new_v4().simple());
     sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
@@ -53,7 +53,7 @@ macro_rules! on_both_engines {
         }
         mod postgres {
             $(#[tokio::test]
-            #[ignore = "requires a temporary PostgreSQL 18 server and MEDIA_TEST_POSTGRES_URL"]
+            #[ignore = "requires a temporary PostgreSQL 19 server and MEDIA_TEST_POSTGRES_URL"]
             async fn $name() {
                 let (backend, schema, pool) = super::postgres_backend().await;
                 super::$name(&backend).await;
@@ -98,8 +98,8 @@ async fn film(store: &IdentityStore) -> String {
         .unwrap()
 }
 
-/// Direct writes to the work row, as scans and edit endpoints do. Those code paths clear
-/// the in-memory catalogue cache themselves (PostgreSQL has no triggers to do it).
+/// Direct writes to the work row, as scans and edit endpoints do. Those code paths report the
+/// change themselves (PostgreSQL has no triggers to do it).
 async fn set_json(store: &IdentityStore, work: &str, column: &str, value: Value) {
     let sql = format!("UPDATE inventory_works SET {column}=? WHERE id=?");
     query(sqlx::AssertSqlSafe(sql))
@@ -108,7 +108,7 @@ async fn set_json(store: &IdentityStore, work: &str, column: &str, value: Value)
         .execute(&store.pool)
         .await
         .unwrap();
-    crate::inventory::invalidate_catalogue_cache();
+    crate::inventory::catalogue_changed(store).await;
 }
 
 async fn account(store: &IdentityStore, id: &str, prefs: Value) {

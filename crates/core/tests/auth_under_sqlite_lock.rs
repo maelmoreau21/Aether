@@ -149,7 +149,7 @@ async fn auth_and_catalog_reads_succeed_under_30s_sqlite_begin_immediate_lock() 
     let reader_raw = "b".repeat(64);
     let reader_hash = {
         use sha2::{Digest, Sha256};
-        format!("{:x}", Sha256::digest(reader_raw.as_bytes()))
+        hex::encode(Sha256::digest(reader_raw.as_bytes()))
     };
     sqlx::query(
         "INSERT INTO sessions(token_hash, user_id, created_at, last_seen_at, expires_at) \

@@ -14,7 +14,7 @@ async fn populate(store: &IdentityStore) {
     query("INSERT INTO inventory_works(id,library_id,identity_key,title,external_ids_json,editorial_json) VALUES('work','images','work','Work','{}','{\"original_language\":\"ja\"}')").execute(store.pool()).await.unwrap();
 }
 #[tokio::test]
-#[ignore = "requires a disposable PostgreSQL 18 database and MEDIA_TEST_POSTGRES_URL"]
+#[ignore = "requires a disposable PostgreSQL 19 database and MEDIA_TEST_POSTGRES_URL"]
 async fn postgres_webp_migration_contract() {
     let url = zeroize::Zeroizing::new(std::env::var("MEDIA_TEST_POSTGRES_URL").unwrap());
     let store = IdentityStore::open_postgres(&url).await.unwrap();

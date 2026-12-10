@@ -132,8 +132,8 @@ $env:MEDIA_TEST_FIXTURE='tests/fixtures/generated/matrix/av1-10bit-opus-stereo.m
 node scripts/browser-streaming-performance.cjs
 ```
 
-Preuves : [matrice](evidence/2026-11-07/playback/direct-play-matrix-chromium-156-linux.json),
-[lecteur de production](evidence/2026-11-07/playback/native-player-av1-10bit-mp4-chromium-156-linux.json).
+Preuves : matrice (`docs/evidence/2026-11-07/playback/direct-play-matrix-chromium-156-linux.json`),
+lecteur de production (`docs/evidence/2026-11-07/playback/native-player-av1-10bit-mp4-chromium-156-linux.json`).
 Vérifié : 403 tests Web, ESLint, i18n (24), `cargo fmt --check`, Clippy `-D warnings`
 sur `media-node`, 2 nouveaux tests Rust. `svelte-check` garde une erreur préexistante
 (`process` dans `format.test.ts`). Six tests `packaging::tests` échouent dans cet

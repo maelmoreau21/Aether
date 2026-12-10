@@ -25,37 +25,59 @@ impl Oidc {
             .ok_or_else(|| deny(StatusCode::NOT_FOUND, "oidc_disabled"))
     }
 
+    /// Fetches one bounded JSON document from the provider. Every failure is
+    /// `oidc_provider_unavailable` for the client, but its real cause (stage,
+    /// host, transport error or HTTP status and OAuth error code) goes to the
+    /// server log: no URL query, code, token or secret is ever written there.
     pub(super) async fn json<T: DeserializeOwned>(
         &self,
+        stage: &'static str,
         request: reqwest::RequestBuilder,
     ) -> Result<T, Error> {
-        let mut response = request
-            .send()
-            .await
-            .map_err(|_| unavailable())?
-            .error_for_status()
-            .map_err(|_| unavailable())?;
+        let fail = |cause: String| {
+            crate::server_log::record_level(
+                crate::server_log::Level::Warning,
+                format!("OIDC {stage}: {cause}"),
+            );
+            unavailable()
+        };
+        let mut response = request.send().await.map_err(|e| fail(transport(&e)))?;
+        let status = response.status();
         let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| unavailable())? {
+        while let Some(chunk) = response.chunk().await.map_err(|e| fail(transport(&e)))? {
             if body.len() + chunk.len() > 262144 {
-                return Err(unavailable());
+                return Err(fail("response larger than 256 KiB".into()));
             }
             body.extend_from_slice(&chunk);
         }
-        serde_json::from_slice(&body).map_err(|_| unavailable())
+        if !status.is_success() {
+            return Err(fail(format!(
+                "{} answered HTTP {}{}",
+                host(response.url()),
+                status.as_u16(),
+                oauth_error(&body)
+            )));
+        }
+        serde_json::from_slice(&body)
+            .map_err(|_| fail(format!("{} answered invalid JSON", host(response.url()))))
     }
 
     pub(super) async fn discover(&self) -> Result<Discovery, Error> {
         let c = self.config()?;
         let d: Discovery = self
-            .json(self.http.get(format!(
-                "{}/.well-known/openid-configuration",
-                c.issuer.trim_end_matches('/')
-            )))
+            .json(
+                "discovery",
+                self.http.get(format!(
+                    "{}/.well-known/openid-configuration",
+                    c.issuer.trim_end_matches('/')
+                )),
+            )
             .await?;
 
         if !issuers_match(&d.issuer, &c.issuer) {
-            return Err(invalid());
+            return Err(refused(
+                "the issuer in the discovery document differs from MEDIA_OIDC_ISSUER",
+            ));
         }
 
         let has_supported_alg = d
@@ -63,7 +85,7 @@ impl Oidc {
             .iter()
             .any(|a| SUPPORTED_ALGS.iter().any(|sa| format!("{sa:?}") == *a));
         if !has_supported_alg {
-            return Err(invalid());
+            return Err(refused("no supported ID token signing algorithm"));
         }
 
         let issuer_url = endpoint(&c.issuer)?;
@@ -76,7 +98,9 @@ impl Oidc {
             let ep = endpoint(raw)?;
             // Endpoints must share origin or be a valid secure endpoint
             if ep.origin() != issuer_url.origin() {
-                return Err(invalid());
+                return Err(refused(
+                    "an endpoint is not on the issuer's origin (scheme, host and port)",
+                ));
             }
         }
         Ok(d)
@@ -98,7 +122,7 @@ impl Oidc {
 
         let kid = h.kid.ok_or_else(invalid)?;
         // Fresh JWKS on each callback: rotation is immediate, no stale-key acceptance.
-        let keys: JwkSet = self.json(self.http.get(&d.jwks_uri)).await?;
+        let keys: JwkSet = self.json("jwks", self.http.get(&d.jwks_uri)).await?;
         let jwk = keys.find(&kid).ok_or_else(invalid)?;
         let key = DecodingKey::try_from(jwk).map_err(|_| invalid())?;
         let mut validation = Validation::new(h.alg);
@@ -124,4 +148,59 @@ impl Oidc {
         }
         Ok(claims)
     }
+}
+
+/// A discovery document Aether will not trust, with the reason in the log.
+fn refused(reason: &str) -> Error {
+    crate::server_log::record_level(
+        crate::server_log::Level::Warning,
+        format!("OIDC discovery: {reason}"),
+    );
+    invalid()
+}
+
+/// Host (and port) of a provider URL: never its path or query.
+fn host(url: &url::Url) -> String {
+    match (url.host_str(), url.port()) {
+        (Some(h), Some(p)) => format!("{h}:{p}"),
+        (Some(h), None) => h.to_owned(),
+        _ => "provider".to_owned(),
+    }
+}
+
+/// Why the request never got an answer, without the URL reqwest would print.
+fn transport(e: &reqwest::Error) -> String {
+    let at = e.url().map(host).unwrap_or_else(|| "provider".into());
+    let kind = if e.is_timeout() {
+        "timed out"
+    } else if e.is_connect() {
+        "connection failed (DNS, refused, TLS or unreachable)"
+    } else if e.is_body() || e.is_decode() {
+        "interrupted response"
+    } else {
+        "request failed"
+    };
+    let mut cause = String::new();
+    let mut source = std::error::Error::source(e);
+    while let Some(inner) = source {
+        cause = inner.to_string();
+        source = inner.source();
+    }
+    let cause: String = cause.chars().take(160).collect();
+    if cause.is_empty() {
+        format!("{at}: {kind}")
+    } else {
+        format!("{at}: {kind}: {cause}")
+    }
+}
+
+/// The OAuth `error` code of a refusal (`invalid_client`, `invalid_grant`…),
+/// a fixed vocabulary of the specification: safe to log, unlike the rest.
+fn oauth_error(body: &[u8]) -> String {
+    serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v["error"].as_str().map(str::to_owned))
+        .filter(|c| c.len() <= 64 && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        .map(|c| format!(" ({c})"))
+        .unwrap_or_default()
 }

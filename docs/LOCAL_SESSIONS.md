@@ -152,7 +152,7 @@ Règles de sécurité :
   demande une URL HLS autorisée par asset : voir [HLS.md](HLS.md).
 
 Vérifié par les tests unitaires `auth::` et par `tests/postgres.rs`, qui rejoue ce
-parcours à travers `secure_app` sur SQLite et sur PostgreSQL 18 (`--include-ignored`).
+parcours à travers `secure_app` sur SQLite et sur PostgreSQL 19 (`--include-ignored`).
 
 ## Plusieurs comptes sur un appareil partagé — 12 novembre 2026
 
@@ -208,7 +208,7 @@ Les sessions expirées sont nettoyées à la connexion suivante, sans tâche de 
 Pas d'interface de révocation globale ou de récupération de compte dans ce jalon.
 
 Référence de conception : [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
-Les preuves locales et commandes exécutées sont consignées dans `.ai/MEMORY.md`.
+Les preuves locales et commandes exécutées sont consignées dans `docs/archive/MEMORY_2026-11-03.md` (journal archivé).
 
 ## Rejouer les vérifications
 

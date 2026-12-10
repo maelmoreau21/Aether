@@ -1,5 +1,5 @@
 # Requires Docker, Rust and the generated legal media fixtures used by the tests.
-# Runs only a disposable PostgreSQL 18 instance; never targets an existing database.
+# Runs only a disposable PostgreSQL 19 instance; never targets an existing database.
 [CmdletBinding()]
 param([switch]$OnlyDistributed, [switch]$OnlySubtitles, [switch]$OnlyNotifications, [switch]$OnlyExtensionRuns, [switch]$OnlyMultiCoreExtension, [string]$TestBinary)
 
@@ -41,7 +41,7 @@ function Invoke-CheckedCargo {
 try {
     Push-Location (Split-Path -Parent $PSScriptRoot)
     $pushedLocation = $true
-    $containerName = 'media-pg18-test-' + [Guid]::NewGuid().ToString('N')
+    $containerName = 'media-pg19-test-' + [Guid]::NewGuid().ToString('N')
     $testPassword = [Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N')
     $env:POSTGRES_PASSWORD = $testPassword
 
@@ -50,9 +50,9 @@ try {
     $runOutput = @(& docker run --detach --name $containerName `
         --tmpfs /var/lib/postgresql `
         --env POSTGRES_PASSWORD --env POSTGRES_DB=media_test `
-        --publish '127.0.0.1::5432' postgres:18-alpine)
+        --publish '127.0.0.1::5432' postgres:19-alpine)
     if ($LASTEXITCODE -ne 0) {
-        throw 'Could not start the disposable PostgreSQL 18 container.'
+        throw 'Could not start the disposable PostgreSQL 19 container.'
     }
     $returnedId = ($runOutput -join '').Trim()
     if ($returnedId -notmatch '^[a-f0-9]{64}$') {
@@ -71,7 +71,7 @@ try {
         Start-Sleep -Milliseconds 500
     }
     if (-not $ready) {
-        throw 'Disposable PostgreSQL 18 did not become ready within 60 seconds.'
+        throw 'Disposable PostgreSQL 19 did not become ready within 60 seconds.'
     }
 
     $portOutput = @(& docker port $containerId 5432/tcp)
@@ -80,11 +80,11 @@ try {
     }
     $testPort = $Matches[1]
     $env:MEDIA_TEST_POSTGRES_URL = "postgresql://postgres:${testPassword}@127.0.0.1:${testPort}/media_test?sslmode=disable"
-    $testStorage = Join-Path ([System.IO.Path]::GetTempPath()) ('media-pg18-storage-' + [Guid]::NewGuid().ToString('N'))
+    $testStorage = Join-Path ([System.IO.Path]::GetTempPath()) ('media-pg19-storage-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $testStorage | Out-Null
     $env:MEDIA_PLUGINS_PATH = Join-Path $testStorage 'plugins'
     $env:MEDIA_ASSETS_PATH = Join-Path $testStorage 'assets'
-    Write-Host 'PostgreSQL 18 is ready on a temporary loopback port. Running serial contract tests.'
+    Write-Host 'PostgreSQL 19 is ready on a temporary loopback port. Running serial contract tests.'
 
     if ($OnlySubtitles) {
         Invoke-CheckedCargo -CargoArguments @('test', '--locked', '-p', 'aether-core', '-j', '1', '--lib', 'postgres_subtitle_schema_reservations_and_derivatives_survive_reopen', '--', '--ignored', '--test-threads=1')
@@ -133,7 +133,7 @@ finally {
         $resolved = [System.IO.Path]::GetFullPath($testStorage)
         $parent = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
         if ($resolved.StartsWith($parent, [StringComparison]::OrdinalIgnoreCase) -and
-            [System.IO.Path]::GetFileName($resolved) -match '^media-pg18-storage-[a-f0-9]{32}$') {
+            [System.IO.Path]::GetFileName($resolved) -match '^media-pg19-storage-[a-f0-9]{32}$') {
             Remove-Item -LiteralPath $resolved -Recurse -Force
         }
     }

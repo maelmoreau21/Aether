@@ -19,8 +19,72 @@ pub(crate) use migration::migrate_one;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::Execute;
+use std::collections::{HashMap, VecDeque};
 #[cfg(test)]
 use std::io::Cursor;
+use std::sync::{LazyLock, Mutex};
+
+const ARTWORK_SHA_CACHE_CAP: usize = 4096;
+type ArtworkShaKey = (u64, String, String, u32);
+
+#[derive(Default)]
+struct ArtworkShaCache {
+    entries: HashMap<ArtworkShaKey, String>,
+    order: VecDeque<ArtworkShaKey>,
+}
+
+static ARTWORK_SHA_CACHE: LazyLock<Mutex<ArtworkShaCache>> =
+    LazyLock::new(|| Mutex::new(ArtworkShaCache::default()));
+
+fn cached_artwork_sha(cache_scope: u64, work: &str, id: &str, width: u32) -> Option<String> {
+    let key = (cache_scope, work.to_owned(), id.to_owned(), width);
+    ARTWORK_SHA_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entries
+        .get(&key)
+        .cloned()
+}
+
+fn store_artwork_sha(cache_scope: u64, work: String, id: String, width: u32, sha256: String) {
+    let key = (cache_scope, work, id, width);
+    let mut cache = ARTWORK_SHA_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if !cache.entries.contains_key(&key) {
+        while cache.entries.len() >= ARTWORK_SHA_CACHE_CAP {
+            let Some(oldest) = cache.order.pop_front() else {
+                break;
+            };
+            cache.entries.remove(&oldest);
+        }
+        cache.order.push_back(key.clone());
+    }
+    cache.entries.insert(key, sha256);
+}
+
+fn evict_artwork_sha(cache_scope: u64, work: &str, id: &str, width: u32) {
+    let key = (cache_scope, work.to_owned(), id.to_owned(), width);
+    ARTWORK_SHA_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entries
+        .remove(&key);
+}
+
+fn invalidate_artwork_cache(cache_scope: u64, work: &str) {
+    let mut cache = ARTWORK_SHA_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache
+        .entries
+        .retain(|(s, w, _, _), _| *s != cache_scope || w != work);
+    cache
+        .order
+        .retain(|(s, w, _, _)| *s != cache_scope || w != work);
+}
+/// Forget every cached artwork of one opened database (`cache_scope`).
+pub(crate) fn forget_artwork_scope(cache_scope: u64) {
+    let mut cache = ARTWORK_SHA_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.entries.retain(|(s, _, _, _), _| *s != cache_scope);
+    cache.order.retain(|(s, _, _, _)| *s != cache_scope);
+}
 pub(crate) const ROLES: &[&str] = &[
     "poster",
     "thumb",
@@ -167,8 +231,10 @@ async fn allowed(
             return Err(StatusCode::FORBIDDEN);
         }
         auth.require_csrf(headers, &actor)?;
+        crate::feedback::authorized(auth, headers, work, false).await?;
+    } else {
+        crate::permissions::require_work_read(auth, headers, work).await?;
     }
-    crate::feedback::authorized(auth, headers, work, false).await?;
     Ok(())
 }
 fn db(_: sqlx::Error) -> StatusCode {
@@ -321,7 +387,8 @@ async fn pin(
     query("INSERT INTO artwork_annotations(work_id,image_id,kind,pinned) VALUES(?,?,?,?) ON CONFLICT(work_id,image_id) DO UPDATE SET pinned=excluded.pinned")
         .bind(&work).bind(&id).bind(&image.kind).bind(i64::from(input.pinned)).execute(&mut *tx).await.map_err(db)?;
     tx.commit().await.map_err(db)?;
-    crate::inventory::invalidate_catalogue_cache();
+    invalidate_artwork_cache(auth.store.cache_scope, &work);
+    crate::inventory::catalogue_changed(&auth.store).await;
     Ok(StatusCode::NO_CONTENT)
 }
 async fn list(
@@ -373,7 +440,7 @@ async fn lock_artwork(
         .execute(auth.store.pool())
         .await
         .map_err(db)?;
-    crate::inventory::invalidate_catalogue_cache();
+    crate::inventory::catalogue_changed(&auth.store).await;
     Ok(StatusCode::NO_CONTENT)
 }
 async fn artwork_locked(store: &IdentityStore, work: &str) -> Result<bool, sqlx::Error> {
@@ -438,25 +505,31 @@ async fn read(
     if ![0, 320, 640, 1280].contains(&width) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    // Check existence/ownership before returning 304; a deleted image cannot be revived by a validator.
-    let exists: i64 =
-        query_scalar("SELECT COUNT(*) FROM work_image_entries WHERE id=? AND work_id=?")
-            .bind(&id)
-            .bind(&work)
-            .fetch_one(&auth.store.pool)
+    // Another Core may have replaced or removed this image: read it live while one shares the
+    // database (multi-Core mode), from the in-process cache otherwise.
+    if !auth.store.shared_with_other_cores()
+        && let Some(sha256) = cached_artwork_sha(auth.store.cache_scope, &work, &id, width)
+    {
+        if let Ok(response) = auth
+            .store
+            .assets
+            .response_after_authorization(&sha256, &headers)
             .await
-            .map_err(db)?;
-    if exists == 0 {
-        return Err(StatusCode::NOT_FOUND);
+        {
+            return Ok(response);
+        }
+        evict_artwork_sha(auth.store.cache_scope, &work, &id, width);
     }
+    // Single joined lookup validates both entry ownership and width data in one query.
     let sha256: String = query_scalar("SELECT d.sha256 FROM work_image_data d JOIN work_image_entries e ON e.id=d.image_id WHERE e.work_id=? AND e.id=? AND d.width=?")
-        .bind(work)
-        .bind(id)
+        .bind(&work)
+        .bind(&id)
         .bind(i64::from(width))
         .fetch_optional(&auth.store.pool)
         .await
         .map_err(db)?
         .ok_or(StatusCode::NOT_FOUND)?;
+    store_artwork_sha(auth.store.cache_scope, work, id, width, sha256.clone());
     auth.store
         .assets
         .response_after_authorization(&sha256, &headers)
@@ -734,7 +807,10 @@ fn normalize_kind(bytes: Bytes, content: &str, kind: &str) -> Result<Encoded, St
         } else if image.width() <= width {
             source.clone().ok_or(StatusCode::INTERNAL_SERVER_ERROR)?
         } else {
-            crate::image_import::encode(&image.thumbnail(width, 4096), lossless)?
+            crate::image_import::encode(
+                &media_node::image_encoding::resize_bounded(&image, width, 4096),
+                lossless,
+            )?
         };
         variants.push((i64::from(width), "image/webp", bytes));
     }
@@ -853,7 +929,7 @@ pub(crate) async fn upload_internal(
         return Err(StatusCode::NOT_FOUND);
     }
     use sha2::{Digest, Sha256};
-    let source_sha256 = format!("{:x}", Sha256::digest(&bytes));
+    let source_sha256 = hex::encode(Sha256::digest(&bytes));
     let guessed = image::guess_format(&bytes).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
     if guessed.to_mime_type() != content {
         return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
@@ -1045,7 +1121,8 @@ pub(crate) async fn upload_internal(
         .bind(&work).bind(&id).bind(&kind).bind(&source_sha256).bind(crate::image_import::ENCODING)
         .execute(&mut *tx).await.map_err(db)?;
     tx.commit().await.map_err(db)?;
-    crate::inventory::invalidate_catalogue_cache();
+    invalidate_artwork_cache(store.cache_scope, &work);
+    crate::inventory::catalogue_changed(store).await;
     Ok((
         StatusCode::CREATED,
         Json(json!({"id":id,"duplicate":false})),
@@ -1098,7 +1175,8 @@ async fn remove(
         .await
         .map_err(db)?;
     tx.commit().await.map_err(db)?;
-    crate::inventory::invalidate_catalogue_cache();
+    invalidate_artwork_cache(auth.store.cache_scope, &work);
+    crate::inventory::catalogue_changed(&auth.store).await;
     Ok(StatusCode::NO_CONTENT)
 }
 #[derive(Deserialize)]
@@ -1129,6 +1207,9 @@ async fn order(
         query("INSERT INTO work_image_order(work_id,image_id,position) VALUES(?,?,?) ON CONFLICT(work_id,image_id) DO UPDATE SET position=excluded.position").bind(&work).bind(id).bind(position as i64).execute(&mut *tx).await.map_err(db)?;
     }
     tx.commit().await.map_err(db)?;
+    // A permutation keeps every aggregate of the fingerprints: invalidate explicitly, here and
+    // on the other Cores.
+    crate::inventory::catalogue_changed(&auth.store).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1443,5 +1524,30 @@ mod tests {
         let decoded = image::load_from_memory(&preview.2).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (320, 480));
         assert!(normalize(Bytes::from_static(b"invalid"), "image/png").is_err());
+    }
+
+    #[test]
+    fn artwork_sha_cache_isolates_scopes_and_evicts_on_invalidate() {
+        let scope_a = 9_900_001u64;
+        let scope_b = 9_900_002u64;
+        for (scope, work, id, width, sha) in [
+            (scope_a, "work-1", "img-1", 320, "sha-a-320"),
+            (scope_a, "work-1", "img-1", 640, "sha-a-640"),
+            (scope_a, "work-2", "img-1", 320, "sha-w2-320"),
+            (scope_b, "work-1", "img-1", 320, "sha-b-320"),
+        ] {
+            store_artwork_sha(scope, work.into(), id.into(), width, sha.into());
+        }
+
+        let hit = |scope, work, width| cached_artwork_sha(scope, work, "img-1", width);
+        assert_eq!(hit(scope_a, "work-1", 320).as_deref(), Some("sha-a-320"));
+        invalidate_artwork_cache(scope_a, "work-1");
+        assert_eq!(hit(scope_a, "work-1", 320), None);
+        assert_eq!(hit(scope_a, "work-1", 640), None);
+        assert_eq!(hit(scope_a, "work-2", 320).as_deref(), Some("sha-w2-320"));
+        assert_eq!(hit(scope_b, "work-1", 320).as_deref(), Some("sha-b-320"));
+
+        invalidate_artwork_cache(scope_a, "work-2");
+        invalidate_artwork_cache(scope_b, "work-1");
     }
 }

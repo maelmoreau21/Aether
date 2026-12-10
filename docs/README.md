@@ -7,6 +7,7 @@ Point d'entrée thématique de `docs/`. Les documents datés peuvent décrire un
 | Document | Rôle |
 | --- | --- |
 | [`../AGENTS.md`](../AGENTS.md) | Invariants et méthode de contribution des agents ; pas de mission par défaut |
+| [`ROADMAP.md`](ROADMAP.md) | Feuille de route vers une version aboutie (6 décembre 2026), dont la cryptographie post-quantique |
 | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) | Composants et frontières |
 | [`archive/MEMORY_2026-11-03.md`](archive/MEMORY_2026-11-03.md) | Archive historique des décisions |
 | [`archive/SPECIFICATION.md`](archive/SPECIFICATION.md) | Périmètre historique du premier démonstrateur P0/P1 |
@@ -24,7 +25,6 @@ Point d'entrée thématique de `docs/`. Les documents datés peuvent décrire un
 - [`LOCAL_ADMIN.md`](LOCAL_ADMIN.md) : SQLite et premier administrateur local.
 - [`AI_WORKFLOW.md`](AI_WORKFLOW.md) : méthode de contribution (périmètre, worktrees, validation, clôture).
 - [`PRODUCT_FEATURES.md`](PRODUCT_FEATURES.md) : fonctions produit livrées. [`archive/PRODUCT_BACKLOG_2026_10_20.md`](archive/PRODUCT_BACKLOG_2026_10_20.md) : demandes historiques du 20 octobre 2026, closes depuis.
-- [`JELLYFIN_FUNCTIONAL_GAPS.md`](JELLYFIN_FUNCTIONAL_GAPS.md) : comparaison fonctionnelle Jellyfin / Aether.
 - [`../CONTRIBUTING.md`](../CONTRIBUTING.md) et [`../CODE_OF_CONDUCT.md`](../CODE_OF_CONDUCT.md) : contribution et conduite.
 
 ## Architecture
@@ -40,10 +40,10 @@ Point d'entrée thématique de `docs/`. Les documents datés peuvent décrire un
 
 ## Média, bibliothèques et streaming
 
-- Formats et lecture : [`MEDIA_FORMATS.md`](MEDIA_FORMATS.md), [`STREAMING_COMPATIBILITY.md`](STREAMING_COMPATIBILITY.md), [`STREAMING_PERFORMANCE.md`](STREAMING_PERFORMANCE.md), [`STREAMING_SYSTEM_BENCHMARK.md`](STREAMING_SYSTEM_BENCHMARK.md), [`NAS_PLAYBACK_DIAGNOSTICS.md`](NAS_PLAYBACK_DIAGNOSTICS.md), [`PLAYBACK_DIAGNOSTICS.md`](PLAYBACK_DIAGNOSTICS.md), [`NEXT_MEDIA_TESTS.md`](NEXT_MEDIA_TESTS.md).
+- Formats et lecture : [`MEDIA_FORMATS.md`](MEDIA_FORMATS.md), [`STREAMING_COMPATIBILITY.md`](STREAMING_COMPATIBILITY.md), [`STREAMING_PERFORMANCE.md`](STREAMING_PERFORMANCE.md), [`STREAMING_SYSTEM_BENCHMARK.md`](STREAMING_SYSTEM_BENCHMARK.md), [`NAS_PLAYBACK_DIAGNOSTICS.md`](NAS_PLAYBACK_DIAGNOSTICS.md), [`PLAYBACK_DIAGNOSTICS.md`](PLAYBACK_DIAGNOSTICS.md).
 - Pistes et sources séparées : [`SEPARATED_MEDIA.md`](SEPARATED_MEDIA.md), [`PLAYER_TRACK_PREPARATION.md`](PLAYER_TRACK_PREPARATION.md).
 - Sous-titres, images, vignettes : [`SUBTITLE_ASS_RENDERING.md`](SUBTITLE_ASS_RENDERING.md), [`OPENSUBTITLES.md`](OPENSUBTITLES.md), [`CHAPTER_IMAGES.md`](CHAPTER_IMAGES.md), [`TRICKPLAY.md`](TRICKPLAY.md), [`ARTWORK_ROTATION.md`](ARTWORK_ROTATION.md), [`INTRO_SKIPPER.md`](INTRO_SKIPPER.md).
-- Bibliothèques et scanner : [`LIBRARIES_AND_SCANNER.md`](LIBRARIES_AND_SCANNER.md), [`LIBRARY_FOLDERS.md`](LIBRARY_FOLDERS.md), [`LIBRARY_OPTIONS.md`](LIBRARY_OPTIONS.md), [`LIBRARY_SCANNING_PLAN.md`](LIBRARY_SCANNING_PLAN.md).
+- Bibliothèques et scanner : [`LIBRARIES_AND_SCANNER.md`](LIBRARIES_AND_SCANNER.md), [`LIBRARY_FOLDERS.md`](LIBRARY_FOLDERS.md), [`LIBRARY_OPTIONS.md`](LIBRARY_OPTIONS.md).
 - Films locaux : [`LOCAL_FILM_SCANNER.md`](LOCAL_FILM_SCANNER.md), [`LOCAL_FILM_NFO.md`](LOCAL_FILM_NFO.md), [`LOCAL_FILM_POSTERS.md`](LOCAL_FILM_POSTERS.md).
 - Catalogue, musique et usages : [`CATALOGUE_PRESENTATION.md`](CATALOGUE_PRESENTATION.md), [`PLAYLISTS_AND_MUSIC.md`](PLAYLISTS_AND_MUSIC.md), [`RECOMMENDATIONS.md`](RECOMMENDATIONS.md), [`NOTIFICATIONS.md`](NOTIFICATIONS.md), [`SYNCPLAY.md`](SYNCPLAY.md).
 
@@ -58,21 +58,19 @@ Point d'entrée thématique de `docs/`. Les documents datés peuvent décrire un
 
 - Console : [`ADMIN_OVERVIEW.md`](ADMIN_OVERVIEW.md), [`ADMIN_CONSOLE.md`](ADMIN_CONSOLE.md), [`ADMIN_DEPLOYMENT.md`](ADMIN_DEPLOYMENT.md).
 - Sauvegardes : [`ADMIN_BACKUPS.md`](ADMIN_BACKUPS.md) (planification), [`BACKUP_BUNDLE.md`](BACKUP_BUNDLE.md) (format du paquet), [`BACKUP_RESTORE.md`](BACKUP_RESTORE.md) (restauration), [`BACKUP_RECOVERY.md`](BACKUP_RECOVERY.md) (récupération).
-- Déploiement : [`DEPLOYMENT.md`](DEPLOYMENT.md) (historique, renvoie vers Docker), [`DEPLOYMENT_DOCKER.md`](DEPLOYMENT_DOCKER.md), [`DEPLOYMENT_SYNOLOGY.md`](DEPLOYMENT_SYNOLOGY.md).
+- Déploiement : [`DEPLOYMENT_DOCKER.md`](DEPLOYMENT_DOCKER.md), [`DEPLOYMENT_SYNOLOGY.md`](DEPLOYMENT_SYNOLOGY.md).
 - Publication : [`CI_GHCR.md`](CI_GHCR.md), [`RELEASES_AND_VERSIONING.md`](RELEASES_AND_VERSIONING.md), [`GITHUB_GOVERNANCE_AND_MIGRATION.md`](GITHUB_GOVERNANCE_AND_MIGRATION.md).
-- Réglages : [`SETTINGS_AND_REFRESH.md`](SETTINGS_AND_REFRESH.md), [`SETTINGS_REVIEW.md`](SETTINGS_REVIEW.md), [`PREFERENCES.md`](PREFERENCES.md).
+- Réglages : [`SETTINGS_AND_REFRESH.md`](SETTINGS_AND_REFRESH.md), [`PREFERENCES.md`](PREFERENCES.md).
 - Métadonnées traduites par compte : [`METADATA_LOCALIZATION.md`](METADATA_LOCALIZATION.md).
 - Stockage en lecture seule, caches, NFO, identifiants et renommages : [`STORAGE_AND_CACHES.md`](STORAGE_AND_CACHES.md).
 - Interface bilingue, langues séparées, formats et caches : [`I18N.md`](I18N.md).
 
 ## Extensions (plugins)
 
-- [`EXTENSIONS.md`](EXTENSIONS.md) : décision et parcours vertical.
 - [`EXTENSIONS_API.md`](EXTENSIONS_API.md) et [`extensions-v1.openapi.json`](extensions-v1.openapi.json) : API v1.
 - [`EXTENSION_REPOSITORIES.md`](EXTENSION_REPOSITORIES.md), [`STARTUP_AND_PLUGIN_CATALOGUE.md`](STARTUP_AND_PLUGIN_CATALOGUE.md) : dépôts et catalogue.
 - [`EXTENSION_STORAGE.md`](EXTENSION_STORAGE.md) et [`PLUGIN_STORAGE.md`](PLUGIN_STORAGE.md) : stockage des extensions (deux angles, à lire ensemble).
 - [`PLUGIN_UPDATE_LIFECYCLE.md`](PLUGIN_UPDATE_LIFECYCLE.md), [`PLUGIN_SETTINGS_AND_COLLECTIONS.md`](PLUGIN_SETTINGS_AND_COLLECTIONS.md) : mises à jour, paramètres, collections.
-- [`FUTURE_PLUGIN_ARCHITECTURE.md`](FUTURE_PLUGIN_ARCHITECTURE.md) : écosystème futur (prospectif).
 - [`CORE_PLUGIN_RESPONSIBILITIES.md`](CORE_PLUGIN_RESPONSIBILITIES.md) : matrice Core / extensions, duplications confirmées et feuille de route.
 
 ## Player et UX
@@ -87,7 +85,7 @@ Point d'entrée thématique de `docs/`. Les documents datés peuvent décrire un
 - [`TEST_PLAN.md`](TEST_PLAN.md) : plan de tests de référence.
 - [`MANUAL_BROWSER_CHECKS.md`](MANUAL_BROWSER_CHECKS.md) : vérifications humaines restantes.
 - [`CI_GHCR.md`](CI_GHCR.md) : CI et publication GHCR.
-- `evidence/` : preuves datées (journaux, captures, rapports) ; **ne pas réorganiser**, des scripts et la CI y écrivent.
+- `evidence/` : sortie locale des bancs navigateur et de la CI (rapports, captures), **ignorée par Git** depuis le 30 novembre 2026. Les preuves d'octobre–novembre 2026 citées par chemin dans les documents restent consultables dans l'historique Git (avant le commit qui les a supprimées).
 
 ## Archive
 
@@ -95,14 +93,14 @@ Rapports datés, missions et expériences terminées, conservés pour l'historiq
 
 | Dossier | Contenu |
 | --- | --- |
-| [`archive/`](archive/) | Anciennes notes et décisions ([`archive/MEMORY_2026-11-03.md`](archive/MEMORY_2026-11-03.md)) |
+| [`archive/`](archive/) | Anciennes notes et décisions ([`archive/MEMORY_2026-11-03.md`](archive/MEMORY_2026-11-03.md), journal d'[architecture](archive/ARCHITECTURE_HISTORY.md), décision et prospective [extensions](archive/EXTENSIONS_DECISION_2026_10.md)) |
 | `archive/missions/` | Missions datées du 3 novembre 2026 (`MISSION_*`) et mission streaming 3.2 |
-| `archive/audits/` | Audits ponctuels : couverture backlog, sortie P1, extensions, lecteur |
+| `archive/audits/` | Audits ponctuels : couverture backlog, sortie P1, extensions, lecteur, revue des paramètres, comparaison Jellyfin |
 | `archive/ci/` | Bilans CI/Docker datés (lot A01, trois P0, multi-arch, résultats Docker P2) |
 | `archive/fixes/` | Correctifs ponctuels (NAS, métadonnées, UI, sélection audio AV1/Opus) |
 | `archive/ux/` | Jalons de refonte UX d'octobre 2026 (`UX_*`) |
-| `archive/player-experiments/` | Expériences P0C (MSE, Shaka, marges audio) et rapports lecteur datés |
-| `archive/milestones/` | Jalons P0/P1/P3-P4, ancien prompt de démarrage et livrable de refonte du stockage |
+| `archive/player-experiments/` | Expériences P0C (MSE, Shaka, marges audio), plan média 10 bits/5.1 et rapports lecteur datés |
+| `archive/milestones/` | Jalons P0/P1/P3-P4, plan du scanner P1, prototype de déploiement, ancien prompt de démarrage et refonte du stockage |
 
 ## Conventions de documentation (CONTRIBUTING-docs)
 
@@ -112,6 +110,6 @@ Rapports datés, missions et expériences terminées, conservés pour l'historiq
 - **Quand archiver** : mission, audit, expérience, correctif ou jalon terminé et dont le contenu utile a été reporté dans un document vivant ; ou document remplacé par un autre. Utiliser `git mv` (historique conservé), jamais de suppression sans trace.
 - **Après un déplacement** : corriger tous les liens entrants (`*.md`, scripts, `.github/`, code) et ajouter le document à l'index ci-dessus. Vérifier que les liens relatifs Markdown résolvent.
 - **Références** : ne déplacer les chemins actifs qu'après vérification de tous leurs consommateurs ; l'historique peut être réorganisé si ses liens sont mis à jour.
-- **Preuves** : les journaux et captures vont dans `evidence/<date>/<sujet>/`, pas dans les documents ; un document cite la preuve, il ne la remplace pas.
+- **Preuves** : les scripts écrivent journaux et captures dans `evidence/<date>/<sujet>/`, non versionné. Un document résume le résultat (commande, date, réussite/échec, limites) ; il ne committe pas les captures.
 - **Secrets** : aucune clé, jeton ni mot de passe réel dans la documentation.
 - **Doublons** : privilégier un renvoi croisé à une fusion risquée ; en cas de contenu réellement redondant, fusionner dans le document vivant et archiver l'ancien avec renvoi.

@@ -418,7 +418,26 @@ pub(super) async fn apply(
     .await
     .map_err(db)?;
 
+    // Always reset episode-still attempts for a newly identified series so the background
+    // episode-still worker fetches unique thumbnails even when the chosen provider (e.g. TVDB)
+    // does not include episode still URLs in its series details response.
+    if kind == "series" {
+        let _ = query(
+            "DELETE FROM artwork_auto_attempts \
+             WHERE mode LIKE 'episode-still%' \
+             AND work_id IN ( \
+                 SELECT ep.work_id FROM inventory_episodes ep \
+                 JOIN inventory_seasons s ON s.id=ep.season_id \
+                 WHERE s.series_id=? \
+             )",
+        )
+        .bind(&input.work_id)
+        .execute(&mut *tx)
+        .await;
+    }
+
     // Enrich seasons and episodes if this is a series
+    let mut episode_stills: Vec<(String, String)> = Vec::new();
     if kind == "series"
         && let Some(seasons) = proposal.get("seasons").and_then(Value::as_array)
     {
@@ -482,9 +501,16 @@ pub(super) async fn apply(
                         if let Some(r) = ep.get("runtimeMinutes").and_then(Value::as_u64) {
                             ep_meta.insert("runtime".into(), json!(r));
                         }
-                        if let Some(st) = ep.get("stillUrl").and_then(Value::as_str) {
+                        if let Some(st) = ep
+                            .get("stillUrl")
+                            .and_then(Value::as_str)
+                            .filter(|s| s.starts_with("https://"))
+                        {
                             ep_meta.insert("still_url".into(), json!(st));
                             ep_meta.insert("thumb_url".into(), json!(st));
+                            if episode_stills.len() < 500 {
+                                episode_stills.push((ep_wid.clone(), st.to_owned()));
+                            }
                         }
                         if let Some(rt) = ep.get("rating").and_then(Value::as_f64) {
                             ep_meta.insert("rating".into(), json!(rt));
@@ -516,6 +542,9 @@ pub(super) async fn apply(
         "metadata.identified",
     )
     .await?;
+    crate::inventory::bump_shared_generation(&mut tx)
+        .await
+        .map_err(db)?;
     tx.commit().await.map_err(db)?;
 
     // Optional image import (Poster and Backdrop)
@@ -561,7 +590,19 @@ pub(super) async fn apply(
             )
             .await;
         }
+
+        if !episode_stills.is_empty() {
+            let store = auth.store.clone();
+            let provider = input.provider.clone();
+            tokio::spawn(async move {
+                for (ep_wid, url) in episode_stills {
+                    let _ = adapters::import_episode_still(&store, &provider, &ep_wid, &url, true)
+                        .await;
+                }
+            });
+        }
     }
+    super::request_artwork_check();
 
     Ok(Json(json!({
         "success": true,

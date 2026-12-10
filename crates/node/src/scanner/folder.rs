@@ -1,6 +1,6 @@
 use super::*;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},
     io,
     path::{Path, PathBuf},
@@ -35,6 +35,17 @@ pub(super) async fn artwork_cached(
 pub struct FolderVideos {
     entries: Vec<(Option<OsString>, String)>,
     pub(crate) sidecar_paths: Vec<PathBuf>,
+    image_names: HashSet<OsString>,
+}
+
+fn image_key(name: &OsStr) -> OsString {
+    #[cfg(windows)]
+    {
+        if let Some(s) = name.to_str() {
+            return OsString::from(s.to_ascii_lowercase());
+        }
+    }
+    name.to_os_string()
 }
 
 impl FolderVideos {
@@ -47,11 +58,20 @@ impl FolderVideos {
         let mut read_dir = tokio::fs::read_dir(dir_path).await?;
         let mut entries = Vec::new();
         let mut sidecar_paths = Vec::new();
+        let mut image_names = HashSet::new();
         while let Some(entry) = read_dir.next_entry().await? {
             let p = entry.path();
             let file_name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
             if ignored(file_name) {
                 continue;
+            }
+            if p.extension().and_then(|s| s.to_str()).is_some_and(|s| {
+                s.eq_ignore_ascii_case("jpg")
+                    || s.eq_ignore_ascii_case("jpeg")
+                    || s.eq_ignore_ascii_case("png")
+                    || s.eq_ignore_ascii_case("webp")
+            }) {
+                image_names.insert(image_key(&entry.file_name()));
             }
             if p.extension().and_then(|s| s.to_str()).is_some_and(|s| {
                 [
@@ -85,7 +105,12 @@ impl FolderVideos {
         Ok(Self {
             entries,
             sidecar_paths,
+            image_names,
         })
+    }
+
+    pub fn has_image(&self, file_name: &OsStr) -> bool {
+        self.image_names.contains(&image_key(file_name))
     }
 
     pub fn all_match_identity(&self, key: &str) -> bool {

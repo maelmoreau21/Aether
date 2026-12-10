@@ -621,6 +621,11 @@ async fn oidc_rejects_invalid_state_browser_nonce_signature_claims_and_groups() 
     )
     .await;
     assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    // A browser lands on the sign-in page with the reason, not on raw JSON.
+    let page = denied.into_body().collect().await.unwrap().to_bytes();
+    assert!(String::from_utf8_lossy(&page).contains(
+        "http-equiv=\"refresh\" content=\"0;url=/app/login?error=oidc_invalid_response\""
+    ));
     assert_eq!(
         f.provider
             .exchanges
@@ -864,7 +869,7 @@ async fn oidc_signature_algorithm_audience_and_identity_collisions() {
     let hmac = jsonwebtoken::encode(
         &jsonwebtoken::Header::default(),
         &claims,
-        &jsonwebtoken::EncodingKey::from_secret(b"not-an-RSA-key"),
+        &jsonwebtoken::EncodingKey::from_secret(b"not-an-RSA-key").unwrap(),
     )
     .unwrap();
     assert!(f.s.claims(&d, &hmac, nonce).await.is_err());

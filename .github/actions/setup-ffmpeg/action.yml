@@ -9,15 +9,25 @@ runs:
       run: |
         . /etc/os-release
         echo "distribution=$ID-$VERSION_ID" >> "$GITHUB_OUTPUT"
-    - uses: actions/cache@v4
+    - uses: actions/cache@v6
       id: ffmpeg
       with:
         path: ${{ runner.temp }}/media-ffmpeg
-        key: ffmpeg-9.0.2-${{ runner.os }}-${{ runner.arch }}-${{ steps.platform.outputs.distribution }}-${{ hashFiles('scripts/build-ffmpeg.sh') }}
+        key: ffmpeg-9.1-${{ runner.os }}-${{ runner.arch }}-${{ steps.platform.outputs.distribution }}-${{ hashFiles('scripts/build-ffmpeg.sh') }}
     - name: Install source build dependencies
       if: steps.ffmpeg.outputs.cache-hit != 'true'
       shell: bash
-      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential ca-certificates curl xz-utils nasm pkg-config libaom-dev libopus-dev libx264-dev libx265-dev libwebp-dev
+      run: |
+        sudo apt-get update
+        if ! apt-cache show libopus-dev >/dev/null 2>&1; then
+          . /etc/os-release
+          arch=$(dpkg --print-architecture)
+          case "$arch" in amd64|i386) uri="http://archive.ubuntu.com/ubuntu/" ;; *) uri="http://ports.ubuntu.com/ubuntu-ports/" ;; esac
+          printf 'Types: deb\nURIs: %s\nSuites: %s %s-updates %s-security\nComponents: main restricted universe multiverse\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+            "$uri" "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" | sudo tee /etc/apt/sources.list.d/ubuntu-ci-fallback.sources >/dev/null
+          sudo apt-get update
+        fi
+        sudo apt-get install -y --no-install-recommends build-essential ca-certificates curl xz-utils nasm pkg-config libaom-dev libopus-dev libx264-dev libx265-dev libwebp-dev
     - name: Verify cached FFmpeg runtime dependencies
       if: steps.ffmpeg.outputs.cache-hit == 'true'
       shell: bash
@@ -27,13 +37,19 @@ runs:
           echo 'Cached FFmpeg is executable; no apt installation needed.'
         else
           # Shared codec libraries are not part of the binary cache. Restore
-          # only their runtime packages if this runner does not provide them.
+          # the runtime dependencies FFmpeg 9.1 was linked against.
           sudo apt-get update
-          mapfile -t codecs < <(apt-cache pkgnames | grep -E '^lib(aom[0-9]+|opus0|x264-[0-9]+|x265-[0-9]+|webp[0-9]+|webpmux[0-9]+)$' | sort -u)
-          test "${#codecs[@]}" -ge 4
-          sudo apt-get install -y --no-install-recommends "${codecs[@]}"
+          if ! apt-cache show libopus-dev >/dev/null 2>&1; then
+            . /etc/os-release
+            arch=$(dpkg --print-architecture)
+            case "$arch" in amd64|i386) uri="http://archive.ubuntu.com/ubuntu/" ;; *) uri="http://ports.ubuntu.com/ubuntu-ports/" ;; esac
+            printf 'Types: deb\nURIs: %s\nSuites: %s %s-updates %s-security\nComponents: main restricted universe multiverse\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+              "$uri" "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" | sudo tee /etc/apt/sources.list.d/ubuntu-ci-fallback.sources >/dev/null
+            sudo apt-get update
+          fi
+          sudo apt-get install -y --no-install-recommends libaom-dev libopus-dev libx264-dev libx265-dev libwebp-dev
         fi
-    - name: Build FFmpeg 9.0.2
+    - name: Build FFmpeg 9.1
       if: steps.ffmpeg.outputs.cache-hit != 'true'
       shell: bash
       run: bash scripts/build-ffmpeg.sh "$RUNNER_TEMP/media-ffmpeg" fixtures
@@ -41,8 +57,8 @@ runs:
       shell: bash
       run: |
         echo "$RUNNER_TEMP/media-ffmpeg/bin" >> "$GITHUB_PATH"
-        "$RUNNER_TEMP/media-ffmpeg/bin/ffmpeg" -version | head -n 1 | grep -F 'ffmpeg version 9.0.2'
-        "$RUNNER_TEMP/media-ffmpeg/bin/ffprobe" -version | head -n 1 | grep -F 'ffprobe version 9.0.2'
+        "$RUNNER_TEMP/media-ffmpeg/bin/ffmpeg" -version | head -n 1 | grep -F 'ffmpeg version 9.1'
+        "$RUNNER_TEMP/media-ffmpeg/bin/ffprobe" -version | head -n 1 | grep -F 'ffprobe version 9.1'
         # Check the fixture profile on both fresh builds and restored binary caches.
         "$RUNNER_TEMP/media-ffmpeg/bin/ffmpeg" -hide_banner -v error \
           -f lavfi -i 'testsrc2=size=16x16:rate=1' \

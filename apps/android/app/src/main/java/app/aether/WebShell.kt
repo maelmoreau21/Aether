@@ -127,7 +127,12 @@ fun WebScreen(model: AetherViewModel) {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     if (sameOrigin(request.url)) return false
                     // Links to other sites (trailers, providers, help) open in the browser.
-                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
+                    // Web addresses only: a page must not hand an intent:, file:, content: or
+                    // aether: address (this application's own sign-in return) to the system.
+                    val scheme = request.url.scheme?.lowercase()
+                    if (scheme == "https" || scheme == "http") {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
+                    }
                     return true
                 }
 

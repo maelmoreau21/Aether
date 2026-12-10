@@ -87,12 +87,26 @@ pub struct IdentityStore {
     /// Identity of the opened database, shared by every clone and never reused in this
     /// process. Process-wide caches key on it; a clone's address changes per request.
     pub(crate) cache_scope: u64,
+    /// Random identity of this Core process (multi-Core): generated each time a database is
+    /// opened, so two stores in one process behave as two Cores. Owns durable leases.
+    pub(crate) instance_id: std::sync::Arc<str>,
+    /// Whether the opened database is PostgreSQL (the only engine shared by several Cores).
+    pub(crate) postgres: bool,
+    /// One backup at a time per opened database, shared by manual and scheduled backups of every
+    /// clone. Across Cores (PostgreSQL) a session advisory lock adds the same exclusion.
+    pub(crate) backup_gate: std::sync::Arc<tokio::sync::Semaphore>,
+    /// Multi-Core state of process-local caches: other live Cores, in-process catalogue epoch.
+    pub(crate) coherence: std::sync::Arc<crate::coherence::Coherence>,
 }
 
 static NEXT_CACHE_SCOPE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 fn next_cache_scope() -> u64 {
     NEXT_CACHE_SCOPE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+fn new_instance_id() -> std::sync::Arc<str> {
+    uuid::Uuid::new_v4().to_string().into()
 }
 
 static ACTIVE_STORE: std::sync::RwLock<Option<IdentityStore>> = std::sync::RwLock::new(None);
@@ -152,10 +166,26 @@ fn open_assets(
     )))
 }
 
+const MIN_POSTGRES_CONNECTIONS: u32 = 4;
+
+/// Page cache shared out across the SQLite pool. Each connection owns a private cache, so a
+/// fixed per-connection size multiplies with the pool (24 x 32 MB came to about 750 MB of RSS).
+const SQLITE_CACHE_BUDGET_KIB: i64 = 192 * 1024;
+
+/// `PRAGMA cache_size` for one pooled connection: `MEDIA_SQLITE_CACHE_KIB` verbatim when set
+/// (negative = KiB, positive = pages, as SQLite reads it), otherwise the budget divided by
+/// the pool size, kept between 2 MiB and the former 32 MB default.
+fn sqlite_cache_size(configured: Option<&str>, max_connections: u32) -> i64 {
+    if let Some(value) = configured.and_then(|v| v.trim().parse::<i64>().ok()) {
+        return value;
+    }
+    -(SQLITE_CACHE_BUDGET_KIB / i64::from(max_connections.max(1))).clamp(2_048, 32_000)
+}
+
 fn configure_pool_options(is_sqlite: bool) -> Result<AnyPoolOptions, IdentityError> {
-    let default_max = if is_sqlite { 8 } else { 16 };
-    let default_min = if is_sqlite { 1 } else { 2 };
-    let default_acquire = if is_sqlite { 15 } else { 30 };
+    let default_max = if is_sqlite { 24 } else { 16 };
+    let default_min = 2;
+    let default_acquire = if is_sqlite { 25 } else { 30 };
 
     let max = match std::env::var("MEDIA_DB_MAX_CONNECTIONS")
         .or_else(|_| std::env::var("MEDIA_DB_POOL_MAX"))
@@ -166,6 +196,15 @@ fn configure_pool_options(is_sqlite: bool) -> Result<AnyPoolOptions, IdentityErr
         },
         Err(std::env::VarError::NotPresent) => default_max,
         Err(_) => return Err(IdentityError::Configuration),
+    };
+
+    // PostgreSQL passes hold one connection for a session advisory lock (scheduling pass,
+    // backup) while their statements acquire others: below this floor they would wait on
+    // themselves until the acquire timeout. Clamp rather than refuse an existing configuration.
+    let max = if is_sqlite {
+        max
+    } else {
+        max.max(MIN_POSTGRES_CONNECTIONS)
     };
 
     let min = match std::env::var("MEDIA_DB_MIN_CONNECTIONS")
@@ -218,6 +257,19 @@ impl IdentityStore {
     pub fn plugins_path(&self) -> &Path {
         &self.plugins_path
     }
+    /// Identity of this Core process in `core_instances` and `durable_tasks.lease_owner`.
+    pub fn instance_id(&self) -> &str {
+        &self.instance_id
+    }
+    /// Whether this store runs on PostgreSQL (several Cores may then share the database).
+    pub fn is_postgres(&self) -> bool {
+        self.postgres
+    }
+    /// Whether another live Core shares this database (multi-Core mode, PostgreSQL only), as
+    /// of this Core's last heartbeat. Process-local caches validate against the database then.
+    pub fn shared_with_other_cores(&self) -> bool {
+        self.coherence.shared()
+    }
     /// Explicit external PostgreSQL connection; never transfers SQLite data.
     pub async fn open_postgres(url: &str) -> Result<Self, IdentityError> {
         sqlx::any::install_default_drivers();
@@ -232,6 +284,13 @@ impl IdentityStore {
                     // default custom plans PostgreSQL re-plans the permission and catalogue
                     // queries on every call, which costs more than running them.
                     crate::database::query("SET plan_cache_mode = force_generic_plan")
+                        .execute(&mut *conn)
+                        .await?;
+                    // Prevent parallel query workers from allocating dynamic POSIX shared
+                    // memory segments in Docker's default 64 MiB `/dev/shm`, which triggers
+                    // `could not resize shared memory segment "/PostgreSQL...": Out of memory`
+                    // under background notification/catalogue scans on large libraries.
+                    crate::database::query("SET max_parallel_workers_per_gather = 0")
                         .execute(&mut *conn)
                         .await?;
                     Ok(())
@@ -250,6 +309,10 @@ impl IdentityStore {
             node_registry: std::sync::Arc::new(crate::nodes::NodeRuntimeRegistry::new()),
             cors_origins: std::sync::Arc::new(std::sync::RwLock::new(Vec::new())),
             cache_scope: next_cache_scope(),
+            instance_id: new_instance_id(),
+            postgres: true,
+            backup_gate: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
+            coherence: std::sync::Arc::new(crate::coherence::Coherence::new()),
         };
         register_active_store(&store);
         Ok(store)
@@ -287,7 +350,7 @@ impl IdentityStore {
             .ok()
             .and_then(|v| v.parse().ok())
             .map(Duration::from_secs)
-            .unwrap_or(Duration::from_secs(15));
+            .unwrap_or(Duration::from_secs(30));
         Self::open_with_timeout(path, busy_timeout).await
     }
 
@@ -310,6 +373,10 @@ impl IdentityStore {
         let mut retries = 0;
         let pool = loop {
             let pool_opts = configure_pool_options(true)?;
+            let cache_kib = sqlite_cache_size(
+                std::env::var("MEDIA_SQLITE_CACHE_KIB").ok().as_deref(),
+                pool_opts.get_max_connections(),
+            );
             match pool_opts
                 .after_connect(move |conn, _| {
                     Box::pin(async move {
@@ -327,10 +394,6 @@ impl IdentityStore {
                         crate::database::query("PRAGMA synchronous = NORMAL")
                             .execute(&mut *conn)
                             .await?;
-                        let cache_kib = std::env::var("MEDIA_SQLITE_CACHE_KIB")
-                            .ok()
-                            .and_then(|v| v.parse::<i64>().ok())
-                            .unwrap_or(-32000);
                         let pragma_cache =
                             sqlx::AssertSqlSafe(format!("PRAGMA cache_size = {cache_kib}"));
                         crate::database::query(pragma_cache)
@@ -379,6 +442,12 @@ impl IdentityStore {
         crate::database::query("PRAGMA foreign_keys = ON")
             .execute(&mut *conn)
             .await?;
+        let _ = crate::database::query("PRAGMA analysis_limit = 400")
+            .execute(&mut *conn)
+            .await;
+        let _ = crate::database::query("PRAGMA optimize")
+            .execute(&mut *conn)
+            .await;
         drop(conn);
         let store = Self {
             assets: open_assets(&pool, Some(path))?,
@@ -388,6 +457,10 @@ impl IdentityStore {
             node_registry: std::sync::Arc::new(crate::nodes::NodeRuntimeRegistry::new()),
             cors_origins: std::sync::Arc::new(std::sync::RwLock::new(Vec::new())),
             cache_scope: next_cache_scope(),
+            instance_id: new_instance_id(),
+            postgres: false,
+            backup_gate: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
+            coherence: std::sync::Arc::new(crate::coherence::Coherence::new()),
         };
         register_active_store(&store);
         Ok(store)
@@ -527,6 +600,21 @@ mod tests {
     use super::*;
 
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn sqlite_page_cache_is_a_budget_shared_by_the_pool() {
+        // Default pool of 24: 8 MiB each, 192 MiB in all instead of 24 x 32 MB.
+        assert_eq!(sqlite_cache_size(None, 24), -8_192);
+        assert!(sqlite_cache_size(None, 24) * 24 >= -SQLITE_CACHE_BUDGET_KIB);
+        // Small pools keep the former per-connection ceiling, huge ones a 2 MiB floor.
+        assert_eq!(sqlite_cache_size(None, 1), -32_000);
+        assert_eq!(sqlite_cache_size(None, 0), -32_000);
+        assert_eq!(sqlite_cache_size(None, 500), -2_048);
+        // An explicit setting is applied as SQLite reads it, pages or KiB.
+        assert_eq!(sqlite_cache_size(Some("-64000"), 24), -64_000);
+        assert_eq!(sqlite_cache_size(Some(" 2000 "), 24), 2_000);
+        assert_eq!(sqlite_cache_size(Some("lots"), 24), -8_192);
+    }
 
     #[test]
     fn test_pool_configuration_defaults_and_validation() {

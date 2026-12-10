@@ -1,20 +1,21 @@
 # ==============================================================================
-# EXEMPLE DE DÉPLOIEMENT MULTI-MACHINE AVEC POSTGRESQL 18
+# EXEMPLE DE DÉPLOIEMENT MULTI-MACHINE AVEC POSTGRESQL 19
 # ==============================================================================
 # Architecture :
-# - MACHINE A (Serveur Web / Core) : Core + Reverse Proxy HTTPS + PostgreSQL 18
+# - MACHINE A (Serveur Web / Core) : Core + Reverse Proxy HTTPS + PostgreSQL 19
 # - MACHINE B (Serveur de stockage / NAS) : Media Node avec vos disques de médias
 # ==============================================================================
 
 # ------------------------------------------------------------------------------
-# FICHIER 1 : Sur la MACHINE A (Core + PostgreSQL 18)
+# FICHIER 1 : Sur la MACHINE A (Core + PostgreSQL 19)
 # Sauvegardez ce bloc dans un fichier `docker-compose.yml` sur votre Machine A.
 # ------------------------------------------------------------------------------
 # services:
 #   postgres:
-#     image: postgres:18-alpine
+#     image: postgres:19-alpine
 #     container_name: aether-postgres
 #     restart: unless-stopped
+#     shm_size: 256m
 #     environment:
 #       POSTGRES_DB: aether_db
 #       POSTGRES_USER: aether_user
@@ -38,7 +39,7 @@
 #       # ⚠️ Doit être en HTTPS pour tout accès hors localhost
 #       - MEDIA_PUBLIC_URL=https://aether.mondomaine.lan
 #       - MEDIA_CORE_INTERNAL_URL=https://aether.mondomaine.lan
-#       # Configuration PostgreSQL 18 :
+#       # Configuration PostgreSQL 19 :
 #       - MEDIA_DB_ENGINE=postgres
 #       - MEDIA_BACKUP_DIR=/backups
 #       # Backups are unencrypted: protect the mounted archive volume and its copies.

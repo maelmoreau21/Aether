@@ -19,23 +19,16 @@
   import { DEFAULT_NAME } from '../../../lib/config/brand';
 
   import AdminOverview from '../../../lib/admin/AdminOverview.svelte';
-  import Statistics from '../../../lib/statistics/Statistics.svelte';
   import { defaultLibraryOptions } from '../../../lib/admin/types';
   import AdminLibraries from '../../../lib/admin/AdminLibraries.svelte';
   import AdminNodes from '../../../lib/admin/AdminNodes.svelte';
   import AdminUsers from '../../../lib/admin/AdminUsers.svelte';
   import AdminTasks from '../../../lib/admin/AdminTasks.svelte';
   import AdminMaintenance from '../../../lib/admin/AdminMaintenance.svelte';
-  import AdminServerLogs from '../../../lib/admin/AdminServerLogs.svelte';
-  import AdminLogFiles from '../../../lib/admin/AdminLogFiles.svelte';
   import AutomationTasks from '../../../lib/admin/AutomationTasks.svelte';
   import AdminCapabilities from '../../../lib/admin/AdminCapabilities.svelte';
-  import Requests from '../../../lib/applications/Requests.svelte';
-  import Reports from '../../../lib/applications/Reports.svelte';
-  import AcquisitionAdmin from '../../../lib/applications/AcquisitionAdmin.svelte';
   import AdminGroups from '../../../lib/admin/AdminGroups.svelte';
   import AdminApiKeys from '../../../lib/admin/AdminApiKeys.svelte';
-  import AvatarCollections from '../../../lib/admin/AvatarCollections.svelte';
   import type { UserGroup } from '../../../lib/admin/request';
   import { t } from '../../../lib/i18n';
 
@@ -80,12 +73,15 @@
       ...init,
       credentials: 'same-origin',
       cache: 'no-store',
-      signal: AbortSignal.timeout(10000)
+      signal: AbortSignal.timeout(30000)
     });
     if (response.status === 401) throw new Error($t('your_session_has_expired_sign_in'));
     if (response.status === 403) throw new Error($t('access_denied_check_your_session_and'));
-    if (response.status === 400 || response.status === 409) {
+    if (response.status === 400) {
       throw new Error($t('configuration_refused_check_the_name_the'));
+    }
+    if (response.status === 409) {
+      throw new Error($t('library_conflict_scan_in_progress'));
     }
     if (response.status === 502) {
       throw new Error($t('the_remote_media_node_is_unreachable'));
@@ -158,7 +154,7 @@
       const [data, accounts, configured, nodeList, memberships] = await Promise.all([
         request<{ libraries: Library[] }>('/api/v1/admin/libraries'),
         request<{ users: AuthUser[] }>('/api/v1/admin/users'),
-        request<{ roots: string[]; localRoots?: string[] }>('/api/v1/admin/roots'),
+        request<{ roots: string[]; localRoots?: string[] }>('/api/v1/admin/roots').catch((): { roots: string[]; localRoots?: string[] } => ({ roots: [] })),
         request<{ nodes: AdminNode[] }>('/api/v1/admin/nodes').catch(() => { nodesError = $t('media_node_status_unavailable_try_again'); return { nodes: [] as AdminNode[] }; }),
         request<{ groups: UserGroup[] }>('/api/v1/admin/groups')
       ]);
@@ -169,7 +165,7 @@
       nodes = nodeList.nodes;
       reset();
       // Scan status fills in after the forms are usable, without repeating access queries.
-      void refreshScans();
+      void refreshScans(true);
     } catch (failure) {
       error = failure instanceof Error ? failure.message : $t('loading_impossible');
     } finally {
@@ -184,8 +180,9 @@
     error = '';
     notice = '';
     try {
-      await request(editing ? `/api/v1/admin/libraries/${encodeURIComponent(editing)}` : '/api/v1/admin/libraries', {
-        method: editing ? 'PUT' : 'POST',
+      const targetId = editing;
+      const saved = await request<Library>(targetId ? `/api/v1/admin/libraries/${encodeURIComponent(targetId)}` : '/api/v1/admin/libraries', {
+        method: targetId ? 'PUT' : 'POST',
         headers: { 'content-type': 'application/json', 'x-csrf-token': $session.csrfToken },
         body: JSON.stringify({ name: name.trim(), kind, nodeId: folders[0]?.nodeId ?? nodeId, root: folders[0]?.root ?? root, folders, enabled, excludedPatterns: excludedPatterns.trim(), userIds, options: libraryOptions })
       });
@@ -197,7 +194,7 @@
       nodes = nodeList.nodes;
       reset();
       notice = $t('library_saved_access_permissions_are_managed');
-      return true;
+      return targetId ?? saved?.id ?? true;
     } catch (failure) {
       error = failure instanceof Error ? failure.message : $t('saving_failed');
       return false;
@@ -283,13 +280,18 @@
     }
   }
 
-  async function refreshScans() {
+  async function refreshScans(includeAll = false) {
     if (polling || !administrator) return;
     polling = true;
     try {
       const scannable = libraries.filter(
-        library => (library.kind === 'films' || library.kind === 'series' || library.kind === 'music') && library.enabled && !library.id.startsWith('fixture-')
+        library =>
+          (library.kind === 'films' || library.kind === 'series' || library.kind === 'music') &&
+          library.enabled &&
+          !library.id.startsWith('fixture-') &&
+          (includeAll || scans[library.id]?.status === 'queued' || scans[library.id]?.status === 'running')
       );
+      if (scannable.length === 0) return;
       const results = await Promise.all(
         scannable.map(async library => [
           library.id,
@@ -297,7 +299,17 @@
         ] as const)
       );
       for (const [id, scan] of results) {
-        if (scans[id]?.status !== scan.status && !['queued', 'running'].includes(scan.status)) invalidateCatalog(id);
+        const previous = scans[id];
+        const terminal = !['queued', 'running'].includes(scan.status);
+        if (
+          terminal &&
+          (!previous ||
+            previous.status !== scan.status ||
+            previous.discovered !== scan.discovered ||
+            previous.probed !== scan.probed)
+        ) {
+          invalidateCatalog(id);
+        }
         scans[id] = scan;
       }
     } catch (failure) {
@@ -357,6 +369,7 @@
     };
     window.addEventListener('hashchange', hashHandler);
     const timer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
       if (Object.values(scans).some(scan => scan.status === 'queued' || scan.status === 'running')) {
         void refreshScans();
       }
@@ -419,7 +432,13 @@
           {#if currentHash === '#playback-section'}<AdminPlayback />{/if}
 
           <!-- Section 1: Dashboard Overview -->
-          <div hidden={currentHash !== '#statistics-section'}><Statistics administrator embedded active={currentHash === '#statistics-section'} /></div>
+          {#if currentHash === '#statistics-section'}
+            <div>
+              {#await import('../../../lib/statistics/Statistics.svelte') then { default: Statistics }}
+                <Statistics administrator embedded active={true} />
+              {/await}
+            </div>
+          {/if}
           <div hidden={currentHash !== "#overview"}>
           <AdminOverview active={currentHash === "#overview"}
             {coreHealth}
@@ -490,10 +509,14 @@
             <AdminTasks {libraries} {nodes} {scans} {pending} onscan={scan} selectedId={selectedTaskId} active={currentHash === '#tasks-section'} />
           </div>
           {#if currentHash === '#logs-section'}
-            <AdminLogFiles active={true} />
+            {#await import('../../../lib/admin/AdminLogFiles.svelte') then { default: AdminLogFiles }}
+              <AdminLogFiles active={true} />
+            {/await}
           {/if}
           {#if currentHash === '#logs-live-section'}
-            <AdminServerLogs active={true} />
+            {#await import('../../../lib/admin/AdminServerLogs.svelte') then { default: AdminServerLogs }}
+              <AdminServerLogs active={true} />
+            {/await}
           {/if}
           {#if currentHash === '#automation-section'}
             <AutomationTasks active={true} {libraries} />
@@ -505,17 +528,39 @@
             <AdminGroups {groups} {users} {libraries} onchanged={refreshAccess} />
           </div>
           <div hidden={currentHash !== '#api-keys-section'}>
-            <AdminApiKeys {users} {libraries} />
+            {#if currentHash === '#api-keys-section'}
+              <AdminApiKeys {users} {libraries} />
+            {/if}
           </div>
           {#if currentHash === '#avatars-section'}
             <div>
-              <AvatarCollections />
+              {#await import('../../../lib/admin/AvatarCollections.svelte') then { default: AvatarCollections }}
+                <AvatarCollections />
+              {/await}
             </div>
           {/if}
           <AdminCapabilities section={currentHash.slice(1)} />
-          {#if currentHash === '#requests-section'}<div class="extension-application"><Requests embedded /></div>{/if}
-          {#if currentHash === '#reports-section'}<div class="extension-application"><Reports embedded /></div>{/if}
-          {#if currentHash === '#acquisition-section'}<div class="extension-application"><AcquisitionAdmin embedded /></div>{/if}
+          {#if currentHash === '#requests-section'}
+            <div class="extension-application">
+              {#await import('../../../lib/applications/Requests.svelte') then { default: Requests }}
+                <Requests embedded />
+              {/await}
+            </div>
+          {/if}
+          {#if currentHash === '#reports-section'}
+            <div class="extension-application">
+              {#await import('../../../lib/applications/Reports.svelte') then { default: Reports }}
+                <Reports embedded />
+              {/await}
+            </div>
+          {/if}
+          {#if currentHash === '#acquisition-section'}
+            <div class="extension-application">
+              {#await import('../../../lib/applications/AcquisitionAdmin.svelte') then { default: AcquisitionAdmin }}
+                <AcquisitionAdmin embedded />
+              {/await}
+            </div>
+          {/if}
     {/if}
   {/if}
 </AdminShell>

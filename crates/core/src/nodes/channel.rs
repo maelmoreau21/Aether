@@ -1,7 +1,11 @@
 //! Outbound Node control channels, bounded relay uplinks and heartbeats.
 use super::NodesState;
+use super::channel_owner::{self, CHANNEL_OWNED_ELSEWHERE, ChannelOwnership};
+use super::outbox;
 use super::registry::{load_node, refresh_node_in_registry};
-use super::transport::{signed_core_response, verify_signed_node_call};
+use super::transport::{
+    promote_pending_key, resolve_node_signing_key, signed_core_response, verify_signed_node_call,
+};
 use crate::error;
 use axum::body::Body;
 use axum::extract::Path as AxumPath;
@@ -27,7 +31,7 @@ use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::sync::Notify;
@@ -41,7 +45,7 @@ pub struct RelayStreamResponse {
 }
 
 /// Longest time one control poll waits for a command before answering with a ping.
-const POLL_WAIT: Duration = Duration::from_secs(25);
+pub(super) const POLL_WAIT: Duration = Duration::from_secs(25);
 /// A Node that re-polls immediately leaves a gap of a few milliseconds between two polls;
 /// it is still considered connected for this long after its last poll ended.
 const POLL_GRACE_MS: i64 = 5_000;
@@ -60,6 +64,25 @@ struct MailboxInner {
     polling: AtomicU32,
     last_poll_end_ms: AtomicI64,
     expired: AtomicU64,
+    /// Channel ownership epoch under which this Core serves the Node (0: not acquired yet).
+    epoch: AtomicI64,
+    /// Set once this Core lost the channel to another Core: the mailbox never delivers again.
+    fenced: AtomicBool,
+    /// Incremented when this process wrote a durable command for the Node (`node_commands`):
+    /// a parked poll then reads the outbox at once instead of at its next database probe.
+    outbox: AtomicU64,
+}
+
+/// Why [`NodeChannel::wait_next`] returned.
+pub(super) enum PollWake {
+    /// A command of the in-memory mailbox (relay requests).
+    Command(NodeCommandEnvelope),
+    /// This process enqueued a durable command for the Node: read the outbox.
+    Outbox,
+    /// Nothing happened during the wait.
+    Timeout,
+    /// A newer poll superseded this one, or this Core lost the channel: answer with a ping.
+    Ended,
 }
 
 /// Durable-for-the-process mailbox of one Node.
@@ -105,11 +128,18 @@ impl NodeChannel {
             polling: AtomicU32::new(0),
             last_poll_end_ms: AtomicI64::new(0),
             expired: AtomicU64::new(0),
+            epoch: AtomicI64::new(0),
+            fenced: AtomicBool::new(false),
+            outbox: AtomicU64::new(0),
         }))
     }
 
-    /// True when no poll is in flight and the last one ended more than the grace ago.
+    /// True when no poll is in flight and the last one ended more than the grace ago, or when
+    /// this Core lost the channel to another Core.
     pub fn is_closed(&self) -> bool {
+        if self.0.fenced.load(Ordering::Acquire) {
+            return true;
+        }
         if self.0.polling.load(Ordering::Acquire) > 0 {
             return false;
         }
@@ -125,6 +155,48 @@ impl NodeChannel {
         self.0.expired.load(Ordering::Relaxed)
     }
 
+    /// Ownership epoch this mailbox delivers under (0 before the first acquisition).
+    pub fn epoch(&self) -> i64 {
+        self.0.epoch.load(Ordering::Acquire)
+    }
+
+    /// Record the epoch of the ownership acquired by the current poll. Commands queued under
+    /// another epoch (an earlier ownership of this Core, lost meanwhile) are dropped undelivered:
+    /// they were decided without knowing what the other owner did with the Node.
+    fn adopt_epoch(&self, epoch: i64) {
+        let previous = self.0.epoch.swap(epoch, Ordering::AcqRel);
+        if previous != 0 && previous != epoch {
+            self.drop_queued();
+        }
+    }
+
+    fn drop_queued(&self) {
+        let dropped = {
+            let mut queue = self.0.queue.lock().unwrap_or_else(|e| e.into_inner());
+            let dropped = queue.len();
+            queue.clear();
+            dropped
+        };
+        self.0.expired.fetch_add(dropped as u64, Ordering::Relaxed);
+    }
+
+    /// This Core lost the Node's channel: refuse new commands, drop the queued ones (counted as
+    /// expired) and end any poll still waiting here with a ping.
+    pub fn fence(&self) {
+        // Set under the queue lock: a sender that passed `is_closed()` just before cannot push
+        // into this mailbox afterwards and be told its command was accepted.
+        let dropped = {
+            let mut queue = self.0.queue.lock().unwrap_or_else(|e| e.into_inner());
+            self.0.fenced.store(true, Ordering::Release);
+            let dropped = queue.len();
+            queue.clear();
+            dropped
+        };
+        self.0.expired.fetch_add(dropped as u64, Ordering::Relaxed);
+        self.0.generation.fetch_add(1, Ordering::AcqRel);
+        self.0.wake.notify_waiters();
+    }
+
     /// Enqueue without waiting. Acceptance means "buffered for the next poll", not "executed".
     pub fn try_send(&self, command: NodeCommandEnvelope) -> Result<(), CommandRefused> {
         if self.is_closed() {
@@ -133,7 +205,8 @@ impl NodeChannel {
         let command = command.with_default_expiry(unix_now());
         {
             let mut queue = self.0.queue.lock().unwrap_or_else(|e| e.into_inner());
-            if queue.len() >= MAILBOX_CAPACITY {
+            // Re-checked under the lock `fence()` takes: refused, never silently dropped.
+            if self.0.fenced.load(Ordering::Acquire) || queue.len() >= MAILBOX_CAPACITY {
                 return Err(CommandRefused);
             }
             queue.push_back(command);
@@ -178,21 +251,65 @@ impl NodeChannel {
         wait: Duration,
     ) -> Option<NodeCommandEnvelope> {
         let deadline = tokio::time::Instant::now() + wait;
+        match self.wait_until(guard, deadline, None).await {
+            PollWake::Command(command) => Some(command),
+            PollWake::Outbox | PollWake::Timeout | PollWake::Ended => None,
+        }
+    }
+
+    /// Wait up to `wait` for a mailbox command or for a durable command written by this
+    /// process since `outbox_seen` (updated on return).
+    pub(super) async fn wait_next(
+        &self,
+        guard: &PollGuard,
+        wait: Duration,
+        outbox_seen: &mut u64,
+    ) -> PollWake {
+        let deadline = tokio::time::Instant::now() + wait;
+        self.wait_until(guard, deadline, Some(outbox_seen)).await
+    }
+
+    async fn wait_until(
+        &self,
+        guard: &PollGuard,
+        deadline: tokio::time::Instant,
+        mut outbox_seen: Option<&mut u64>,
+    ) -> PollWake {
         loop {
             // Register interest before inspecting the queue so a concurrent send is never missed.
             let notified = self.0.wake.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if self.0.generation.load(Ordering::Acquire) != guard.generation {
-                return None;
+            if self.0.generation.load(Ordering::Acquire) != guard.generation
+                || self.0.fenced.load(Ordering::Acquire)
+            {
+                return PollWake::Ended;
             }
             if let Some(command) = self.pop_live(unix_now()) {
-                return Some(command);
+                return PollWake::Command(command);
+            }
+            if let Some(seen) = outbox_seen.as_deref_mut() {
+                let current = self.0.outbox.load(Ordering::Acquire);
+                if current != *seen {
+                    *seen = current;
+                    return PollWake::Outbox;
+                }
             }
             if tokio::time::timeout_at(deadline, notified).await.is_err() {
-                return None;
+                return PollWake::Timeout;
             }
         }
+    }
+
+    /// Current outbox signal, to pass to [`Self::wait_next`].
+    pub(super) fn outbox_signal(&self) -> u64 {
+        self.0.outbox.load(Ordering::Acquire)
+    }
+
+    /// A durable command was written for this Node by this process: wake its parked poll.
+    pub(super) fn signal_outbox(&self) {
+        self.0.outbox.fetch_add(1, Ordering::AcqRel);
+        self.0.wake.notify_waiters();
     }
 }
 
@@ -220,17 +337,41 @@ pub async fn channel_is_active(node_id: &str) -> bool {
     live_channel(node_id).await.is_some()
 }
 
-pub static PENDING_STREAMS: LazyLock<Mutex<HashMap<String, oneshot::Sender<RelayStreamResponse>>>> =
+/// Wake the poll of `node_id` parked on this Core, if any, to read its durable outbox.
+pub(super) async fn signal_outbox(node_id: &str) {
+    if let Some(channel) = ACTIVE_CHANNELS.read().await.get(node_id) {
+        channel.signal_outbox();
+    }
+}
+
+pub(super) type PendingStreamMap = HashMap<String, (String, oneshot::Sender<RelayStreamResponse>)>;
+
+pub static PENDING_STREAMS: LazyLock<Mutex<PendingStreamMap>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-pub(super) fn register_pending_stream(
-    pending: &mut HashMap<String, oneshot::Sender<RelayStreamResponse>>,
+pub(super) fn register_pending_stream_for_node(
+    pending: &mut PendingStreamMap,
     id: String,
+    node_id: String,
     sender: oneshot::Sender<RelayStreamResponse>,
 ) -> bool {
     // A disconnected browser can drop the receiver before Node sends headers.
     // Reap those entries before admitting another request, keeping abandoned
     // metadata requests bounded even when the Node is slow or disconnected.
+    pending.retain(|_, (_, sender)| !sender.is_closed());
+    if pending.len() >= 64 {
+        return false;
+    }
+    pending.insert(id, (node_id, sender));
+    true
+}
+
+#[cfg(test)]
+pub(super) fn register_pending_stream(
+    pending: &mut HashMap<String, oneshot::Sender<RelayStreamResponse>>,
+    id: String,
+    sender: oneshot::Sender<RelayStreamResponse>,
+) -> bool {
     pending.retain(|_, sender| !sender.is_closed());
     if pending.len() >= 64 {
         return false;
@@ -258,9 +399,42 @@ pub(super) async fn node_channel(
     if rec.status == NodeStatus::Revoked.as_str() {
         return error(StatusCode::FORBIDDEN, "node_revoked");
     }
+    // The signature authenticates the Node named in the headers: it may only poll its own
+    // channel, never collect the commands (secret rotations included) queued for another Node.
+    if id != rec.id {
+        return error(StatusCode::FORBIDDEN, "node_id_mismatch");
+    }
+
+    let now = unix_now();
+    // Acquire or renew this Core's ownership of the channel before serving it (multi-Core).
+    let epoch = match channel_owner::acquire(&state.auth.store, &id, now).await {
+        Ok(ChannelOwnership::Owned { epoch }) => epoch,
+        Ok(ChannelOwnership::OwnedElsewhere { .. }) => {
+            fence_local_channel(&id).await;
+            // Signed, so the Node can trust the refusal; it reconnects through its Core URL.
+            return signed_core_response(
+                &rec,
+                &nonce,
+                StatusCode::CONFLICT,
+                &serde_json::json!({ "error": CHANNEL_OWNED_ELSEWHERE }),
+            );
+        }
+        Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "database_error"),
+    };
 
     let hb: Result<HeartbeatPayload, _> = serde_json::from_slice(&body);
-    let now = unix_now();
+    // Acknowledgements of the previous polls' durable commands, for this Node only.
+    let acks_supported = hb.as_ref().is_ok_and(|h| h.command_acks);
+    if let Ok(h) = &hb
+        && !h.acked_command_ids.is_empty()
+        && let Err(err) =
+            outbox::acknowledge(&state.auth.store, &id, &h.acked_command_ids, now).await
+    {
+        eprintln!(
+            "{}",
+            serde_json::json!({"event":"node_command_ack_failed","nodeId":id,"error":err.to_string()})
+        );
+    }
     if let Ok(ref h) = hb {
         let roots_json = serde_json::to_string(&h.roots).unwrap_or_else(|_| rec.roots_json.clone());
         let _ = crate::database::query(
@@ -278,6 +452,7 @@ pub(super) async fn node_channel(
             .store
             .node_registry
             .record_heartbeat(&id, h, Some(1), now);
+        super::health::publish(&state.auth.store, &id, now).await;
     } else {
         let _ = crate::database::query(
             "UPDATE media_nodes SET status='connected', last_seen_at=? WHERE id=? AND status != 'revoked'",
@@ -302,19 +477,105 @@ pub(super) async fn node_channel(
         channels.retain(|key, existing| key == &id || !existing.is_closed());
         channels.entry(id.clone()).or_default().clone()
     };
+    channel.adopt_epoch(epoch);
+    let mut outbox_seen = channel.outbox_signal();
     let guard = channel.begin_poll();
-    let command = channel
-        .next_command(&guard, POLL_WAIT)
-        .await
-        .unwrap_or_else(|| NodeCommandEnvelope {
-            command_id: "ping".to_owned(),
-            command_type: NodeCommandType::Ping,
-            payload: serde_json::Value::Null,
-            expires_at: None,
-        });
+    let command = serve_poll(
+        &state.auth.store,
+        &id,
+        epoch,
+        acks_supported,
+        &channel,
+        &guard,
+        &mut outbox_seen,
+    )
+    .await;
     drop(guard);
+    let mut command = command.unwrap_or_else(|| NodeCommandEnvelope {
+        command_id: "ping".to_owned(),
+        command_type: NodeCommandType::Ping,
+        payload: serde_json::Value::Null,
+        expires_at: None,
+        epoch: None,
+    });
+    // Every delivered command, the ping included, carries the epoch of this ownership: the
+    // Node raises its fence on it and refuses whatever a former owner still sends.
+    command.epoch = Some(epoch);
 
     signed_core_response(&rec, &nonce, StatusCode::OK, &command)
+}
+
+/// Next command of one poll: the durable outbox first (oldest first), then the in-memory mailbox
+/// (relay requests), for at most [`POLL_WAIT`]. `None` answers with a ping.
+///
+/// The outbox is read at the start of the poll, whenever this process enqueues a command for the
+/// Node (in-process wake, same latency as the mailbox), and on PostgreSQL every
+/// [`outbox::PROBE_INTERVAL`] while the poll is parked, for commands written by another Core: one
+/// indexed `SELECT ... LIMIT 1` per parked poll and second on the owning Core. SQLite is a single
+/// Core, so every enqueue wakes the poll and no probe runs.
+async fn serve_poll(
+    store: &crate::identity::IdentityStore,
+    node_id: &str,
+    epoch: i64,
+    acks_supported: bool,
+    channel: &NodeChannel,
+    guard: &PollGuard,
+    outbox_seen: &mut u64,
+) -> Option<NodeCommandEnvelope> {
+    let deadline = tokio::time::Instant::now() + POLL_WAIT;
+    let probe = store.is_postgres();
+    // Expiry and redelivery of this Node's unacknowledged commands, once per poll.
+    if let Err(err) = outbox::maintain_node(store, node_id, epoch, unix_now()).await {
+        eprintln!(
+            "{}",
+            serde_json::json!({"event":"node_outbox_maintenance_failed","nodeId":node_id,"error":err.to_string()})
+        );
+    }
+    let mut read_outbox = true;
+    loop {
+        // Playback relays (in-memory mailbox, short TTL) go before the durable backlog, which
+        // could otherwise hold them past their deadline.
+        if let Some(command) = channel.pop_live(unix_now()) {
+            return Some(command);
+        }
+        if read_outbox {
+            match outbox::claim_next(store, node_id, epoch, acks_supported, unix_now()).await {
+                Ok(Some(command)) => return Some(command),
+                Ok(None) => {}
+                Err(err) => eprintln!(
+                    "{}",
+                    serde_json::json!({"event":"node_outbox_claim_failed","nodeId":node_id,"error":err.to_string()})
+                ),
+            }
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return None;
+        }
+        let wait = if probe {
+            remaining.min(outbox::PROBE_INTERVAL)
+        } else {
+            remaining
+        };
+        read_outbox = match channel.wait_next(guard, wait, outbox_seen).await {
+            PollWake::Command(command) => return Some(command),
+            PollWake::Ended => return None,
+            PollWake::Outbox => true,
+            PollWake::Timeout => {
+                probe
+                    && outbox::has_queued(store, node_id, unix_now())
+                        .await
+                        .unwrap_or(false)
+            }
+        };
+    }
+}
+
+/// This Core does not own the Node's channel (any more): its mailbox must stop delivering.
+async fn fence_local_channel(node_id: &str) {
+    if let Some(channel) = ACTIVE_CHANNELS.write().await.remove(node_id) {
+        channel.fence();
+    }
 }
 
 pub(super) async fn receive_stream_uplink(
@@ -328,13 +589,10 @@ pub(super) async fn receive_stream_uplink(
         .path_and_query()
         .map(|v| v.as_str())
         .unwrap_or("/internal/v1/core/nodes/stream-uplink");
-    let rec = match load_node(&state.auth.store, &id).await {
+    let mut rec = match load_node(&state.auth.store, &id).await {
         Ok(Some(r)) => r,
         _ => return error(StatusCode::UNAUTHORIZED, "unknown_node"),
     };
-    if rec.status == NodeStatus::Revoked.as_str() {
-        return error(StatusCode::FORBIDDEN, "node_revoked");
-    }
 
     let digest = media_node::transport::stream_metadata_digest(&headers);
     let req_ts = headers
@@ -354,17 +612,19 @@ pub(super) async fn receive_stream_uplink(
         .get(HDR_KEY_ID)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    if req_kid != rec.key_id {
-        return error(StatusCode::UNAUTHORIZED, "invalid_key_id");
-    }
+    // Current key, or the pending key of a secret rotation (promoted once verified).
+    let key = match resolve_node_signing_key(&state.auth.store, &mut rec, req_kid).await {
+        Ok(key) => key,
+        Err(res) => return res,
+    };
 
     if verify_internal_request(
-        &rec.shared_secret,
+        &key.secret,
         "node-to-core",
         Method::POST.as_str(),
         pq,
         &id,
-        &rec.key_id,
+        &key.key_id,
         req_ts,
         req_nonce,
         &digest,
@@ -375,6 +635,18 @@ pub(super) async fn receive_stream_uplink(
     {
         return error(StatusCode::UNAUTHORIZED, "invalid_signature");
     }
+    if let Err(reason) =
+        state
+            .replay_window
+            .check_and_record(&rec.id, req_nonce, req_ts, unix_now())
+    {
+        return error(StatusCode::UNAUTHORIZED, reason);
+    }
+    if key.pending
+        && let Err(res) = promote_pending_key(&state.auth.store, &mut rec, &key).await
+    {
+        return res;
+    }
 
     let stream_status = headers
         .get("x-media-stream-status")
@@ -383,7 +655,16 @@ pub(super) async fn receive_stream_uplink(
         .and_then(|s| StatusCode::from_u16(s).ok())
         .unwrap_or(StatusCode::OK);
 
-    let sender = PENDING_STREAMS.lock().await.remove(&stream_id);
+    let sender = {
+        let mut pending = PENDING_STREAMS.lock().await;
+        match pending.get(&stream_id) {
+            Some((expected_node_id, _)) if expected_node_id != &rec.id => {
+                return error(StatusCode::FORBIDDEN, "node_id_mismatch");
+            }
+            Some(_) => pending.remove(&stream_id).map(|(_, tx)| tx),
+            None => None,
+        }
+    };
     if let Some(tx) = sender {
         let _ = tx.send(RelayStreamResponse {
             status: stream_status,
@@ -430,6 +711,7 @@ pub(super) async fn receive_node_heartbeat(
             .store
             .node_registry
             .record_heartbeat(&rec.id, &hb, Some(1), now);
+        super::health::publish(&state.auth.store, &rec.id, now).await;
     }
     signed_core_response(
         &rec,
@@ -450,6 +732,7 @@ mod tests {
             command_type: kind,
             payload: serde_json::Value::Null,
             expires_at,
+            epoch: None,
         }
     }
 
@@ -526,6 +809,40 @@ mod tests {
             .unwrap();
         assert_eq!(got.command_id, "late");
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn a_parked_poll_is_woken_at_once_by_a_durable_command_of_this_process() {
+        let channel = NodeChannel::new();
+        let mut seen = channel.outbox_signal();
+        let poll = channel.begin_poll();
+        let signaller = channel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            signaller.signal_outbox();
+        });
+        let started = std::time::Instant::now();
+        assert!(matches!(
+            channel
+                .wait_next(&poll, Duration::from_secs(5), &mut seen)
+                .await,
+            PollWake::Outbox
+        ));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        // Consumed: the next wait times out instead of reporting the same signal again.
+        assert!(matches!(
+            channel.wait_next(&poll, SHORT, &mut seen).await,
+            PollWake::Timeout
+        ));
+        // A signal sent before the wait started is not missed.
+        channel.signal_outbox();
+        assert!(matches!(
+            channel.wait_next(&poll, SHORT, &mut seen).await,
+            PollWake::Outbox
+        ));
+        // A mailbox-only wait (`next_command`) ignores it.
+        channel.signal_outbox();
+        assert!(channel.next_command(&poll, SHORT).await.is_none());
     }
 
     #[tokio::test]
@@ -615,5 +932,188 @@ mod tests {
             .unwrap();
         let got = channel.next_command(&current, SHORT).await.unwrap();
         assert_eq!(got.command_id, "only-new");
+    }
+
+    #[tokio::test]
+    async fn a_core_that_lost_the_channel_closes_its_mailbox() {
+        let node = format!("fenced-{}", uuid::Uuid::new_v4().simple());
+        let channel = NodeChannel::new();
+        channel.adopt_epoch(7);
+        let poll = channel.begin_poll();
+        ACTIVE_CHANNELS
+            .write()
+            .await
+            .insert(node.clone(), channel.clone());
+        // A poll parked on an empty mailbox, as the Node's long poll is.
+        let waiting = {
+            let channel = channel.clone();
+            tokio::spawn(async move {
+                let started = std::time::Instant::now();
+                (
+                    channel.next_command(&poll, Duration::from_secs(5)).await,
+                    started.elapsed(),
+                )
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!waiting.is_finished(), "the poll is parked before the loss");
+        // The renewal failed: another Core owns the Node now. The parked poll must be woken.
+        fence_local_channel(&node).await;
+        assert!(ACTIVE_CHANNELS.read().await.get(&node).is_none());
+        assert!(live_channel(&node).await.is_none());
+        let (delivered, waited) = waiting.await.unwrap();
+        assert!(delivered.is_none(), "nothing is delivered after the loss");
+        assert!(waited < Duration::from_secs(2), "woken, not timed out");
+        // A clone still held by an emitter refuses, even while a poll is in flight.
+        let _poll = channel.begin_poll();
+        assert!(channel.is_closed());
+        assert_eq!(
+            channel.try_send(command("late", NodeCommandType::CancelScan, None)),
+            Err(CommandRefused)
+        );
+        // Commands queued before the loss are dropped and counted as expired, never delivered.
+        let queued = NodeChannel::new();
+        let _poll = queued.begin_poll();
+        queued
+            .try_send(command("queued", NodeCommandType::Scan, None))
+            .unwrap();
+        queued.fence();
+        assert_eq!(queued.queued(), 0);
+        assert_eq!(queued.expired_count(), 1);
+    }
+
+    #[tokio::test]
+    async fn commands_queued_under_a_former_epoch_are_never_delivered_under_a_new_one() {
+        let channel = NodeChannel::new();
+        assert_eq!(channel.epoch(), 0);
+        channel.adopt_epoch(10);
+        let poll = channel.begin_poll();
+        channel
+            .try_send(command("old", NodeCommandType::Scan, None))
+            .unwrap();
+        // Same ownership renewed: the queue is kept.
+        channel.adopt_epoch(10);
+        assert_eq!(channel.queued(), 1);
+        // This Core lost the channel and won it back meanwhile: decided under the old epoch.
+        channel.adopt_epoch(12);
+        assert_eq!(channel.epoch(), 12);
+        assert_eq!(channel.queued(), 0);
+        assert!(channel.next_command(&poll, SHORT).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn receive_stream_uplink_rejects_replay_and_mismatched_node() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = crate::identity::IdentityStore::open(&temp.path().join("uplink.sqlite"))
+            .await
+            .unwrap();
+        let secret_a = "a".repeat(64);
+        let secret_b = "b".repeat(64);
+        crate::database::query(
+            "INSERT INTO media_nodes(id,name,kind,status,key_id,shared_secret) VALUES('node-a','Node A','remote','connected','key-a',?)",
+        )
+        .bind(&secret_a)
+        .execute(store.pool())
+        .await
+        .unwrap();
+        crate::database::query(
+            "INSERT INTO media_nodes(id,name,kind,status,key_id,shared_secret) VALUES('node-b','Node B','remote','connected','key-b',?)",
+        )
+        .bind(&secret_b)
+        .execute(store.pool())
+        .await
+        .unwrap();
+
+        let auth = crate::auth::AuthState::new(store.clone(), "http://127.0.0.1".to_string())
+            .await
+            .unwrap();
+        let state = NodesState {
+            auth,
+            replay_window: Arc::new(media_contracts::protocol::ReplayWindow::default()),
+        };
+
+        let stream_id = format!("str-{}", uuid::Uuid::new_v4().simple());
+        let (tx, mut rx) = oneshot::channel();
+        assert!(register_pending_stream_for_node(
+            &mut *PENDING_STREAMS.lock().await,
+            stream_id.clone(),
+            "node-a".to_string(),
+            tx,
+        ));
+
+        let sign_headers = |node_id: &str, key_id: &str, secret: &str, nonce: &str, ts: i64| {
+            let mut headers = HeaderMap::new();
+            headers.insert(HDR_KEY_ID, key_id.parse().unwrap());
+            headers.insert(HDR_NONCE, nonce.parse().unwrap());
+            headers.insert(HDR_TIMESTAMP, ts.to_string().parse().unwrap());
+            let pq = format!("/internal/v1/core/nodes/{node_id}/streams/{stream_id}");
+            let digest = media_node::transport::stream_metadata_digest(&headers);
+            let sig = media_contracts::protocol::sign_internal_request(
+                secret,
+                "node-to-core",
+                "POST",
+                &pq,
+                node_id,
+                key_id,
+                ts,
+                nonce,
+                &digest,
+            );
+            headers.insert(HDR_SIGNATURE, sig.parse().unwrap());
+            (headers, pq.parse::<Uri>().unwrap())
+        };
+
+        let ts = unix_now();
+        // 1. Mismatched node-b cannot steal or remove node-a's pending stream.
+        let (headers_b, uri_b) =
+            sign_headers("node-b", "key-b", &secret_b, "nonce-b-0000000001", ts);
+        let resp = receive_stream_uplink(
+            State(state.clone()),
+            AxumPath(("node-b".to_string(), stream_id.clone())),
+            headers_b.clone(),
+            uri_b.clone(),
+            Body::empty(),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        assert!(PENDING_STREAMS.lock().await.contains_key(&stream_id));
+
+        // 2. Replaying node-b's request is rejected by replay_window.
+        let resp_replay_b = receive_stream_uplink(
+            State(state.clone()),
+            AxumPath(("node-b".to_string(), stream_id.clone())),
+            headers_b,
+            uri_b,
+            Body::empty(),
+        )
+        .await;
+        assert_eq!(resp_replay_b.status(), StatusCode::UNAUTHORIZED);
+
+        // 3. Valid node-a request succeeds and delivers the stream response.
+        let (headers_a, uri_a) =
+            sign_headers("node-a", "key-a", &secret_a, "nonce-a-0000000001", ts);
+        let resp_ok = receive_stream_uplink(
+            State(state.clone()),
+            AxumPath(("node-a".to_string(), stream_id.clone())),
+            headers_a.clone(),
+            uri_a.clone(),
+            Body::empty(),
+        )
+        .await;
+        assert_eq!(resp_ok.status(), StatusCode::OK);
+        assert!(rx.try_recv().is_ok());
+
+        // 4. Replaying node-a's request is rejected by replay_window.
+        let resp_replay_a = receive_stream_uplink(
+            State(state),
+            AxumPath(("node-a".to_string(), stream_id)),
+            headers_a,
+            uri_a,
+            Body::empty(),
+        )
+        .await;
+        assert_eq!(resp_replay_a.status(), StatusCode::UNAUTHORIZED);
+
+        store.close().await;
     }
 }

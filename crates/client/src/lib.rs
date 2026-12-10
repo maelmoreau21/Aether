@@ -79,6 +79,12 @@ fn user_agent(device: &str) -> String {
 /// application's other connections (the remote-control WebSocket) trust the
 /// same roots.
 pub fn tls_config() -> Result<rustls::ClientConfig> {
+    // Known non-post-quantum spot (docs/ROADMAP.md, step 1.4): ring has no
+    // ML-KEM. Leaving it needs aws-lc-rs in the Android/iOS builds.
+    #[expect(
+        deprecated,
+        reason = "ring provider kept until the aws-lc-rs mobile builds of ROADMAP 1.4"
+    )]
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),

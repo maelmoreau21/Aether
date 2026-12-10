@@ -40,12 +40,12 @@ jobs:
       next_tag: ${{ steps.calc.outputs.next_tag }}
       series: ${{ steps.calc.outputs.series }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
-          python-version: '3.12'
+          python-version: '3.15'
       - id: calc
         env:
           SUPPLIED_VERSION: ${{ inputs.version || '' }}
@@ -76,11 +76,11 @@ jobs:
     name: Validation des workflows
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: docker://rhysd/actionlint:1.7.12
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
-          python-version: '3.12'
+          python-version: '3.15'
       - name: Check active documentation and Halo references
         run: |
           python scripts/check_doc_references.py
@@ -116,7 +116,7 @@ jobs:
         shard: [0, 1, 2, checks]
     services:
       postgres:
-        image: ${{ matrix.shard == 'checks' && 'postgres:18-alpine' || '' }}
+        image: ${{ matrix.shard == 'checks' && 'postgres:19-alpine' || '' }}
         env:
           POSTGRES_DB: media_test
           POSTGRES_USER: media_test
@@ -128,7 +128,7 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - name: Récupérer le code source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Installer la toolchain Rust
         uses: dtolnay/rust-toolchain@stable
@@ -160,10 +160,10 @@ jobs:
 
       - name: Cache des fixtures synthétiques
         id: cache-fixtures
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: tests/fixtures/generated
-          key: fixtures-p0-full-v2-ffmpeg-9.0.2-${{ hashFiles('scripts/build-ffmpeg.sh', 'scripts/generate-fixtures.ps1', 'scripts/prepare-language-remux.ps1', 'scripts/generate-representative-fixtures.py', 'scripts/prepare-mse.py', 'scripts/prepare-dash.py', 'scripts/prepare-p1.py', 'scripts/validate-prepared-fixtures.py') }}
+          key: fixtures-p0-full-v2-ffmpeg-9.1-${{ hashFiles('scripts/build-ffmpeg.sh', 'scripts/generate-fixtures.ps1', 'scripts/prepare-language-remux.ps1', 'scripts/generate-representative-fixtures.py', 'scripts/prepare-mse.py', 'scripts/prepare-dash.py', 'scripts/prepare-p1.py', 'scripts/validate-prepared-fixtures.py') }}
 
       - name: Installer FFmpeg (requis par les tests unitaires et intégration media-node)
         uses: ./.github/actions/setup-ffmpeg
@@ -245,7 +245,7 @@ jobs:
         if: matrix.shard == 'checks'
         run: python3 scripts/test-ci-integration-shard.py
 
-      - name: Contrats PostgreSQL 18 (HTTP, OIDC, deux Nodes)
+      - name: Contrats PostgreSQL 19 (HTTP, OIDC, deux Nodes)
         if: matrix.shard == 'checks'
         env:
           MEDIA_TEST_POSTGRES_URL: postgres://media_test:ci-only-disposable-password@127.0.0.1:5432/media_test?sslmode=disable
@@ -254,20 +254,24 @@ jobs:
           cargo test --locked --all-features -p aether-core --lib oidc::tests -- --test-threads=1
           cargo test --locked --all-features -p aether-core --test distributed_multi_node -- --test-threads=1
 
-      - name: Sauvegarde et restauration PostgreSQL 18 (pg_dump 18)
+      - name: Sauvegarde et restauration PostgreSQL 19 (pg_dump 19)
         if: matrix.shard == 'checks'
         env:
           MEDIA_TEST_POSTGRES_URL: postgres://media_test:ci-only-disposable-password@127.0.0.1:5432/media_test?sslmode=disable
         run: |
           sudo apt-get install -y postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y postgresql-client-18
-          pg_dump --version
+          sudo apt-get install -y postgresql-client-19
+          # Le runner embarque déjà PostgreSQL 18 : pg_wrapper choisirait
+          # pg_dump 18. On place explicitement les clients 19 en tête du PATH.
+          export PATH="/usr/lib/postgresql/19/bin:$PATH"
+          pg_dump --version | grep -E ' 19(\.|$)'
+          pg_restore --version | grep -E ' 19(\.|$)'
           cargo test --locked --all-features -p aether-core --test admin_postgres -- --ignored --test-threads=1
 
       - name: Conserver les temps de compilation Cargo
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cargo-timings-${{ matrix.shard }}
           overwrite: true
@@ -301,7 +305,7 @@ jobs:
       contents: read
     steps:
       - name: Récupérer le code source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # cargo audit direct : échoue sur une vulnérabilité ; les crates non
       # maintenues (liaisons GTK de l'application de bureau) restent des avertissements. L'action
@@ -332,20 +336,57 @@ jobs:
         working-directory: apps/web
     steps:
       - name: Récupérer le code source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Installer Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           cache: "npm"
           cache-dependency-path: apps/web/package-lock.json
 
       - name: Installer les dépendances npm
         run: npm ci
 
+      # Dérogation temporaire sur GHSA-fc5q-39xc-vjpf (picomatch <= 4.0.7, outils
+      # devDependencies uniquement) : aucun correctif amont publié. Voir docs/SECURITY.md.
       - name: Audit de sécurité des dépendances npm
-        run: npm audit --audit-level=high
+        run: |
+          set -euo pipefail
+          npm audit --omit=dev --audit-level=high
+          set +e
+          AUDIT_JSON="$(npm audit --json)"
+          AUDIT_RC=$?
+          set -e
+          export AUDIT_JSON AUDIT_RC
+          node <<'NODE'
+          const raw = (process.env.AUDIT_JSON || "").trim();
+          if (!raw) process.exit(1);
+          const report = JSON.parse(raw);
+          if (report.error || !report.vulnerabilities || typeof report.vulnerabilities !== "object") {
+            console.error(report.error || "Unexpected npm audit JSON format");
+            process.exit(1);
+          }
+          const vulns = Object.values(report.vulnerabilities);
+          const disallowed = [];
+          for (const entry of vulns) {
+            for (const via of (entry.via || [])) {
+              if (!via || typeof via !== "object") continue;
+              const sev = via.severity;
+              if (sev !== "high" && sev !== "critical") continue;
+              if (via.url === "https://github.com/advisories/GHSA-fc5q-39xc-vjpf" && via.name === "picomatch") continue;
+              disallowed.push(via.name + "@" + (via.range || "*") + " (" + sev + "): " + (via.url || via.title));
+            }
+          }
+          if (disallowed.length > 0) {
+            console.error("Disallowed high/critical npm advisories:\n" + disallowed.join("\n"));
+            process.exit(1);
+          }
+          if (Number(process.env.AUDIT_RC) !== 0 && vulns.length === 0) {
+            console.error("npm audit exited non-zero without parseable vulnerability details");
+            process.exit(1);
+          }
+          NODE
 
       - name: Vérification TypeScript & Svelte (svelte-check)
         run: npm run check
@@ -371,7 +412,7 @@ jobs:
     timeout-minutes: 35
     steps:
       - name: Récupérer le code source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Purger les preuves navigateur préexistantes
         run: |
@@ -388,9 +429,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Installer Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           cache: "npm"
           cache-dependency-path: apps/web/package-lock.json
 
@@ -417,10 +458,10 @@ jobs:
 
       - name: Cache des fixtures synthétiques
         id: cache-fixtures
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: tests/fixtures/generated
-          key: fixtures-p1-browser-v2-ffmpeg-9.0.2-${{ hashFiles('scripts/build-ffmpeg.sh', 'scripts/generate-fixtures.ps1', 'scripts/prepare-language-remux.ps1', 'scripts/generate-representative-fixtures.py', 'scripts/generate-dual-opus-fixture.py', 'scripts/prepare-p1.py') }}
+          key: fixtures-p1-browser-v2-ffmpeg-9.1-${{ hashFiles('scripts/build-ffmpeg.sh', 'scripts/generate-fixtures.ps1', 'scripts/prepare-language-remux.ps1', 'scripts/generate-representative-fixtures.py', 'scripts/generate-dual-opus-fixture.py', 'scripts/prepare-p1.py') }}
 
       - name: Générer les fixtures synthétiques P0 (MKV / MP4 AV1+Opus)
         if: steps.cache-fixtures.outputs.cache-hit != 'true'
@@ -505,7 +546,7 @@ jobs:
         # Keep partial failure reports, but do not mask a fixture/setup failure
         # with a second error when no browser scenario could run.
         if: ${{ always() && hashFiles('docs/evidence/2026-10-16/scanner/**', 'docs/evidence/2026-10-17/series/**', 'docs/evidence/2026-10-22/nas-preparation/ci/**', 'docs/evidence/2026-10-22/separated-media/ci/**', 'docs/evidence/2026-10-22/playlists/ci/**') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: browser-evidence-films-series
           if-no-files-found: error
@@ -533,11 +574,11 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/bake-action@v6
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/bake-action@v7
         with:
           # Bake v6 otherwise refetches the event's ephemeral PR merge ref.
           source: .
@@ -554,8 +595,8 @@ jobs:
           set -euo pipefail
           # Same checks, but each failure says what it found (annotations are public).
           docker run --rm --entrypoint sh media-ci:runtime-node -ec '
-            ffprobe -version | head -n 1 | grep -F "ffprobe version 9.0.2"
-            ffmpeg -version | head -n 1 | grep -F "ffmpeg version 9.0.2"
+            ffprobe -version | head -n 1 | grep -F "ffprobe version 9.1"
+            ffmpeg -version | head -n 1 | grep -F "ffmpeg version 9.1"
             found=$(find /usr/lib -name "libav*.so*" -print | tr "\n" " ")
             if [ -n "$found" ]; then
               echo "::error::runtime-node contains libav* libraries: $found"
@@ -570,10 +611,10 @@ jobs:
           fi
       - name: Réutiliser la fixture AV1/Opus des tests Rust
         id: image-fixtures
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: tests/fixtures/generated
-          key: fixtures-p0-full-v2-ffmpeg-9.0.2-${{ hashFiles('scripts/build-ffmpeg.sh', 'scripts/generate-fixtures.ps1', 'scripts/prepare-language-remux.ps1', 'scripts/generate-representative-fixtures.py', 'scripts/prepare-mse.py', 'scripts/prepare-dash.py', 'scripts/prepare-p1.py', 'scripts/validate-prepared-fixtures.py') }}
+          key: fixtures-p0-full-v2-ffmpeg-9.1-${{ hashFiles('scripts/build-ffmpeg.sh', 'scripts/generate-fixtures.ps1', 'scripts/prepare-language-remux.ps1', 'scripts/generate-representative-fixtures.py', 'scripts/prepare-mse.py', 'scripts/prepare-dash.py', 'scripts/prepare-p1.py', 'scripts/validate-prepared-fixtures.py') }}
       - name: Préparer un générateur seulement si les fixtures ne sont pas en cache
         if: steps.image-fixtures.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-ffmpeg
@@ -608,7 +649,7 @@ jobs:
           python3 scripts/ci-image-archive.py load --directory verified-images \
             --revision "$REVISION" --arch "$ARCH" --version "$VERSION" --source "$SOURCE"
       - name: Transférer les images validées sans nouvelle compilation
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: verified-images-${{ matrix.arch }}
           overwrite: true
@@ -618,7 +659,7 @@ jobs:
           retention-days: 1
       - name: Conserver les mesures et aperçus Docker
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: docker-smoke-${{ matrix.arch }}
           overwrite: true
@@ -638,7 +679,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
       - name: Poser le tag bêta
@@ -672,7 +713,7 @@ jobs:
       contents: write
     steps:
       - name: Récupérer les applications
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: aether-*
           path: dist

@@ -1,6 +1,12 @@
-//! Operator-run PostgreSQL 18 custom archives. Never migrates SQLite data.
+//! Operator-run PostgreSQL 19 custom archives. Never migrates SQLite data.
 use sqlx::{ConnectOptions, Connection, postgres::PgConnectOptions};
-use std::{fs::OpenOptions, path::Path, process::Stdio, str::FromStr};
+use std::{
+    ffi::OsString,
+    fs::OpenOptions,
+    path::{Path, PathBuf},
+    process::Stdio,
+    str::FromStr,
+};
 use tokio::process::Command;
 
 #[derive(Debug, thiserror::Error)]
@@ -13,7 +19,7 @@ pub enum PostgresBackupError {
     TargetExists,
     #[error("backup file operation failed")]
     Io,
-    #[error("PostgreSQL 18 client tools must be installed and available on PATH")]
+    #[error("PostgreSQL 19 client tools must be installed and available on PATH")]
     Client,
     #[error("PostgreSQL archive command failed; no connection details are logged")]
     Command,
@@ -23,7 +29,10 @@ pub enum PostgresBackupError {
     NotEmpty,
 }
 
-fn configured_command(tool: &str, database_url: &str) -> Result<Command, PostgresBackupError> {
+fn configured_command(
+    tool: &std::ffi::OsStr,
+    database_url: &str,
+) -> Result<Command, PostgresBackupError> {
     let url = url::Url::parse(database_url).map_err(|_| PostgresBackupError::Configuration)?;
     if !matches!(url.scheme(), "postgres" | "postgresql") {
         return Err(PostgresBackupError::Configuration);
@@ -122,21 +131,65 @@ fn configured_command(tool: &str, database_url: &str) -> Result<Command, Postgre
     Ok(command)
 }
 
-async fn require_client(tool: &str) -> Result<(), PostgresBackupError> {
-    let output = Command::new(tool)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .output()
-        .await
-        .map_err(|_| PostgresBackupError::Client)?;
-    if !output.status.success()
-        || !String::from_utf8_lossy(&output.stdout).contains("(PostgreSQL) 18.")
+fn parse_pg_major(version_output: &str) -> Option<u32> {
+    let rest = version_output.split("(PostgreSQL) ").nth(1)?;
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+fn candidate_binaries(tool: &str) -> Vec<OsString> {
+    let mut candidates = vec![OsString::from(tool)];
+    #[cfg(windows)]
     {
-        return Err(PostgresBackupError::Client);
+        let exe = format!("{tool}.exe");
+        for root in [
+            r"C:\Program Files\PostgreSQL",
+            r"C:\Program Files (x86)\PostgreSQL",
+        ] {
+            for major in ["20", "19"] {
+                let path = PathBuf::from(root).join(major).join("bin").join(&exe);
+                if path.is_file() {
+                    candidates.push(path.into_os_string());
+                }
+            }
+        }
     }
-    Ok(())
+    #[cfg(unix)]
+    {
+        for major in ["20", "19"] {
+            for path in [
+                PathBuf::from(format!("/usr/lib/postgresql/{major}/bin/{tool}")),
+                PathBuf::from(format!("/usr/pgsql-{major}/bin/{tool}")),
+            ] {
+                if path.is_file() {
+                    candidates.push(path.into_os_string());
+                }
+            }
+        }
+    }
+    candidates
+}
+
+async fn require_client(tool: &str) -> Result<OsString, PostgresBackupError> {
+    for candidate in candidate_binaries(tool) {
+        let Ok(output) = Command::new(&candidate)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .output()
+            .await
+        else {
+            continue;
+        };
+        if output.status.success()
+            && parse_pg_major(&String::from_utf8_lossy(&output.stdout))
+                .is_some_and(|major| major >= 19)
+        {
+            return Ok(candidate);
+        }
+    }
+    Err(PostgresBackupError::Client)
 }
 
 struct TemporaryArchive(std::path::PathBuf);
@@ -158,7 +211,7 @@ pub async fn backup(
     if target.try_exists().map_err(|_| PostgresBackupError::Io)? {
         return Err(PostgresBackupError::TargetExists);
     }
-    require_client("pg_dump").await?;
+    let pg_dump = require_client("pg_dump").await?;
     let parent = target
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -175,7 +228,7 @@ pub async fn backup(
     let file = options
         .open(&temporary.0)
         .map_err(|_| PostgresBackupError::Io)?;
-    let mut command = configured_command("pg_dump", database_url)?;
+    let mut command = configured_command(&pg_dump, database_url)?;
     command.args(["--no-password", "--format=custom", "--no-owner", "--no-acl"]);
     command.stdout(Stdio::from(
         file.try_clone().map_err(|_| PostgresBackupError::Io)?,
@@ -211,8 +264,8 @@ pub async fn restore(
     crate::backup::check_path_safety(source, "backup")
         .and_then(|()| crate::backup::check_not_in_media_root(source, media_root, "backup"))
         .map_err(|_| PostgresBackupError::Path)?;
-    require_client("pg_restore").await?;
-    let mut command = configured_command("pg_restore", database_url)?;
+    let pg_restore = require_client("pg_restore").await?;
+    let mut command = configured_command(&pg_restore, database_url)?;
     let options = PgConnectOptions::from_str(database_url)
         .map_err(|_| PostgresBackupError::Configuration)?
         .disable_statement_logging();
@@ -271,7 +324,7 @@ mod tests {
     #[test]
     fn connection_secret_is_environment_only_and_errors_are_sanitized() {
         let url = "postgresql://operator:secret-test-only@localhost/media";
-        let command = configured_command("pg_dump", url).unwrap();
+        let command = configured_command(std::ffi::OsStr::new("pg_dump"), url).unwrap();
         let command = command.as_std();
         assert_eq!(command.get_args().count(), 0);
         assert!(command.get_envs().any(
@@ -286,12 +339,18 @@ mod tests {
         ] {
             assert!(!error.to_string().contains("secret-test-only"));
         }
-        assert!(configured_command("pg_dump", "sqlite:///secret-test-only").is_err());
+        assert!(
+            configured_command(
+                std::ffi::OsStr::new("pg_dump"),
+                "sqlite:///secret-test-only"
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn encoded_password_and_tls_options_are_preserved() {
-        let command = configured_command("pg_dump", "postgresql://operator:p%40ss%2B%26word@localhost/media?sslmode=verify-full&sslrootcert=ca.pem").unwrap();
+        let command = configured_command(std::ffi::OsStr::new("pg_dump"), "postgresql://operator:p%40ss%2B%26word@localhost/media?sslmode=verify-full&sslrootcert=ca.pem").unwrap();
         let command = command.as_std();
         for (key, expected) in [
             ("PGPASSWORD", "p@ss+&word"),
@@ -307,11 +366,20 @@ mod tests {
         }
         assert!(
             configured_command(
-                "pg_dump",
+                std::ffi::OsStr::new("pg_dump"),
                 "postgresql://localhost/media?unknown=secret-test-only"
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn parses_postgresql_19_and_newer_versions() {
+        assert_eq!(parse_pg_major("pg_dump (PostgreSQL) 19.0"), Some(19));
+        assert_eq!(parse_pg_major("pg_dump (PostgreSQL) 19rc1"), Some(19));
+        assert_eq!(parse_pg_major("pg_dump (PostgreSQL) 20.1"), Some(20));
+        assert_eq!(parse_pg_major("pg_dump (PostgreSQL) 18.6"), Some(18));
+        assert_eq!(parse_pg_major("invalid"), None);
     }
 
     #[tokio::test]

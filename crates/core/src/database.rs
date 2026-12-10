@@ -170,6 +170,77 @@ pub async fn begin_write_serialized(
     }
 }
 
+/// PostgreSQL session-level advisory lock held on a dedicated pooled connection (multi-Core
+/// exclusion that outlives a transaction, e.g. a whole backup or scheduling pass).
+///
+/// [`SessionLock::release`] unlocks and returns the connection to the pool. When the lock is
+/// dropped instead (panic, cancelled future, failed unlock), the connection is closed rather
+/// than pooled: ending the session releases the lock, so it can never leak to another user.
+pub struct SessionLock {
+    conn: Option<sqlx::pool::PoolConnection<Any>>,
+    key: String,
+}
+
+impl SessionLock {
+    pub async fn release(mut self) {
+        let unlocked = match self.conn.as_mut() {
+            Some(conn) => sqlx::query_scalar::<_, bool>("SELECT pg_advisory_unlock(hashtext($1))")
+                .bind(&self.key)
+                .fetch_one(&mut **conn)
+                .await
+                .unwrap_or(false),
+            None => return,
+        };
+        if unlocked {
+            // Unlocked: the connection may serve other queries again.
+            drop(self.conn.take());
+        }
+    }
+}
+
+impl Drop for SessionLock {
+    fn drop(&mut self) {
+        if let Some(conn) = self.conn.as_mut() {
+            conn.close_on_drop();
+        }
+    }
+}
+
+/// Try to take the PostgreSQL session advisory lock `key` without waiting. `None` when another
+/// session (another Core, or another task of this one) holds it. PostgreSQL only.
+pub async fn try_session_lock(
+    pool: &sqlx::AnyPool,
+    key: &str,
+) -> Result<Option<SessionLock>, sqlx::Error> {
+    let conn = pool.acquire().await?;
+    if conn.backend_name() != "PostgreSQL" {
+        return Err(sqlx::Error::Protocol(
+            "session advisory locks require PostgreSQL".into(),
+        ));
+    }
+    // Owned by the guard before the lock is requested: a cancelled or failed request closes the
+    // connection instead of pooling a session that may hold the lock.
+    let mut lock = SessionLock {
+        conn: Some(conn),
+        key: key.to_owned(),
+    };
+    let acquired: bool = match lock.conn.as_mut() {
+        Some(conn) => {
+            sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtext($1))")
+                .bind(key)
+                .fetch_one(&mut **conn)
+                .await?
+        }
+        None => false,
+    };
+    if !acquired {
+        // Not granted: the session holds nothing and returns to the pool.
+        drop(lock.conn.take());
+        return Ok(None);
+    }
+    Ok(Some(lock))
+}
+
 /// Ordered schema upgrade step between persisted schema versions (`v1 -> v2 -> ...`).
 pub struct MigrationStep {
     pub version: i64,
@@ -178,13 +249,231 @@ pub struct MigrationStep {
     pub postgres_sql: &'static str,
 }
 
-/// Current frozen v1 baseline schema version.
-pub const CURRENT_SCHEMA_VERSION: i64 = 1;
+/// Current persisted schema version.
+pub const CURRENT_SCHEMA_VERSION: i64 = 11;
+
+/// Sequential migrations applied after the frozen v1 baseline.
+pub const MIGRATIONS: &[MigrationStep] = &[
+    MigrationStep {
+        version: 2,
+        name: "0002_library_media_task_runs_identify",
+        sqlite_sql: "CREATE TABLE library_media_task_runs_new (
+ library_id TEXT NOT NULL,
+ task TEXT NOT NULL CHECK(task IN ('identify','trickplay','intros','artwork')),
+ started_at BIGINT NOT NULL,
+ origin TEXT NOT NULL DEFAULT 'manual' CHECK(origin IN ('manual','scan')),
+ PRIMARY KEY(library_id, task)
+);
+INSERT INTO library_media_task_runs_new(library_id,task,started_at,origin) SELECT library_id,task,started_at,origin FROM library_media_task_runs;
+DROP TABLE library_media_task_runs;
+ALTER TABLE library_media_task_runs_new RENAME TO library_media_task_runs;",
+        postgres_sql: "ALTER TABLE library_media_task_runs DROP CONSTRAINT IF EXISTS library_media_task_runs_task_check;
+ALTER TABLE library_media_task_runs ADD CONSTRAINT library_media_task_runs_task_check CHECK(task IN ('identify','trickplay','intros','artwork'));",
+    },
+    MigrationStep {
+        version: 3,
+        name: "0003_statistics_retention_unlimited",
+        sqlite_sql: "UPDATE statistics_settings SET event_retention_days = 0 WHERE singleton = 1 AND event_retention_days = 365;",
+        postgres_sql: "ALTER TABLE statistics_settings ALTER COLUMN event_retention_days SET DEFAULT 0;
+UPDATE statistics_settings SET event_retention_days = 0 WHERE singleton = 1 AND event_retention_days = 365;",
+    },
+    MigrationStep {
+        version: 4,
+        name: "0004_acquisition_server_settings",
+        sqlite_sql: "ALTER TABLE acquisition_servers ADD COLUMN settings_json TEXT NOT NULL DEFAULT '{}';",
+        postgres_sql: "ALTER TABLE acquisition_servers ADD COLUMN IF NOT EXISTS settings_json TEXT NOT NULL DEFAULT '{}';",
+    },
+    MigrationStep {
+        version: 5,
+        name: "0005_library_media_task_runs_chapters",
+        sqlite_sql: "CREATE TABLE library_media_task_runs_new (
+ library_id TEXT NOT NULL,
+ task TEXT NOT NULL CHECK(task IN ('identify','trickplay','chapters','intros','artwork')),
+ started_at BIGINT NOT NULL,
+ origin TEXT NOT NULL DEFAULT 'manual' CHECK(origin IN ('manual','scan')),
+ PRIMARY KEY(library_id, task)
+);
+INSERT INTO library_media_task_runs_new(library_id,task,started_at,origin) SELECT library_id,task,started_at,origin FROM library_media_task_runs;
+DROP TABLE library_media_task_runs;
+ALTER TABLE library_media_task_runs_new RENAME TO library_media_task_runs;",
+        postgres_sql: "ALTER TABLE library_media_task_runs DROP CONSTRAINT IF EXISTS library_media_task_runs_task_check;
+ALTER TABLE library_media_task_runs ADD CONSTRAINT library_media_task_runs_task_check CHECK(task IN ('identify','trickplay','chapters','intros','artwork'));",
+    },
+    // Multi-Core: one row per live Core process, and the Core owning each durable lease
+    // (NULL = no owner, or a lease taken before this version).
+    MigrationStep {
+        version: 6,
+        name: "0006_core_instances",
+        sqlite_sql: CORE_INSTANCES_SQL,
+        postgres_sql: CORE_INSTANCES_SQL,
+    },
+    // Multi-Core: the Core owning each Media Node's command channel, under a lease, with a
+    // strictly increasing epoch that the Node uses to refuse commands of a former owner.
+    MigrationStep {
+        version: 7,
+        name: "0007_node_channel_owner",
+        sqlite_sql: NODE_CHANNEL_OWNER_SQL,
+        postgres_sql: NODE_CHANNEL_OWNER_SQL,
+    },
+    // Multi-Core: durable outbox of Node commands, written by any Core, delivered by the owner
+    // of the Node's channel, acknowledged by the Node (`nodes::outbox`); and the pending key of
+    // a two-phase secret rotation, promoted by the Node's first request signed with it.
+    MigrationStep {
+        version: 8,
+        name: "0008_node_commands",
+        sqlite_sql: NODE_COMMANDS_SQLITE_SQL,
+        postgres_sql: NODE_COMMANDS_POSTGRES_SQL,
+    },
+    // Multi-Core: the scan attempt (`durable_tasks.id:attempt`) whose staged inventory the
+    // library's job last published, written in the publication transaction itself. A
+    // completion replayed by a Node, or received by two Cores, finds it and publishes nothing.
+    MigrationStep {
+        version: 9,
+        name: "0009_scan_publication_marker",
+        sqlite_sql: SCAN_PUBLICATION_MARKER_SQL,
+        postgres_sql: SCAN_PUBLICATION_MARKER_SQL,
+    },
+    // Multi-Core: last telemetry of each Media Node (load, latency, active scans and streams),
+    // written by the Core receiving its heartbeats while other Cores are live, read by those
+    // Cores to rank sources (`nodes::health`).
+    MigrationStep {
+        version: 10,
+        name: "0010_node_health",
+        sqlite_sql: NODE_HEALTH_SQL,
+        postgres_sql: NODE_HEALTH_SQL,
+    },
+    MigrationStep {
+        version: 11,
+        name: "0011_search_fts_and_indexes",
+        sqlite_sql: SEARCH_FTS_AND_INDEXES_SQLITE_SQL,
+        postgres_sql: SEARCH_FTS_AND_INDEXES_POSTGRES_SQL,
+    },
+];
+
+const SEARCH_FTS_AND_INDEXES_SQLITE_SQL: &str = "
+CREATE VIRTUAL TABLE IF NOT EXISTS work_search_titles_fts USING fts5(
+    work_id UNINDEXED,
+    title_search,
+    tokenize = 'trigram'
+);
+INSERT INTO work_search_titles_fts(work_id, title_search)
+    SELECT work_id, title_search FROM work_search_titles;
+CREATE TRIGGER IF NOT EXISTS work_search_titles_fts_ai AFTER INSERT ON work_search_titles BEGIN
+    INSERT INTO work_search_titles_fts(work_id, title_search) VALUES (NEW.work_id, NEW.title_search);
+END;
+CREATE TRIGGER IF NOT EXISTS work_search_titles_fts_ad AFTER DELETE ON work_search_titles BEGIN
+    DELETE FROM work_search_titles_fts WHERE length(OLD.title_search) >= 3 AND title_search MATCH '\"' || replace(OLD.title_search, '\"', '\"\"') || '\"' AND work_id = OLD.work_id;
+    DELETE FROM work_search_titles_fts WHERE length(OLD.title_search) < 3 AND work_id = OLD.work_id;
+END;
+CREATE TRIGGER IF NOT EXISTS work_search_titles_fts_au AFTER UPDATE ON work_search_titles BEGIN
+    DELETE FROM work_search_titles_fts WHERE length(OLD.title_search) >= 3 AND title_search MATCH '\"' || replace(OLD.title_search, '\"', '\"\"') || '\"' AND work_id = OLD.work_id;
+    DELETE FROM work_search_titles_fts WHERE length(OLD.title_search) < 3 AND work_id = OLD.work_id;
+    INSERT INTO work_search_titles_fts(work_id, title_search) VALUES (NEW.work_id, NEW.title_search);
+END;
+
+CREATE VIRTUAL TABLE IF NOT EXISTS music_tracks_fts USING fts5(
+    track_id UNINDEXED,
+    search_text,
+    tokenize = 'trigram'
+);
+INSERT INTO music_tracks_fts(track_id, search_text)
+    SELECT id, lower(title || ' ' || artist || ' ' || album) FROM music_tracks;
+CREATE TRIGGER IF NOT EXISTS music_tracks_fts_ai AFTER INSERT ON music_tracks BEGIN
+    INSERT INTO music_tracks_fts(track_id, search_text) VALUES (NEW.id, lower(NEW.title || ' ' || NEW.artist || ' ' || NEW.album));
+END;
+CREATE TRIGGER IF NOT EXISTS music_tracks_fts_ad AFTER DELETE ON music_tracks BEGIN
+    DELETE FROM music_tracks_fts WHERE length(OLD.title || ' ' || OLD.artist || ' ' || OLD.album) >= 3 AND search_text MATCH '\"' || replace(lower(OLD.title || ' ' || OLD.artist || ' ' || OLD.album), '\"', '\"\"') || '\"' AND track_id = OLD.id;
+    DELETE FROM music_tracks_fts WHERE length(OLD.title || ' ' || OLD.artist || ' ' || OLD.album) < 3 AND track_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS music_tracks_fts_au AFTER UPDATE OF title, artist, album ON music_tracks BEGIN
+    DELETE FROM music_tracks_fts WHERE length(OLD.title || ' ' || OLD.artist || ' ' || OLD.album) >= 3 AND search_text MATCH '\"' || replace(lower(OLD.title || ' ' || OLD.artist || ' ' || OLD.album), '\"', '\"\"') || '\"' AND track_id = OLD.id;
+    DELETE FROM music_tracks_fts WHERE length(OLD.title || ' ' || OLD.artist || ' ' || OLD.album) < 3 AND track_id = OLD.id;
+    INSERT INTO music_tracks_fts(track_id, search_text) VALUES (NEW.id, lower(NEW.title || ' ' || NEW.artist || ' ' || NEW.album));
+END;
+
+DROP INDEX IF EXISTS inventory_display_sort;
+DROP INDEX IF EXISTS inventory_library_display_sort;
+DROP INDEX IF EXISTS inventory_sources_library;
+";
+
+const SEARCH_FTS_AND_INDEXES_POSTGRES_SQL: &str = "
+DROP INDEX IF EXISTS inventory_display_sort;
+DROP INDEX IF EXISTS inventory_library_display_sort;
+DROP INDEX IF EXISTS inventory_sources_library;
+";
+
+const NODE_HEALTH_SQL: &str = "CREATE TABLE node_health (
+ node_id TEXT PRIMARY KEY NOT NULL REFERENCES media_nodes(id) ON DELETE CASCADE,
+ core_id TEXT NOT NULL,
+ epoch BIGINT NOT NULL DEFAULT 0,
+ sampled_at BIGINT NOT NULL,
+ telemetry_json TEXT NOT NULL
+);";
+
+const SCAN_PUBLICATION_MARKER_SQL: &str =
+    "ALTER TABLE scan_jobs ADD COLUMN published_scan_id TEXT;";
+
+/// Table of migration v6, shared by both engines.
+macro_rules! node_commands_table_sql {
+    () => {
+        "CREATE TABLE node_commands (
+ id TEXT PRIMARY KEY NOT NULL,
+ node_id TEXT NOT NULL REFERENCES media_nodes(id) ON DELETE CASCADE,
+ command_type TEXT NOT NULL,
+ payload_json TEXT NOT NULL,
+ state TEXT NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','delivered','acked','expired','cancelled')),
+ epoch BIGINT,
+ attempts BIGINT NOT NULL DEFAULT 0,
+ idempotent BIGINT NOT NULL DEFAULT 0,
+ expires_at BIGINT NOT NULL,
+ created_at BIGINT NOT NULL,
+ seq BIGINT NOT NULL,
+ delivered_at BIGINT,
+ acked_at BIGINT,
+ origin_core TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX node_commands_pending ON node_commands(node_id, state, seq);
+CREATE INDEX node_commands_created ON node_commands(created_at);"
+    };
+}
+
+// `media_nodes` is a STRICT table on SQLite: INTEGER there (64 bits), BIGINT on PostgreSQL.
+const NODE_COMMANDS_SQLITE_SQL: &str = concat!(
+    node_commands_table_sql!(),
+    "
+ALTER TABLE media_nodes ADD COLUMN pending_key_id TEXT;
+ALTER TABLE media_nodes ADD COLUMN pending_secret TEXT;
+ALTER TABLE media_nodes ADD COLUMN pending_since INTEGER;"
+);
+const NODE_COMMANDS_POSTGRES_SQL: &str = concat!(
+    node_commands_table_sql!(),
+    "
+ALTER TABLE media_nodes ADD COLUMN pending_key_id TEXT;
+ALTER TABLE media_nodes ADD COLUMN pending_secret TEXT;
+ALTER TABLE media_nodes ADD COLUMN pending_since BIGINT;"
+);
+
+const NODE_CHANNEL_OWNER_SQL: &str = "CREATE TABLE node_channel_owner (
+ node_id TEXT PRIMARY KEY NOT NULL REFERENCES media_nodes(id) ON DELETE CASCADE,
+ core_id TEXT NOT NULL,
+ epoch BIGINT NOT NULL,
+ lease_until BIGINT NOT NULL,
+ uplink_url TEXT NOT NULL DEFAULT ''
+);";
+
+const CORE_INSTANCES_SQL: &str = "CREATE TABLE core_instances (
+ id TEXT PRIMARY KEY NOT NULL,
+ started_at BIGINT NOT NULL,
+ heartbeat_at BIGINT NOT NULL,
+ hostname TEXT NOT NULL DEFAULT '',
+ version TEXT NOT NULL DEFAULT ''
+);
+ALTER TABLE durable_tasks ADD COLUMN lease_owner TEXT;";
 
 /// Install the frozen v1 schema (`crates/core/migrations/0001_initial_v1.sql`) on an empty
-/// database, or refresh derived views/indexes on an existing v1 database.
+/// database, apply pending migrations, and refresh derived views/indexes.
 pub async fn initialize_fresh_schema(conn: &mut AnyConnection) -> Result<(), sqlx::Error> {
-    upgrade_schema_with_steps(conn, CURRENT_SCHEMA_VERSION, &[]).await?;
+    upgrade_schema_with_steps(conn, CURRENT_SCHEMA_VERSION, MIGRATIONS).await?;
     Ok(())
 }
 
@@ -431,8 +720,14 @@ mod tests {
         let mut conn = sqlx::AnyConnection::connect("sqlite::memory:")
             .await
             .unwrap();
-        // 1. Start at frozen v1
+        // 1. Start at current schema version
         super::initialize_fresh_schema(&mut conn).await.unwrap();
+        super::query(
+            "INSERT INTO library_media_task_runs(library_id,task,started_at,origin) VALUES('lib1','identify',100,'scan')",
+        )
+        .execute(&mut conn)
+        .await
+        .unwrap();
         super::query(
             "INSERT INTO users(id,role,display_name) VALUES('u1','administrator','Admin')",
         )
@@ -440,23 +735,24 @@ mod tests {
         .await
         .unwrap();
 
-        // 2. Upgrade v1 -> v2
+        // 2. Upgrade to next version
+        let next_version = super::CURRENT_SCHEMA_VERSION + 1;
         let steps = [super::MigrationStep {
-            version: 2,
-            name: "0002_test_migration",
+            version: next_version,
+            name: "0003_test_migration",
             sqlite_sql: "ALTER TABLE users ADD COLUMN note TEXT DEFAULT '';",
             postgres_sql: "ALTER TABLE users ADD COLUMN note TEXT DEFAULT '';",
         }];
-        let version = super::upgrade_schema_with_steps(&mut conn, 2, &steps)
+        let version = super::upgrade_schema_with_steps(&mut conn, next_version, &steps)
             .await
             .unwrap();
-        assert_eq!(version, 2);
+        assert_eq!(version, next_version);
 
         // 3. Re-running is idempotent and existing data is intact
-        let version_again = super::upgrade_schema_with_steps(&mut conn, 2, &steps)
+        let version_again = super::upgrade_schema_with_steps(&mut conn, next_version, &steps)
             .await
             .unwrap();
-        assert_eq!(version_again, 2);
+        assert_eq!(version_again, next_version);
         let kept: String = super::query_scalar("SELECT display_name FROM users WHERE id='u1'")
             .fetch_one(&mut conn)
             .await
@@ -471,5 +767,210 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(note, "upgraded");
+    }
+
+    #[tokio::test]
+    async fn sqlite_v5_upgrades_to_core_instances_and_lease_owner() {
+        sqlx::any::install_default_drivers();
+        let mut conn = sqlx::AnyConnection::connect("sqlite::memory:")
+            .await
+            .unwrap();
+        assert_eq!(
+            super::upgrade_schema_with_steps(&mut conn, 5, super::MIGRATIONS)
+                .await
+                .unwrap(),
+            5
+        );
+        super::query("INSERT INTO libraries(id,name,kind,node_id,root,enabled) VALUES('films','Films','films','local','/media',1)")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        super::query("INSERT INTO durable_tasks(id,library_id,owner,idempotency_key,node_id,category,status,attempt,lease_until,created_at,updated_at,available_at) VALUES('kept','films','admin','kept','local','scan','running',1,99,1,1,1)")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(
+            super::upgrade_schema_with_steps(
+                &mut conn,
+                super::CURRENT_SCHEMA_VERSION,
+                super::MIGRATIONS
+            )
+            .await
+            .unwrap(),
+            super::CURRENT_SCHEMA_VERSION
+        );
+        // A lease taken before v4 has no owner.
+        let owner: Option<String> =
+            super::query_scalar("SELECT lease_owner FROM durable_tasks WHERE id='kept'")
+                .fetch_one(&mut conn)
+                .await
+                .unwrap();
+        assert_eq!(owner, None);
+        super::query("INSERT INTO core_instances(id,started_at,heartbeat_at) VALUES('core',1,2)")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        let (hostname, version): (String, String) =
+            super::query_as("SELECT hostname,version FROM core_instances WHERE id='core'")
+                .fetch_one(&mut conn)
+                .await
+                .unwrap();
+        assert_eq!((hostname.as_str(), version.as_str()), ("", ""));
+        let name: String =
+            super::query_scalar("SELECT name FROM schema_migrations WHERE version=6")
+                .fetch_one(&mut conn)
+                .await
+                .unwrap();
+        assert_eq!(name, "0006_core_instances");
+    }
+
+    #[tokio::test]
+    async fn sqlite_v6_upgrades_to_node_channel_owner() {
+        sqlx::any::install_default_drivers();
+        let mut conn = sqlx::AnyConnection::connect("sqlite::memory:")
+            .await
+            .unwrap();
+        assert_eq!(
+            super::upgrade_schema_with_steps(&mut conn, 6, super::MIGRATIONS)
+                .await
+                .unwrap(),
+            6
+        );
+        super::query(
+            "INSERT INTO media_nodes(id,name,kind,status) VALUES('nas','NAS','remote','connected')",
+        )
+        .execute(&mut conn)
+        .await
+        .unwrap();
+        assert_eq!(
+            super::upgrade_schema_with_steps(&mut conn, 7, super::MIGRATIONS)
+                .await
+                .unwrap(),
+            7
+        );
+        super::query("INSERT INTO node_channel_owner(node_id,core_id,epoch,lease_until) VALUES('nas','core',3,9)")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        let (epoch, uplink): (i64, String) =
+            super::query_as("SELECT epoch,uplink_url FROM node_channel_owner WHERE node_id='nas'")
+                .fetch_one(&mut conn)
+                .await
+                .unwrap();
+        assert_eq!((epoch, uplink.as_str()), (3, ""));
+        let name: String =
+            super::query_scalar("SELECT name FROM schema_migrations WHERE version=7")
+                .fetch_one(&mut conn)
+                .await
+                .unwrap();
+        assert_eq!(name, "0007_node_channel_owner");
+    }
+
+    #[tokio::test]
+    async fn sqlite_v7_upgrades_to_node_commands() {
+        sqlx::any::install_default_drivers();
+        let mut conn = sqlx::AnyConnection::connect("sqlite::memory:")
+            .await
+            .unwrap();
+        assert_eq!(
+            super::upgrade_schema_with_steps(&mut conn, 7, super::MIGRATIONS)
+                .await
+                .unwrap(),
+            7
+        );
+        super::query(
+            "INSERT INTO media_nodes(id,name,kind,status) VALUES('nas','NAS','remote','connected')",
+        )
+        .execute(&mut conn)
+        .await
+        .unwrap();
+        assert_eq!(
+            super::upgrade_schema_with_steps(&mut conn, 8, super::MIGRATIONS)
+                .await
+                .unwrap(),
+            8
+        );
+        super::query(
+            "INSERT INTO node_commands(id,node_id,command_type,payload_json,expires_at,created_at,seq) \
+                VALUES('c','nas','scan','{}',9,1,1)",
+        )
+        .execute(&mut conn)
+        .await
+        .unwrap();
+        let row: (String, i64, i64, Option<i64>, String) = super::query_as(
+            "SELECT state,attempts,idempotent,epoch,origin_core FROM node_commands WHERE id='c'",
+        )
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+        assert_eq!(row, ("queued".into(), 0, 0, None, String::new()));
+        // An existing Node has no pending secret rotation.
+        let pending: (Option<String>, Option<String>, Option<i64>) = super::query_as(
+            "SELECT pending_key_id,pending_secret,pending_since FROM media_nodes WHERE id='nas'",
+        )
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+        assert_eq!(pending, (None, None, None));
+        assert!(
+            super::query("UPDATE node_commands SET state='lost' WHERE id='c'")
+                .execute(&mut conn)
+                .await
+                .is_err(),
+            "unknown states are refused"
+        );
+        // Deleting the Node deletes its commands.
+        super::query("PRAGMA foreign_keys=ON")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        super::query("DELETE FROM media_nodes WHERE id='nas'")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        let left: i64 = super::query_scalar("SELECT COUNT(*) FROM node_commands")
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(left, 0);
+        let name: String =
+            super::query_scalar("SELECT name FROM schema_migrations WHERE version=8")
+                .fetch_one(&mut conn)
+                .await
+                .unwrap();
+        assert_eq!(name, "0008_node_commands");
+    }
+
+    #[tokio::test]
+    async fn sqlite_v8_upgrades_to_scan_publication_marker() {
+        sqlx::any::install_default_drivers();
+        let mut conn = sqlx::AnyConnection::connect("sqlite::memory:")
+            .await
+            .unwrap();
+        super::upgrade_schema_with_steps(&mut conn, 8, super::MIGRATIONS)
+            .await
+            .unwrap();
+        super::query("INSERT INTO libraries(id,name,kind,node_id,root,enabled) VALUES('films','Films','films','local','/media',1)")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        super::query("INSERT INTO scan_jobs(library_id,status) VALUES('films','completed')")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(
+            super::upgrade_schema_with_steps(&mut conn, 9, super::MIGRATIONS)
+                .await
+                .unwrap(),
+            9
+        );
+        // Existing jobs keep their status and have published nothing yet.
+        let (status, marker): (String, Option<String>) = super::query_as(
+            "SELECT status,published_scan_id FROM scan_jobs WHERE library_id='films'",
+        )
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+        assert_eq!((status.as_str(), marker), ("completed", None));
     }
 }

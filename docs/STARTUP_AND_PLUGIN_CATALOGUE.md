@@ -44,9 +44,9 @@ fixture synthétique de seize secondes, HTTP isolé et moteur TypeScript réel :
   segments, retour à l’ancienne piste après 404 et annulation contrôlés.
   Pas de preuve de sortie 5.1 physique, de 4K, d’endurance ou du stockage réel.
 
-Rapports : [avant correction douce](evidence/2026-10-23/startup-plugins/before-soft-sync.json),
-[après](evidence/2026-10-23/startup-plugins/after-soft-sync.json),
-[HTTP cadencé](evidence/2026-10-23/startup-plugins/slow-http.json).
+Rapports : avant correction douce (`docs/evidence/2026-10-23/startup-plugins/before-soft-sync.json`),
+après (`docs/evidence/2026-10-23/startup-plugins/after-soft-sync.json`),
+HTTP cadencé (`docs/evidence/2026-10-23/startup-plugins/slow-http.json`).
 
 ## Dépôt de plugins
 
@@ -125,10 +125,10 @@ un écran d’import de fichier dans le produit.
 cargo test --locked -p aether-core --test extensions browser_extension_installs_and_executes_real_rust_module -j 1 -- --ignored --nocapture --test-threads=1
 ```
 
-[Aperçu catalogue sombre](evidence/2026-10-23/startup-plugins/catalogue-ui/catalogue-dark-1440.png),
-[mobile clair](evidence/2026-10-23/startup-plugins/catalogue-ui/catalogue-light-390.png),
-[rapport UI simulée](evidence/2026-10-23/startup-plugins/catalogue-ui/report.json),
-[rapport dépôt Core/SQLite réel](evidence/2026-10-23/startup-plugins/core-repository/report.json).
+Aperçu catalogue sombre (`docs/evidence/2026-10-23/startup-plugins/catalogue-ui/catalogue-dark-1440.png`),
+mobile clair (`docs/evidence/2026-10-23/startup-plugins/catalogue-ui/catalogue-light-390.png`),
+rapport UI simulée (`docs/evidence/2026-10-23/startup-plugins/catalogue-ui/report.json`),
+rapport dépôt Core/SQLite réel (`docs/evidence/2026-10-23/startup-plugins/core-repository/report.json`).
 
 ## Administration compacte (23 octobre)
 

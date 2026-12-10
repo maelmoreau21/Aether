@@ -67,6 +67,7 @@ struct SessionUserRow {
     sso: i64,
     last_seen_at: i64,
     now: i64,
+    access_schedule_json: Option<String>,
 }
 
 impl AuthState {
@@ -256,10 +257,11 @@ impl AuthState {
         // Validate session, user, role, active state, absolute expiry and idle expiry
         // via a pure SQLite read (WAL snapshot) so authenticated reads never block on write locks.
         let row: Option<SessionUserRow> = crate::database::query_as(
-            "SELECT u.id, COALESCE(u.sso_username, c.login, u.display_name, 'sso-' || u.id) AS login, u.role, u.display_name, CAST((c.login IS NULL) AS INTEGER) AS sso, s.last_seen_at, unixepoch() AS now \
+            "SELECT u.id, COALESCE(u.sso_username, c.login, u.display_name, 'sso-' || u.id) AS login, u.role, u.display_name, CAST((c.login IS NULL) AS INTEGER) AS sso, s.last_seen_at, unixepoch() AS now, p.access_schedule_json \
              FROM sessions s \
              JOIN users u ON u.id = s.user_id \
              LEFT JOIN local_credentials c ON c.user_id = u.id \
+             LEFT JOIN parental_policies p ON p.user_id = u.id \
              WHERE s.token_hash = ? \
                AND s.expires_at > unixepoch() \
                AND s.last_seen_at > unixepoch() - ? \
@@ -272,9 +274,13 @@ impl AuthState {
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let row = row.ok_or(StatusCode::UNAUTHORIZED)?;
         if row.role == Role::User
-            && !crate::product::access_now(&self.store, &row.id, row.now).await?
+            && let Some(encoded) = row.access_schedule_json.as_deref()
         {
-            return Err(StatusCode::FORBIDDEN);
+            let windows: Vec<crate::product::AccessWindow> =
+                serde_json::from_str(encoded).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            if !crate::product::schedule_allows(&windows, row.now) {
+                return Err(StatusCode::FORBIDDEN);
+            }
         }
         if row.now.saturating_sub(row.last_seen_at) >= self.toucher.shared.interval_seconds {
             self.toucher.shared.record(token_hash, row.now);
@@ -286,6 +292,15 @@ impl AuthState {
             display_name: row.display_name,
             sso: Some(row.sso != 0),
         })
+    }
+    /// For a long-lived connection (WebSocket) opened with this session: `false` once
+    /// the session is revoked or expired, the account disabled or outside its allowed
+    /// hours. A storage error keeps the connection rather than dropping every socket.
+    pub(crate) async fn session_still_valid(&self, token_hash: &str) -> bool {
+        !matches!(
+            self.session_from_hash(token_hash).await,
+            Err(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+        )
     }
     pub fn require_csrf(
         &self,

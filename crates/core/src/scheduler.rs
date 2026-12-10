@@ -37,9 +37,13 @@ fn now() -> i64 {
         .as_secs() as i64
 }
 pub async fn router(auth: AuthState) -> Result<Router, sqlx::Error> {
+    // Another live Core may still be dispatching: only libraries without a live scan lease.
     crate::database::query(
-        "UPDATE scheduled_scans SET last_outcome='interrupted' WHERE last_outcome='dispatching'",
+        "UPDATE scheduled_scans SET last_outcome='interrupted' WHERE last_outcome='dispatching' \
+            AND NOT EXISTS(SELECT 1 FROM durable_tasks j WHERE j.category='scan' \
+            AND j.library_id=scheduled_scans.library_id AND j.lease_until>?)",
     )
+    .bind(now())
     .execute(&auth.store.pool)
     .await?;
     // Scan-router startup has already marked abandoned jobs as errors. Preserve
@@ -157,6 +161,7 @@ pub struct Scheduler(
     tokio::task::JoinHandle<()>,
     tokio::task::JoinHandle<()>,
     tokio::task::JoinHandle<()>,
+    tokio::task::JoinHandle<()>,
 );
 impl Drop for Scheduler {
     fn drop(&mut self) {
@@ -165,10 +170,34 @@ impl Drop for Scheduler {
         self.2.abort();
         self.3.abort();
         self.4.abort();
+        self.5.abort();
     }
 }
 impl Scheduler {
     pub fn start(auth: AuthState, root: PathBuf, jobs: Arc<ScanJobs>) -> Self {
+        // Liveness of this Core for the others sharing the database. Its own loop: a long
+        // dispatch pass must never let the heartbeat go stale.
+        let heartbeat_auth = auth.clone();
+        let heartbeat_jobs = jobs.clone();
+        let heartbeat = tokio::spawn(async move {
+            // SQLite is single-Core: nobody reads the heartbeat, and a write every 10 s would
+            // keep an idle NAS disk awake. The startup registration (scans router) is enough.
+            if !heartbeat_auth.store.is_postgres() {
+                return;
+            }
+            let mut interval = tokio::time::interval(crate::core_instances::HEARTBEAT_INTERVAL);
+            loop {
+                interval.tick().await;
+                if heartbeat_jobs.is_cancelled() {
+                    break;
+                }
+                if let Err(error) =
+                    crate::core_instances::heartbeat(&heartbeat_auth.store, now()).await
+                {
+                    eprintln!("Core heartbeat failed ({error}); retrying on next tick");
+                }
+            }
+        });
         let application_auth = auth.clone();
         let application_jobs = jobs.clone();
         let applications = tokio::spawn(async move {
@@ -178,17 +207,16 @@ impl Scheduler {
                 if application_jobs.is_cancelled() {
                     break;
                 }
-                if crate::acquisition::tick(&application_auth.store)
-                    .await
-                    .is_err()
-                {
-                    eprintln!("Acquisition pass failed; retrying on next tick");
+                if let Err(error) = crate::acquisition::tick(&application_auth.store).await {
+                    eprintln!(
+                        "Acquisition pass failed ({}); retrying on next tick",
+                        api_error(&error)
+                    );
                 }
-                if crate::artwork::migrate_one(&application_auth.store)
-                    .await
-                    .is_err()
-                {
-                    eprintln!("Artwork migration deferred; original references preserved");
+                if let Err(status) = crate::artwork::migrate_one(&application_auth.store).await {
+                    eprintln!(
+                        "Artwork migration deferred ({status}); original references preserved"
+                    );
                 }
             }
         });
@@ -202,19 +230,15 @@ impl Scheduler {
                 if notification_jobs.is_cancelled() {
                     break;
                 }
-                if crate::notifications::tick(&notification_auth.store)
-                    .await
-                    .is_err()
-                {
-                    eprintln!("Notification worker pass failed; retrying on next tick");
+                if let Err(error) = crate::notifications::tick(&notification_auth.store).await {
+                    eprintln!("Notification worker pass failed ({error}); retrying on next tick");
                 }
                 // Every ten minutes: end idle "Watch together" parties, drop old invitations.
                 if ticks.is_multiple_of(40)
-                    && crate::parties::clean_expired_parties(&notification_auth.store)
-                        .await
-                        .is_err()
+                    && let Err(error) =
+                        crate::parties::clean_expired_parties(&notification_auth.store).await
                 {
-                    eprintln!("Watch party expiry pass failed; retrying later");
+                    eprintln!("Watch party expiry pass failed ({error}); retrying later");
                 }
                 ticks = ticks.wrapping_add(1);
             }
@@ -222,17 +246,31 @@ impl Scheduler {
         let artwork_auth = auth.clone();
         let artwork_jobs = jobs.clone();
         let artwork = tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(15));
+            if let Err(error) =
+                crate::task_engine::normalize_pipeline_priorities(&artwork_auth.store).await
+            {
+                eprintln!("Queued library work keeps its previous order until it runs ({error})");
+            }
             loop {
-                interval.tick().await;
                 if artwork_jobs.is_cancelled() {
                     break;
                 }
-                if crate::extensions::artwork_collection_tick(&artwork_auth)
-                    .await
-                    .is_err()
-                {
-                    eprintln!("Artwork collection pass deferred; progress remains persisted");
+                // A pass works through its library one work after another; the 15 s pause
+                // only applies when there is nothing to do (and wakes immediately on new work).
+                let pause = match crate::extensions::artwork_collection_tick(&artwork_auth).await {
+                    Ok(true) => Duration::from_millis(25),
+                    Ok(false) => Duration::from_secs(15),
+                    Err(error) => {
+                        eprintln!(
+                            "Artwork collection pass deferred ({}); progress remains persisted",
+                            api_error(&error)
+                        );
+                        Duration::from_secs(15)
+                    }
+                };
+                tokio::select! {
+                    _ = tokio::time::sleep(pause) => {},
+                    _ = crate::extensions::ARTWORK_WAKE.notified() => {},
                 }
             }
         });
@@ -240,15 +278,32 @@ impl Scheduler {
         let worker_root = root.clone();
         let worker_jobs = jobs.clone();
         let worker = tokio::spawn(async move {
+            let mut last_reclaim = tokio::time::Instant::now();
             loop {
                 if worker_jobs.is_cancelled() {
                     break;
                 }
-                if dispatch_once(&worker_auth, &worker_root, &worker_jobs, now())
-                    .await
-                    .is_err()
+                if let Err(error) =
+                    dispatch_once(&worker_auth, &worker_root, &worker_jobs, now()).await
                 {
-                    eprintln!("Task dispatch pass failed; retrying");
+                    eprintln!("Task dispatch pass failed ({error}); retrying");
+                }
+                // Orphans of a Core that stopped while no other Core ran its startup cleanup.
+                if last_reclaim.elapsed() >= crate::core_instances::RECLAIM_INTERVAL {
+                    last_reclaim = tokio::time::Instant::now();
+                    if let Err(error) =
+                        crate::core_instances::reclaim_orphans(&worker_auth.store, now(), false)
+                            .await
+                    {
+                        eprintln!("Orphan task cleanup failed ({error}); retrying later");
+                    }
+                    // Node command outbox: expiry and redelivery for Nodes that stopped polling,
+                    // removal of finished commands older than a day.
+                    if let Err(error) =
+                        crate::nodes::outbox::maintain(&worker_auth.store, now()).await
+                    {
+                        eprintln!("Node command outbox cleanup failed ({error}); retrying later");
+                    }
                 }
                 let delay = if worker_jobs
                     .engine_busy
@@ -277,21 +332,22 @@ impl Scheduler {
                     if jobs.is_cancelled() {
                         break;
                     }
-                    if run_due(&auth, &root, &jobs, now()).await.is_err() {
-                        eprintln!("Scheduled scan tick failed; retrying on next tick");
+                    if let Err(error) = run_due(&auth, &root, &jobs, now()).await {
+                        eprintln!("Scheduled scan tick failed ({error}); retrying on next tick");
                     }
                     cache_ticks += 1;
                     if cache_ticks >= 4 {
                         cache_ticks = 0;
-                        if crate::automation::purge_provider_cache_batch(
+                        if let Err(error) = crate::automation::purge_provider_cache_batch(
                             &auth.store,
                             &mut cache_cursor,
                             now(),
                         )
                         .await
-                        .is_err()
                         {
-                            eprintln!("Provider cache cleanup failed; retrying on next tick");
+                            eprintln!(
+                                "Provider cache cleanup failed ({error}); retrying on next tick"
+                            );
                         }
                     }
                 }
@@ -300,9 +356,18 @@ impl Scheduler {
             notifications,
             applications,
             artwork,
+            heartbeat,
         )
     }
 }
+/// Short log form of an HTTP-shaped internal error: status and its stable code.
+fn api_error((status, body): &(axum::http::StatusCode, axum::Json<serde_json::Value>)) -> String {
+    match body.0.get("error").and_then(serde_json::Value::as_str) {
+        Some(code) => format!("{status} {code}"),
+        None => status.to_string(),
+    }
+}
+
 async fn reconcile(auth: &AuthState) -> Result<(), sqlx::Error> {
     // Aggregate the durable request, including every physical folder. A transient
     // scan_jobs error is not the outcome of a task waiting for its controlled retry.
@@ -394,19 +459,21 @@ async fn run_library_automation(auth: &AuthState, timestamp: i64) -> Result<(), 
         "SELECT l.id \
             FROM libraries l \
             JOIN media_nodes n ON n.id=l.node_id \
-            WHERE l.enabled=1 AND n.status!='revoked' \
+            WHERE l.enabled=1 AND (n.id='local' OR n.status='connected') AND n.status!='revoked' \
             AND l.id NOT IN ('fixture-films','fixture-series') AND NOT EXISTS(SELECT 1 \
             FROM library_folders f WHERE f.library_id=l.id) \
-            AND CAST(COALESCE(json_extract(l.options_json,'$.realtimeMonitoring'),'0') AS TEXT) IN \
+            AND CAST(COALESCE(json_extract(l.options_json,'$.realtimeMonitoring'),'1') AS TEXT) IN \
             ('1','true') AND NOT EXISTS(SELECT 1 FROM durable_tasks t \
             WHERE t.owner='library-monitor' AND (t.library_id=l.id \
             OR t.library_id IN (SELECT library_id FROM library_folders WHERE parent_id=l.id \
-            AND active=1)) AND (t.status IN ('queued','running','paused') OR t.created_at>? \
+            AND active=1)) AND (t.status IN ('queued','running','paused') \
+            OR COALESCE(t.finished_at,t.updated_at,t.created_at)>? \
             OR (t.status='error' AND COALESCE(t.finished_at,t.updated_at)>?))) \
             AND NOT EXISTS(SELECT 1 FROM durable_tasks a WHERE a.category='scan' \
-            AND a.status IN ('queued','running','paused') AND (a.library_id=l.id \
+            AND a.status IN ('queued','running','paused') AND (a.node_id=l.node_id \
+            OR a.library_id=l.id \
             OR a.library_id IN (SELECT library_id FROM library_folders WHERE parent_id=l.id))) \
-            ORDER BY COALESCE((SELECT MAX(t.created_at) FROM durable_tasks t \
+            ORDER BY COALESCE((SELECT MAX(COALESCE(t.finished_at,t.updated_at,t.created_at)) FROM durable_tasks t \
             WHERE t.library_id=l.id AND t.owner='library-monitor'),0),l.id \
             LIMIT 1",
     )
@@ -421,7 +488,7 @@ async fn run_library_automation(auth: &AuthState, timestamp: i64) -> Result<(), 
             &format!("monitor:{}", timestamp / 60),
             timestamp,
             "library-monitor",
-            10,
+            crate::task_engine::pipeline::MONITOR_SCAN,
         )
         .await?;
         // A monitoring poll is periodic: a failed poll waits for the next one (after
@@ -429,6 +496,7 @@ async fn run_library_automation(auth: &AuthState, timestamp: i64) -> Result<(), 
         crate::database::query("UPDATE durable_tasks SET max_attempts=1 WHERE owner='library-monitor' AND status='queued' AND attempt=0 AND max_attempts>1")
             .execute(&auth.store.pool)
             .await?;
+        crate::task_engine::WAKE.notify_one();
     }
     let online: Option<(String, String)> = crate::database::query_as(
         "SELECT l.id,l.options_json \
@@ -529,13 +597,24 @@ pub async fn dispatch_once(
         return Ok(());
     }
     crate::automation::drain(&auth.store, timestamp, 64).await?;
-    crate::system_task_queue::dispatch_once(auth, root, jobs, timestamp).await?;
+    // Draining before shutdown: in-flight leases keep renewing and finishing, nothing new is
+    // claimed (it would only be cancelled at exit and cost an attempt on another Core).
+    if !jobs.is_draining() {
+        crate::system_task_queue::dispatch_once(auth, root, jobs, timestamp).await?;
+    }
     let leased = crate::task_engine::leased(&auth.store, 100).await?;
+    // Local work leased by another Core runs in that process: never renew, finish or cancel it.
+    let foreign = crate::task_engine::foreign_local_leases(&auth.store).await?;
     jobs.engine_busy
         .store(!leased.is_empty(), std::sync::atomic::Ordering::Relaxed);
     let statuses: Vec<(String,String,String)> = crate::database::query_as(
         "SELECT r.scan_id,s.status,s.errors_json FROM active_scan_runs r JOIN scan_jobs s ON s.library_id=r.library_id WHERE EXISTS(SELECT 1 FROM durable_tasks j WHERE j.library_id=r.library_id AND j.lease_until IS NOT NULL) UNION ALL SELECT t.run_id,t.status,t.error FROM active_task_runs t")
         .fetch_all(&auth.store.pool).await?;
+    // Other live Cores receive the heartbeats of the Nodes they own: read their telemetry.
+    if auth.store.shared_with_other_cores() {
+        let _ = crate::nodes::ensure_node_registry_warm(&auth.store).await;
+    }
+    let shared = auth.store.shared_with_other_cores();
     let registry = auth.store.node_registry.snapshot_all();
     let expired: Vec<_> = leased
         .iter()
@@ -544,6 +623,9 @@ pub async fn dispatch_once(
         .collect();
     for job in leased {
         if job.category == "system" {
+            continue;
+        }
+        if job.node_id == "local" && foreign.contains(&(job.id.clone(), job.attempt)) {
             continue;
         }
         if crate::automation::task_link(&auth.store, &job.id)
@@ -568,8 +650,11 @@ pub async fn dispatch_once(
             } else {
                 // Results are fenced immediately. The slot stays reserved until lease
                 // expiry, since transport delivery is not proof that a probe stopped.
+                // Multi-Core: `last_seen_at` comes from the database (any Core) while the scan
+                // list may be another Core's older snapshot: it must postdate the stop request.
                 if registry.get(&job.node_id).is_some_and(|n| {
                     n.record.last_seen_at.is_some_and(|t| t > job.updated_at)
+                        && (!shared || n.telemetry.sampled_at > job.updated_at)
                         && !n.telemetry.active_scan_ids.contains(&scan)
                 }) {
                     crate::task_engine::finish(
@@ -608,7 +693,12 @@ pub async fn dispatch_once(
             .await?;
             continue;
         }
-        if let Some((_, status, errors)) = statuses.iter().find(|(id, _, _)| id == &scan)
+        // Local `library-monitor` polls leave `scan_jobs.status` at the previous scan's
+        // terminal value ('completed' / 'error') while running so the UI does not flicker,
+        // and call `task_engine::finish` themselves when done. Reading `scan_jobs.status`
+        // here would prematurely release the lease and fence the active monitor scan.
+        if !(job.node_id == "local" && job.owner == "library-monitor")
+            && let Some((_, status, errors)) = statuses.iter().find(|(id, _, _)| id == &scan)
             && matches!(status.as_str(), "completed" | "error")
         {
             crate::task_engine::finish(
@@ -650,7 +740,7 @@ pub async fn dispatch_once(
                     && statuses.iter().any(|(id, _, _)| id == &scan)
             })
         };
-        if live && job.lease_until.is_some_and(|until| until - timestamp <= 30) {
+        if live && job.lease_until.is_some_and(|until| until - timestamp <= 45) {
             crate::task_engine::renew(
                 &auth.store,
                 &job.id,
@@ -668,19 +758,32 @@ pub async fn dispatch_once(
     crate::database::query("DELETE FROM active_task_runs WHERE NOT EXISTS(SELECT 1 FROM durable_tasks j WHERE active_task_runs.run_id=j.id || ':' || CAST(j.attempt AS TEXT) AND j.lease_until IS NOT NULL)")
         .execute(&auth.store.pool).await?;
     for scan in expired {
+        jobs.cancel_scan(&scan);
         let _ = crate::inventory::clean_staging(&auth.store, &scan).await;
     }
     // Old scan status cannot block a safely fenced retry forever after a crash.
     crate::database::query(
         "UPDATE scan_jobs \
             SET status='error',errors_json='[\"Worker lease expired\"]',errors_count=1 \
-            WHERE status IN ('queued','running') AND EXISTS(SELECT 1 FROM active_scan_runs r \
-            JOIN durable_tasks j ON j.library_id=r.library_id \
-            WHERE r.library_id=scan_jobs.library_id \
-            AND r.scan_id=j.id || ':' || CAST(j.attempt AS TEXT) AND j.lease_until IS NULL)",
+            WHERE status IN ('queued','running') AND (EXISTS(SELECT 1 FROM active_scan_runs r \
+            WHERE r.library_id=scan_jobs.library_id AND r.scan_id LIKE '%:%') \
+            OR EXISTS(SELECT 1 FROM durable_tasks h \
+            WHERE h.category='scan' AND h.library_id=scan_jobs.library_id)) \
+            AND NOT EXISTS(SELECT 1 FROM durable_tasks j \
+            WHERE j.category='scan' AND j.library_id=scan_jobs.library_id AND j.lease_until IS NOT NULL)",
     )
     .execute(&auth.store.pool)
     .await?;
+    crate::database::query(
+        "DELETE FROM active_scan_runs WHERE scan_id LIKE '%:%' \
+            AND NOT EXISTS(SELECT 1 FROM durable_tasks j \
+            WHERE active_scan_runs.scan_id=j.id || ':' || CAST(j.attempt AS TEXT) AND j.lease_until IS NOT NULL)",
+    )
+    .execute(&auth.store.pool)
+    .await?;
+    if jobs.is_draining() {
+        return Ok(());
+    }
     let nodes: Vec<String> = crate::database::query_scalar("SELECT DISTINCT node_id FROM durable_tasks WHERE status='queued' AND lease_until IS NULL AND available_at<=? LIMIT 100")
         .bind(timestamp).fetch_all(&auth.store.pool).await?;
     let mut ready = Vec::with_capacity(nodes.len());
@@ -724,18 +827,46 @@ pub async fn dispatch_once(
         }
         ready.push(node);
     }
-    for job in crate::task_engine::claim_batch(&auth.store, &ready, timestamp, 60).await? {
-        let node = job.node_id.clone();
-        jobs.engine_busy
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        let scan = format!("{}:{}", job.id, job.attempt);
-        if crate::automation_execution::dispatch(auth, jobs, &job).await? {
-            continue;
-        }
-        if job.category != "scan" {
-            if crate::task_execution::dispatch(auth, root, jobs, &job)
-                .await
-                .is_err()
+    for _ in 0..3 {
+        let claimed = crate::task_engine::claim_batch(&auth.store, &ready, timestamp, 60).await?;
+        let has_trickplay = claimed.iter().any(|job| job.category == "trickplay");
+        for job in claimed {
+            let node = job.node_id.clone();
+            jobs.engine_busy
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            let scan = format!("{}:{}", job.id, job.attempt);
+            if crate::automation_execution::dispatch(auth, jobs, &job).await? {
+                continue;
+            }
+            if job.category != "scan" {
+                if crate::task_execution::dispatch(auth, root, jobs, &job)
+                    .await
+                    .is_err()
+                {
+                    crate::task_engine::finish(
+                        &auth.store,
+                        &job.id,
+                        job.attempt,
+                        &node,
+                        timestamp,
+                        Some("Task operation admission failed"),
+                    )
+                    .await?;
+                }
+                continue;
+            }
+            if crate::scans::execute_leased(
+                auth,
+                root.to_owned(),
+                jobs.clone(),
+                job.library_id.clone(),
+                scan,
+                serde_json::from_value(serde_json::Value::String(job.refresh_mode.clone()))
+                    .map_err(|_| sqlx::Error::Protocol("Invalid task refresh mode".into()))?,
+                job.owner == "library-monitor",
+            )
+            .await
+            .is_err()
             {
                 crate::task_engine::finish(
                     &auth.store,
@@ -743,40 +874,20 @@ pub async fn dispatch_once(
                     job.attempt,
                     &node,
                     timestamp,
-                    Some("Task operation admission failed"),
+                    Some("Scan admission failed"),
                 )
                 .await?;
             }
-            continue;
         }
-        if crate::scans::execute_leased(
-            auth,
-            root.to_owned(),
-            jobs.clone(),
-            job.library_id.clone(),
-            scan,
-            serde_json::from_value(serde_json::Value::String(job.refresh_mode.clone()))
-                .map_err(|_| sqlx::Error::Protocol("Invalid task refresh mode".into()))?,
-        )
-        .await
-        .is_err()
-        {
-            crate::task_engine::finish(
-                &auth.store,
-                &job.id,
-                job.attempt,
-                &node,
-                timestamp,
-                Some("Scan admission failed"),
-            )
-            .await?;
+        if !has_trickplay {
+            break;
         }
     }
     Ok(())
 }
 
 /// Missing/stale telemetry is unknown, never fabricated as free capacity.
-fn resource_pressure_blocks(
+pub(crate) fn resource_pressure_blocks(
     r: &media_contracts::protocol::ResourcePressure,
     timestamp: i64,
 ) -> bool {

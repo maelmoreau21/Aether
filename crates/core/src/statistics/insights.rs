@@ -31,17 +31,17 @@ fn placeholders(n: usize) -> String {
 async fn fetch(auth: &AuthState, selection: &Selection) -> Outcome<(Vec<Play>, bool)> {
     let epoch = now();
     let rows = selection
-        .statement(
+        .statement_with_join(
             &format!(
                 "SELECT s.id,s.user_id,{NAME} AS \
                     user_name,s.media_id,s.canonical_id,s.kind,s.title,s.artist,s.album,s.device,\
                     s.started_at,s.updated_at,s.ended_at,s.seconds,s.covered_seconds,s.duration,\
                     s.completed,COALESCE(json_extract(s.state_json,'$.method'),'unknown') AS \
                     method,CAST(COALESCE(w.max_height,0) AS BIGINT) AS \
-                    height,COALESCE(w.genres_csv,'|') AS genres,(SELECT se.series_id \
-                    FROM inventory_episodes ep JOIN inventory_seasons se ON se.id=ep.season_id \
-                    WHERE ep.work_id=s.media_id) AS series_id"
+                    height,COALESCE(w.genres_csv,'|') AS genres,se.series_id AS series_id"
             ),
+            "LEFT JOIN inventory_episodes ep ON ep.work_id=s.media_id AND s.kind='episode' \
+             LEFT JOIN inventory_seasons se ON se.id=ep.season_id",
             &format!("ORDER BY s.started_at,s.id LIMIT {}", ROW_LIMIT + 1),
         )
         .fetch_all(&auth.store.pool)
@@ -177,6 +177,39 @@ async fn episode_numbers(
         }
     }
     Ok(out)
+}
+
+async fn previous_wrapped_totals(
+    auth: &AuthState,
+    selection: &Selection,
+) -> Outcome<Option<(f64, i64, i64)>> {
+    let row = selection
+        .statement_with_join(
+            &format!(
+                "SELECT COUNT(*) AS total_rows,\
+                 COALESCE(SUM(CASE WHEN {q} THEN s.seconds ELSE 0.0 END),0.0) AS seconds,\
+                 CAST(COALESCE(SUM(CASE WHEN {q} THEN 1 ELSE 0 END),0) AS BIGINT) AS plays,\
+                 COUNT(DISTINCT CASE WHEN {q} THEN CASE WHEN s.kind='music' THEN s.media_id \
+                 WHEN s.kind='episode' AND se.series_id IS NOT NULL THEN 'series:' || se.series_id \
+                 ELSE s.canonical_id END ELSE NULL END) AS titles",
+                q = aggregate::QUALIFIED_SQL
+            ),
+            "LEFT JOIN inventory_episodes ep ON ep.work_id=s.media_id AND s.kind='episode' \
+             LEFT JOIN inventory_seasons se ON se.id=ep.season_id",
+            "",
+        )
+        .fetch_one(&auth.store.pool)
+        .await
+        .map_err(db)?;
+    let total_rows: i64 = row.get("total_rows");
+    if total_rows == 0 {
+        return Ok(None);
+    }
+    Ok(Some((
+        row.get("seconds"),
+        row.get("plays"),
+        row.get("titles"),
+    )))
 }
 
 async fn previous_totals(auth: &AuthState, selection: &Selection) -> Outcome<Totals> {
@@ -469,7 +502,7 @@ async fn wrapped(
         }
     };
     let current = year_rows(year);
-    let rows = if current.to > current.from {
+    let mut rows = if current.to > current.from {
         let (_, selection) = select(&auth, &headers, &current, admin).await?;
         fetch(&auth, &selection).await?.0
     } else {
@@ -478,15 +511,14 @@ async fn wrapped(
     let previous_filter = year_rows(year - 1);
     let previous = if year > oldest && previous_filter.to > previous_filter.from {
         let (_, selection) = select(&auth, &headers, &previous_filter, admin).await?;
-        let previous_rows = fetch(&auth, &selection).await?.0;
-        (!previous_rows.is_empty()).then(|| aggregate::wrapped_totals(&previous_rows))
+        previous_wrapped_totals(&auth, &selection).await?
     } else {
         None
     };
-    let qualified: Vec<Play> = rows.iter().filter(|p| p.qualifies()).cloned().collect();
     let mut value = aggregate::wrapped(&rows, &zone, year, previous);
+    rows.retain(|p| p.qualifies());
     value["people"] = json!(aggregate::people(
-        &credits(&auth, &aggregate::work_weights(&qualified, 40)).await?,
+        &credits(&auth, &aggregate::work_weights(&rows, 40)).await?,
         5
     ));
     value["visible"] = json!(true);

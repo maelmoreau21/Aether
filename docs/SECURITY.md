@@ -196,6 +196,19 @@ autorisée dans un réseau déclaré fiable. Les URL publiques porteuses de capa
 refusent HTTP hors loopback. Aucun suivi de redirection ; DNS contrôlé puis
 connexion à l'adresse contrôlée. Les réseaux physiques/DSM restent à tester.
 
+Depuis le 7 décembre 2026 (roadmap 1.3), les connexions HTTPS internes dans les deux
+sens, Node → Core et Core → Node (`crates/node/src/transport.rs`, réutilisé par
+`crates/core/src/nodes/`), passent par rustls avec le seul fournisseur aws-lc-rs, en TLS 1.2 ou 1.3, au lieu
+d'OpenSSL système. Le groupe hybride post-quantique `X25519MLKEM768` (ML-KEM-768,
+FIPS 203) est proposé en premier ; un serveur qui le prend en charge le négocie
+(test `node_to_core_tls_negotiates_the_hybrid_post_quantum_group`), un proxy
+seulement classique reste joignable en X25519. L'hybride n'est donc effectif que si
+le proxy HTTPS placé devant le Core ou le Node le propose aussi. Racines de confiance : magasin
+système plus tous les certificats PEM de `MEDIA_INTERNAL_CA_FILE` (une valeur vide
+vaut absence) ; ces racines sont lues à la première connexion HTTPS, un changement
+de CA demande donc un redémarrage du Node ou du Core. Le protocole Node, ses signatures et ses
+en-têtes sont inchangés.
+
 Le MAC de contrôle lie désormais les octets des réponses JSON. Le relais lie ses
 métadonnées par signature et ses octets par TLS sur les liens non fiables. Ne pas
 confondre cela avec un MAC de contenu indépendant du transport sur un bridge HTTP.
@@ -214,7 +227,7 @@ Aether applique les exigences du standard **OWASP ASVS 5.0.0 Niveau 2** pour les
 
 1. **V2 — Authentification & Anti-automatisation (Anti-DoS / Brute Force)** :
    - Hachage de mot de passe par **Argon2id** (64 Mio RAM, $t=3$, $p=1$, paramètres conformes OWASP).
-   - Limitation de débit scopée par **adresse IP cliente** (`login_throttle` indexée par clé IP, fenêtre glissante 60 s, budget de 10 tentatives/min par IP).
+   - Limitation de débit scopée par **adresse IP cliente** (`login_throttle` indexée par clé IP, fenêtre glissante 60 s, budget de 10 tentatives/min par IP). Une adresse IPv6 compte pour son préfixe /64 entier : un client qui en change à chaque requête dépense un seul budget. Le démarrage d'un appairage d'appareil est limité à 3/min par adresse, sur 2 048 codes en attente au plus.
    - Protection contre le déni de service (DoS) : les attaques par force brute ou bourrage d'identifiants provenant d'une IP malveillante ne bloquent aucun utilisateur légitime naviguant depuis une autre adresse.
    - Nettoyage opportuniste et mémoire bornée des anciennes fenêtres d'étranglement.
 2. **V3 — Gestion des Sessions** :
@@ -245,5 +258,12 @@ Aether applique les exigences du standard **OWASP ASVS 5.0.0 Niveau 2** pour les
 - **Blocage amont** : `crates/core/Cargo.toml` utilise déjà la dernière version publiée de `sqlx` (`0.9.0`, feature `sqlite-bundled`), dont le sous-paquet `sqlx-sqlite 0.9.0` borne sa dépendance à `libsqlite3-sys >=0.30.1, <0.38.0`. Une montée vers `libsqlite3-sys >= 0.39.0` n'est donc pas possible sans nouvelle version amont de `sqlx`.
 - **Atténuation** : l'exploitation suppose qu'un attaquant puisse déposer un fichier `.sqlite3` et un `.wal` forgés à l'emplacement exact où le Core ouvre sa base interne. En fonctionnement normal, le chemin de la base SQLite d'Aether est interne, non contrôlé par les utilisateurs et protégé par les permissions du conteneur/système.
 - **Action de suivi** : la CI exécute `cargo audit --ignore RUSTSEC-2026-0459` (`.github/workflows/ci.yml`). Dès qu'une version de `sqlx` accepte `libsqlite3-sys >= 0.39.0` (embarquant SQLite `>= 3.54.0`), mettre à jour `sqlx` et retirer `--ignore RUSTSEC-2026-0459` de la CI.
+
+### `GHSA-fc5q-39xc-vjpf` (`picomatch <= 4.0.7`, outils `devDependencies` frontend)
+
+- **Avis** : ReDoS potentiel dans `picomatch <= 4.0.7` via des motifs *extglob* répétés à une seule branche.
+- **Blocage amont** : `apps/web/package-lock.json` verrouille déjà la dernière version publiée sur npm (`picomatch 4.0.7`) et aucune version corrective (`> 4.0.7`) n'a encore été publiée en amont.
+- **Atténuation** : `picomatch` n'est utilisé qu'indirectement par des outils de développement et de build (`vite`, `vitest`, `svelte-check`, `@typescript-eslint`), exclusivement dans `devDependencies` ; il n'est ni embarqué dans le bundle client statique ni présent dans `dependencies` de production.
+- **Action de suivi** : la CI exécute `npm audit --omit=dev --audit-level=high` sur les dépendances de production puis filtre uniquement `GHSA-fc5q-39xc-vjpf` (`picomatch`) dans `devDependencies` (`.github/workflows/ci.yml`). Dès qu'une version corrective de `picomatch` est publiée, mettre à jour `apps/web/package-lock.json` et restaurer `npm audit --audit-level=high` brut.
 
 

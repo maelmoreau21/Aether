@@ -39,7 +39,7 @@ fn package(key: &Ed25519KeyPair, wasm: Vec<u8>) -> Package {
             ..Default::default()
         },
         publisher_id: "test".into(),
-        sha256: format!("{:x}", Sha256::digest(&wasm)),
+        sha256: hex::encode(Sha256::digest(&wasm)),
         wasm: STANDARD.encode(wasm),
         signature: String::new(),
     };
@@ -65,12 +65,12 @@ fn memory_module(initial: u32, grow: bool) -> Vec<u8> {
         .map(|b| format!("\\{b:02x}"))
         .collect::<String>();
     let growth = if grow {
-        "i32.const 256 memory.grow i32.const -1 i32.eq if unreachable end"
+        "i32.const 1024 memory.grow i32.const -1 i32.eq if unreachable end"
     } else {
         ""
     };
     wat::parse_str(format!(
-        r#"(module (memory (export "memory") {initial} 512) (data (i32.const 4096) "{data}")
+        r#"(module (memory (export "memory") {initial} 2048) (data (i32.const 4096) "{data}")
       (func (export "media_alloc") (param i32) (result i32) i32.const 1024)
       (func (export "media_run") (param i32 i32) (result i64) {growth} i64.const {}))"#,
         (4096u64 << 32) | result.len() as u64
@@ -150,8 +150,21 @@ fn sandbox_denies_imports_cpu_memory_invalid_pointers_and_output() {
         run(module("(loop br 0) i64.const 0")).unwrap_err(),
         "execution_trapped"
     );
+    // The server log names the exhausted limit; the public code stays the same.
     assert_eq!(
-        run(memory_module(257, false)).unwrap_err(),
+        aether_core::extensions::runtime::last_trap().map(|trap| trap.reason),
+        Some("out_of_fuel")
+    );
+    assert_eq!(
+        run(module("unreachable i64.const 0")).unwrap_err(),
+        "execution_trapped"
+    );
+    assert_eq!(
+        aether_core::extensions::runtime::last_trap().map(|trap| trap.reason),
+        Some("guest_abort")
+    );
+    assert_eq!(
+        run(memory_module(1025, false)).unwrap_err(),
         "instantiation_failed"
     );
     assert_eq!(
@@ -554,10 +567,7 @@ async fn image_collection_uses_only_enabled_providers_and_skips_known_sources() 
         StatusCode::NO_CONTENT
     );
     aether_core::database::query("INSERT INTO work_image_entries(id,work_id,kind,position,width,height) VALUES('known-image','work','poster',0,12,18)").execute(store.pool()).await.unwrap();
-    let hash = format!(
-        "{:x}",
-        Sha256::digest(b"https://images.example.org/known.png")
-    );
+    let hash = hex::encode(Sha256::digest(b"https://images.example.org/known.png"));
     aether_core::database::query("INSERT INTO artwork_image_sources(work_id,source_url_hash,image_id) VALUES('work',?,'known-image')").bind(hash).execute(store.pool()).await.unwrap();
     let (status, result, _) = call(&app, "POST", endpoint, &cookie, csrf, request.clone()).await;
     assert_eq!(status, StatusCode::OK, "{result}");
@@ -2438,7 +2448,7 @@ async fn test_extension_upgrade_refuses_unverified_compatibility_without_mutatio
     let mut bad_abi = p2.clone();
     let invalid = wat::parse_str(r#"(module (memory (export "memory") 1))"#).unwrap();
     bad_abi.wasm = STANDARD.encode(&invalid);
-    bad_abi.sha256 = format!("{:x}", Sha256::digest(&invalid));
+    bad_abi.sha256 = hex::encode(Sha256::digest(&invalid));
     bad_abi.signature = STANDARD.encode(signing.sign(&bad_abi.signing_bytes().unwrap()).as_ref());
     let (status, response, _) = call(
         &app,
@@ -2637,7 +2647,7 @@ async fn private_extension_update_migrates_atomically_and_rollback_restores_snap
         .collect::<String>();
     let wasm = wat::parse_str(format!(r#"(module (memory (export "memory") 1 256) (data (i32.const 4096) "{data}") (func (export "media_alloc") (param i32) (result i32) i32.const 1024) (func (export "media_run") (param i32 i32) (result i64) i64.const {}))"#, (4096u64 << 32) | healthy.len() as u64)).unwrap();
     next.wasm = STANDARD.encode(&wasm);
-    next.sha256 = format!("{:x}", Sha256::digest(&wasm));
+    next.sha256 = hex::encode(Sha256::digest(&wasm));
     next.manifest.version = "0.2.0".into();
     next.manifest.storage_migration = Some(media_extension_sdk::StorageMigration {
         from_version: "0.1.0".into(),

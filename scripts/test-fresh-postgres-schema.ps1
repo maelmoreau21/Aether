@@ -7,7 +7,7 @@ try {
     $env:POSTGRES_PASSWORD = [Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N')
     $name = 'media-schema-test-' + [Guid]::NewGuid().ToString('N')
     $containerId = (& docker run --detach --name $name --tmpfs /var/lib/postgresql `
-        --env POSTGRES_PASSWORD --env POSTGRES_DB=media_test postgres:18-alpine).Trim()
+        --env POSTGRES_PASSWORD --env POSTGRES_DB=media_test postgres:19-alpine).Trim()
     if ($LASTEXITCODE -ne 0 -or $containerId -notmatch '^[a-f0-9]{64}$') {
         throw 'Could not create disposable PostgreSQL container.'
     }

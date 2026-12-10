@@ -795,3 +795,84 @@ async fn contradictory_nfo_identifiers_warn_and_are_not_used() {
     // The name keeps its own id for matching; the Core drops the contradicted provider.
     assert_eq!(report.files[0].external_ids["tmdb"], "777");
 }
+
+#[test]
+fn parse_series_episode_handles_mid_name_e_ep_and_dash_numbers() {
+    let ep = parse_series_episode(Path::new("The Show/Season 2/The Show - E03.mkv")).unwrap();
+    assert_eq!(ep.season_number, 2);
+    assert_eq!(ep.episode_number, 3);
+
+    let ep = parse_series_episode(Path::new(
+        "Frieren/Season 2/Frieren - Ep 04 - After the Rain.mkv",
+    ))
+    .unwrap();
+    assert_eq!(ep.season_number, 2);
+    assert_eq!(ep.episode_number, 4);
+    assert_eq!(ep.episode_title, "After the Rain");
+
+    let ep = parse_series_episode(Path::new(
+        "One Piece/Season 2/[SubGroup] One Piece - 05 [1080p].mkv",
+    ))
+    .unwrap();
+    assert_eq!(ep.season_number, 2);
+    assert_eq!(ep.episode_number, 5);
+
+    // Years after a dash must not be mistaken for episode numbers.
+    let ep = parse_series_episode(Path::new("Wall-E/Wall-E - 2008.mkv")).unwrap();
+    assert_eq!(ep.season_number, 1);
+    assert_eq!(ep.episode_number, 1);
+}
+
+#[test]
+fn parse_series_episode_handles_french_accents_season_tags_and_trailing_numbers() {
+    let ep = parse_series_episode(Path::new(
+        "Frieren/Saison 02 (2026)/Frieren - Épisode 03 - Le Départ.mkv",
+    ))
+    .unwrap();
+    assert_eq!(ep.season_number, 2);
+    assert_eq!(ep.episode_number, 3);
+    assert_eq!(ep.episode_title, "Le Départ");
+
+    let ep = parse_series_episode(Path::new(
+        "Solo Leveling/Solo Leveling - Saison 2 [1080p]/[SubGroup] Solo Leveling 04 [1080p][AV1].mkv",
+    ))
+    .unwrap();
+    assert_eq!(ep.season_number, 2);
+    assert_eq!(ep.episode_number, 4);
+
+    let ep = parse_series_episode(Path::new("One Piece/Saison 02/One Piece – 06.mkv")).unwrap();
+    assert_eq!(ep.season_number, 2);
+    assert_eq!(ep.episode_number, 6);
+
+    let ep = parse_series_episode(Path::new("Demon Slayer/Season 3/Demon_Slayer_05.mkv")).unwrap();
+    assert_eq!(ep.season_number, 3);
+    assert_eq!(ep.episode_number, 5);
+
+    // A year inside a season folder must not be mistaken for an episode number.
+    let ep = parse_series_episode(Path::new("Arcane/Season 2/Arcane 2024 [1080p].mkv")).unwrap();
+    assert_eq!(ep.season_number, 2);
+    assert_eq!(ep.episode_number, 1);
+}
+
+#[test]
+fn parse_series_episode_handles_trailing_numbers_without_season_folder() {
+    let ep1 = parse_series_episode(Path::new("My Show/My Show 01.mkv")).unwrap();
+    assert_eq!(ep1.season_number, 1);
+    assert_eq!(ep1.episode_number, 1);
+
+    let ep2 = parse_series_episode(Path::new("My Show/My Show 02 [1080p].mkv")).unwrap();
+    assert_eq!(ep2.season_number, 1);
+    assert_eq!(ep2.episode_number, 2);
+
+    // A standalone work whose filename equals the folder title with a trailing number
+    // must keep episode 1 rather than splitting the title number into an episode number.
+    let movie = parse_series_episode(Path::new("Apollo 13/Apollo 13.mkv")).unwrap();
+    assert_eq!(movie.season_number, 1);
+    assert_eq!(movie.episode_number, 1);
+    assert_eq!(movie.episode_title, "Apollo 13");
+
+    // Years without a season folder must still never be treated as episode numbers.
+    let year_file = parse_series_episode(Path::new("Arcane/Arcane 2024 [1080p].mkv")).unwrap();
+    assert_eq!(year_file.season_number, 1);
+    assert_eq!(year_file.episode_number, 1);
+}

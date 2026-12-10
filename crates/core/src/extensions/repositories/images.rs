@@ -7,15 +7,31 @@ pub(super) fn image_cache() -> &'static ImageCache {
     &CACHE
 }
 
+fn is_safe_local_url_ref(value: &str) -> bool {
+    let trimmed = value.trim();
+    let Some(inner) = trimmed
+        .strip_prefix("url(#")
+        .and_then(|rest| rest.strip_suffix(')'))
+    else {
+        return false;
+    };
+    !inner.is_empty()
+        && inner
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 fn is_allowed_svg_attr(name: &str, value: &str) -> bool {
     let lower_val = value.to_ascii_lowercase();
     if lower_val.contains("javascript:")
         || lower_val.contains("vbscript:")
         || lower_val.contains("data:")
-        || lower_val.contains("url(")
         || lower_val.contains("expression(")
     {
         return false;
+    }
+    if lower_val.contains("url(") {
+        return matches!(name, "fill" | "stroke") && is_safe_local_url_ref(value);
     }
     match name {
         "xmlns" => value == "http://www.w3.org/2000/svg",
@@ -25,23 +41,37 @@ fn is_allowed_svg_attr(name: &str, value: &str) -> bool {
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         }
-        "viewbox" | "width" | "height" | "x" | "y" | "rx" | "ry" | "cx" | "cy" | "r" | "x1"
-        | "x2" | "y1" | "y2" | "stroke-width" | "opacity" | "fill-opacity" | "stroke-opacity" => {
+        "viewbox" | "width" | "height" | "x" | "y" | "dx" | "dy" | "rx" | "ry" | "cx" | "cy"
+        | "fx" | "fy" | "r" | "x1" | "x2" | "y1" | "y2" | "stroke-width" | "opacity"
+        | "fill-opacity" | "stroke-opacity" | "stop-opacity" | "font-size" | "letter-spacing" => {
             !value.is_empty()
                 && value.chars().all(|c| {
                     c.is_ascii_digit()
                         || matches!(c, '.' | '-' | '+' | '%' | ' ' | ',' | 'p' | 'x' | 'e' | 'm')
                 })
         }
-        "fill" | "stroke" => {
+        "offset" => {
+            !value.is_empty()
+                && value
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || matches!(c, '.' | '%'))
+        }
+        "fill" | "stroke" | "stop-color" => {
             !value.is_empty()
                 && value.chars().all(|c| {
                     c.is_ascii_alphanumeric()
                         || matches!(c, '#' | '(' | ')' | ',' | '.' | ' ' | '%' | '-')
                 })
         }
-        "stroke-linecap" | "stroke-linejoin" | "fill-rule" | "clip-rule" => {
-            !value.is_empty() && value.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
+        "font-family" => {
+            !value.is_empty()
+                && value
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | ',' | '-' | '\'' | '"'))
+        }
+        "stroke-linecap" | "stroke-linejoin" | "fill-rule" | "clip-rule" | "font-weight"
+        | "font-style" | "text-anchor" | "dominant-baseline" | "gradientunits" | "spreadmethod" => {
+            !value.is_empty() && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
         }
         "d" => value.chars().all(|c| {
             c.is_ascii_alphanumeric()
@@ -50,7 +80,7 @@ fn is_allowed_svg_attr(name: &str, value: &str) -> bool {
         "points" => value.chars().all(|c| {
             c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | ',' | ' ' | '\t' | '\n' | '\r')
         }),
-        "transform" => value.chars().all(|c| {
+        "transform" | "gradienttransform" => value.chars().all(|c| {
             c.is_ascii_alphanumeric() || matches!(c, '(' | ')' | '.' | '-' | '+' | ',' | ' ')
         }),
         _ => false,
@@ -79,6 +109,11 @@ fn validate_svg_tag(tag: &quick_xml::events::BytesStart<'_>, is_root: bool) -> O
             | "polygon"
             | "polyline"
             | "defs"
+            | "lineargradient"
+            | "radialgradient"
+            | "stop"
+            | "text"
+            | "tspan"
             | "title"
     );
     if !allowed_tag {
@@ -100,9 +135,6 @@ fn validate_svg_tag(tag: &quick_xml::events::BytesStart<'_>, is_root: bool) -> O
 }
 
 pub(super) fn is_safe_svg_text(text: &str) -> bool {
-    if text.contains('&') {
-        return false;
-    }
     let mut reader = quick_xml::Reader::from_str(text);
     reader.config_mut().trim_text(true);
     let mut stack: Vec<String> = Vec::new();
@@ -149,7 +181,22 @@ pub(super) fn is_safe_svg_text(text: &str) -> bool {
             Ok(quick_xml::events::Event::Text(t)) => {
                 let text_content: &str = t.as_ref();
                 let trimmed = text_content.trim();
-                if !trimmed.is_empty() && stack.last().map(String::as_str) != Some("title") {
+                if !trimmed.is_empty()
+                    && !matches!(
+                        stack.last().map(String::as_str),
+                        Some("title" | "text" | "tspan")
+                    )
+                {
+                    return false;
+                }
+            }
+            Ok(quick_xml::events::Event::GeneralRef(r)) => {
+                let name: &str = r.as_ref();
+                let in_text = matches!(
+                    stack.last().map(String::as_str),
+                    Some("title" | "text" | "tspan")
+                );
+                if !in_text || !matches!(name, "amp" | "lt" | "gt" | "quot" | "apos") {
                     return false;
                 }
             }
@@ -158,8 +205,7 @@ pub(super) fn is_safe_svg_text(text: &str) -> bool {
             Ok(
                 quick_xml::events::Event::DocType(_)
                 | quick_xml::events::Event::PI(_)
-                | quick_xml::events::Event::CData(_)
-                | quick_xml::events::Event::GeneralRef(_),
+                | quick_xml::events::Event::CData(_),
             )
             | Err(_) => return false,
         }
@@ -210,31 +256,33 @@ pub(super) async fn image(
         .ok_or_else(|| err(StatusCode::NOT_FOUND, "extension_image_not_found"))?;
     let disk_path = {
         use sha2::Digest;
-        let digest = format!("{:x}", sha2::Sha256::digest(url.as_bytes()));
+        let digest = hex::encode(sha2::Sha256::digest(url.as_bytes()));
         auth.store
             .plugins_path
             .join("repository-images")
             .join(format!("{digest}.txt"))
     };
-    let cached = image_cache()
+    let mem_cached = image_cache()
         .lock()
         .ok()
         .and_then(|cache| cache.get(&url).cloned())
         .filter(|(time, _)| time.elapsed() < Duration::from_secs(86400))
-        .map(|(_, data)| data)
-        .or_else(|| {
-            std::fs::read_to_string(&disk_path)
-                .ok()
-                .filter(|data| data.starts_with("data:image/"))
-                .inspect(|data| {
-                    if let Ok(mut cache) = image_cache().lock() {
-                        if cache.len() >= 128 {
-                            cache.clear();
-                        }
-                        cache.insert(url.clone(), (Instant::now(), data.clone()));
+        .map(|(_, data)| data);
+    let cached = match mem_cached {
+        Some(data) => Some(data),
+        None => tokio::fs::read_to_string(&disk_path)
+            .await
+            .ok()
+            .filter(|data| data.starts_with("data:image/"))
+            .inspect(|data| {
+                if let Ok(mut cache) = image_cache().lock() {
+                    if cache.len() >= 128 {
+                        cache.clear();
                     }
-                })
-        });
+                    cache.insert(url.clone(), (Instant::now(), data.clone()));
+                }
+            }),
+    };
     let data = match cached {
         Some(data) => data,
         None => {
@@ -257,9 +305,9 @@ pub(super) async fn image(
                 .ok_or_else(|| err(StatusCode::BAD_GATEWAY, "extension_image_invalid"))?;
             let data = format!("data:{kind};base64,{}", STANDARD.encode(&bytes));
             if let Some(parent) = disk_path.parent() {
-                let _ = std::fs::create_dir_all(parent);
+                let _ = tokio::fs::create_dir_all(parent).await;
             }
-            let _ = std::fs::write(&disk_path, &data);
+            let _ = tokio::fs::write(&disk_path, &data).await;
             if let Ok(mut cache) = image_cache().lock() {
                 if cache.len() >= 128 {
                     cache.clear();

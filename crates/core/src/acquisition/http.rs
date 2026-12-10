@@ -22,6 +22,10 @@ pub fn router(auth: AuthState) -> Router {
             get(servers).post(add_server),
         )
         .route(
+            "/api/v1/admin/acquisition/servers/test",
+            post(test_connection),
+        )
+        .route(
             "/api/v1/admin/acquisition/servers/{id}",
             axum::routing::put(update_server).delete(delete_server),
         )
@@ -108,13 +112,11 @@ async fn locations(
         "SELECT l.id,COALESCE(parent.name,l.name),l.kind,n.id,n.name,l.root \
             FROM libraries l \
             JOIN media_nodes n ON n.id=l.node_id \
-            LEFT \
-            JOIN library_folders f ON f.library_id=l.id AND f.active=1 \
-            LEFT \
-            JOIN libraries parent ON parent.id=f.parent_id \
-            WHERE l.enabled=1 AND n.status!='revoked' AND (parent.id IS NULL OR parent.enabled=1) \
-            AND NOT EXISTS(SELECT 1 FROM library_folders child WHERE child.parent_id=l.id \
-            AND child.active=1) \
+            LEFT JOIN library_folders f ON f.library_id=l.id \
+            LEFT JOIN libraries parent ON parent.id=f.parent_id \
+            WHERE l.enabled=1 AND n.status!='revoked' \
+            AND (f.library_id IS NULL OR (f.active=1 AND parent.enabled=1)) \
+            AND NOT EXISTS(SELECT 1 FROM deleted_libraries d WHERE d.library_id=l.id) \
             ORDER BY COALESCE(parent.name,l.name),l.root,l.id",
     )
     .fetch_all(auth.store.pool())
@@ -130,6 +132,16 @@ async fn destinations(
 ) -> Result<Json<Value>, Error> {
     let actor = crate::applications::require(&auth, &headers, "requests", false).await?;
     let values:Vec<Server>=query_as(sqlx::AssertSqlSafe(format!("SELECT {SERVER_COLUMNS} FROM acquisition_servers WHERE enabled=1 ORDER BY name,id LIMIT 100"))).fetch_all(auth.store.pool()).await.map_err(db)?;
+    let lib_names: Vec<(String, String)> = query_as(
+        "SELECT l.id,COALESCE(parent.name,l.name) \
+            FROM libraries l \
+            LEFT JOIN library_folders f ON f.library_id=l.id AND f.active=1 \
+            LEFT JOIN libraries parent ON parent.id=f.parent_id",
+    )
+    .fetch_all(auth.store.pool())
+    .await
+    .map_err(db)?;
+    let lib_map: std::collections::BTreeMap<String, String> = lib_names.into_iter().collect();
     let mut out = vec![];
     for server in values {
         if authorize(&auth, &actor, &server.library_id).await.is_ok() {
@@ -138,6 +150,7 @@ async fn destinations(
                 "name": server.name,
                 "kind": server.kind,
                 "libraryId": server.library_id,
+                "libraryName": lib_map.get(&server.library_id),
                 "isDefault": server.is_default == 1,
                 "qualityProfileId": server.quality_profile_id,
                 "qualityProfiles": server.quality_profiles()
@@ -161,6 +174,8 @@ struct ServerInput {
     quality_profile_id: i64,
     #[serde(default)]
     quality_profiles: Vec<QualityProfile>,
+    #[serde(default)]
+    settings: Option<ServerSettings>,
     #[serde(default)]
     metadata_profile_id: Option<i64>,
     #[serde(default)]
@@ -233,7 +248,25 @@ async fn save_server(
             "invalid_acquisition_server",
         )
     })?;
-    let library:Option<String>=query_scalar("SELECT l.kind FROM libraries l JOIN media_nodes n ON n.id=l.node_id WHERE l.id=? AND l.enabled=1 AND n.status!='revoked'").bind(&input.library_id).fetch_optional(auth.store.pool()).await.map_err(db)?;
+    let settings = normalize_server_settings(input.settings.unwrap_or_default())?;
+    let settings_json = serde_json::to_string(&settings).map_err(|_| {
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "invalid_acquisition_server",
+        )
+    })?;
+    let library: Option<String> = query_scalar(
+        "SELECT l.kind FROM libraries l \
+            JOIN media_nodes n ON n.id=l.node_id \
+            LEFT JOIN library_folders f ON f.library_id=l.id \
+            LEFT JOIN libraries parent ON parent.id=f.parent_id \
+            WHERE l.id=? AND l.enabled=1 AND n.status!='revoked' \
+            AND (f.library_id IS NULL OR (f.active=1 AND parent.enabled=1))",
+    )
+    .bind(&input.library_id)
+    .fetch_optional(auth.store.pool())
+    .await
+    .map_err(db)?;
     let expected = match input.kind.as_str() {
         "radarr" => "films",
         "sonarr" => "series",
@@ -293,15 +326,16 @@ async fn save_server(
             .await
             .map_err(db)?;
     }
-    query("INSERT INTO acquisition_servers(id,name,kind,base_url,api_key,allowed_ips_json,library_id,root_folder,quality_profile_id,quality_profiles_json,metadata_profile_id,is_default,enabled,generation) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE \
+    query("INSERT INTO acquisition_servers(id,name,kind,base_url,api_key,allowed_ips_json,library_id,root_folder,quality_profile_id,quality_profiles_json,settings_json,metadata_profile_id,is_default,enabled,generation) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE \
             SET name=excluded.name,kind=excluded.kind,base_url=excluded.base_url,\
             api_key=excluded.api_key,allowed_ips_json=excluded.allowed_ips_json,\
             library_id=excluded.library_id,root_folder=excluded.root_folder,\
             quality_profile_id=excluded.quality_profile_id,\
             quality_profiles_json=excluded.quality_profiles_json,\
+            settings_json=excluded.settings_json,\
             metadata_profile_id=excluded.metadata_profile_id,is_default=excluded.is_default,\
             enabled=excluded.enabled,generation=excluded.generation")
-        .bind(&id).bind(input.name.trim()).bind(input.kind).bind(connection.base_url).bind(key).bind(json!(connection.allowed_ips).to_string()).bind(input.library_id).bind(input.root_folder).bind(input.quality_profile_id).bind(&quality_profiles_json).bind(input.metadata_profile_id).bind(i64::from(input.is_default)).bind(i64::from(input.enabled)).bind(generation).execute(&mut *tx).await.map_err(db)?;
+        .bind(&id).bind(input.name.trim()).bind(input.kind).bind(connection.base_url).bind(key).bind(json!(connection.allowed_ips).to_string()).bind(input.library_id).bind(input.root_folder).bind(input.quality_profile_id).bind(&quality_profiles_json).bind(&settings_json).bind(input.metadata_profile_id).bind(i64::from(input.is_default)).bind(i64::from(input.enabled)).bind(generation).execute(&mut *tx).await.map_err(db)?;
     crate::database::commit(tx).await.map_err(db)?;
     Ok(Json(
         json!({"server":server(&auth.store,&id).await?.public()}),
@@ -331,6 +365,323 @@ async fn delete_server(
         .map_err(db)?;
     Ok(StatusCode::NO_CONTENT)
 }
+fn normalize_tag_ids(ids: Vec<i64>) -> Result<Vec<i64>, Error> {
+    if ids.len() > 50 || ids.iter().any(|id| *id <= 0) {
+        return Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_acquisition_server",
+        ));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    Ok(ids.into_iter().filter(|id| seen.insert(*id)).collect())
+}
+
+fn normalize_server_settings(mut settings: ServerSettings) -> Result<ServerSettings, Error> {
+    settings.external_url = match settings.external_url {
+        Some(url) if !url.trim().is_empty() => {
+            let trimmed = url.trim();
+            let parsed = url::Url::parse(trimmed)
+                .map_err(|_| err(StatusCode::UNPROCESSABLE_ENTITY, "invalid_connection_url"))?;
+            if trimmed.len() > 2048
+                || trimmed.chars().any(char::is_control)
+                || !matches!(parsed.scheme(), "http" | "https")
+                || parsed.host_str().is_none()
+            {
+                return Err(err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "invalid_connection_url",
+                ));
+            }
+            Some(trimmed.to_owned())
+        }
+        _ => None,
+    };
+    if !matches!(
+        settings.minimum_availability.as_str(),
+        "announced" | "inCinemas" | "released" | "preDB"
+    ) || !matches!(
+        settings.series_type.as_str(),
+        "standard" | "daily" | "anime"
+    ) || !matches!(settings.monitor_new_items.as_str(), "none" | "all" | "new")
+        || settings.language_profile_id.is_some_and(|id| id <= 0)
+        || settings.anime_quality_profile_id.is_some_and(|id| id <= 0)
+        || settings.anime_language_profile_id.is_some_and(|id| id <= 0)
+        || settings.available_tags.len() > 200
+        || settings.available_tags.iter().any(|tag| {
+            tag.id <= 0
+                || tag.label.trim().is_empty()
+                || tag.label.len() > 128
+                || tag.label.chars().any(char::is_control)
+        })
+    {
+        return Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_acquisition_server",
+        ));
+    }
+    settings.anime_root_folder = match settings.anime_root_folder {
+        Some(path) if !path.trim().is_empty() => {
+            let trimmed = path.trim();
+            if trimmed.len() > 2048 || trimmed.chars().any(char::is_control) {
+                return Err(err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "invalid_acquisition_server",
+                ));
+            }
+            Some(trimmed.to_owned())
+        }
+        _ => None,
+    };
+    settings.tags = normalize_tag_ids(settings.tags)?;
+    settings.anime_tags = normalize_tag_ids(settings.anime_tags)?;
+    let mut seen_tags = std::collections::BTreeSet::new();
+    settings.available_tags = settings
+        .available_tags
+        .into_iter()
+        .filter(|t| seen_tags.insert(t.id))
+        .map(|t| ArrTag {
+            id: t.id,
+            label: t.label.trim().to_owned(),
+        })
+        .collect();
+    Ok(settings)
+}
+
+fn arr_api_prefix(kind: &str) -> &'static str {
+    if kind == "lidarr" { "api/v1" } else { "api/v3" }
+}
+
+fn normalize_root_folders(raw: &Value) -> Vec<Value> {
+    raw.as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let path = item["path"].as_str()?;
+                    Some(json!({
+                        "id": item["id"].as_i64(),
+                        "path": path,
+                        "accessible": item["accessible"].as_bool().unwrap_or(true),
+                        "freeSpace": item["freeSpace"].as_i64()
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn normalize_named_profiles(raw: &Value) -> Vec<Value> {
+    raw.as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let id = item["id"].as_i64()?;
+                    let name = item["name"].as_str()?;
+                    Some(json!({ "id": id, "name": name }))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn normalize_tags(raw: &Value) -> Vec<Value> {
+    raw.as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let id = item["id"].as_i64()?;
+                    let label = item["label"].as_str()?;
+                    Some(json!({ "id": id, "label": label }))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+async fn fetch_arr_options(connection: &transport::Connection, kind: &str) -> Result<Value, Error> {
+    let prefix = arr_api_prefix(kind);
+    let roots_path = format!("{prefix}/rootfolder");
+    let profiles_path = format!("{prefix}/qualityprofile");
+    let tags_path = format!("{prefix}/tag");
+    let metadata_path = format!("{prefix}/metadataprofile");
+    let language_path = format!("{prefix}/languageprofile");
+    let roots_fut = transport::request(connection, "GET", &roots_path, &[], None);
+    let profiles_fut = transport::request(connection, "GET", &profiles_path, &[], None);
+    let tags_fut = transport::request(connection, "GET", &tags_path, &[], None);
+    let metadata_fut = async {
+        if kind == "lidarr" {
+            transport::request(connection, "GET", &metadata_path, &[], None).await
+        } else {
+            Ok(json!([]))
+        }
+    };
+    let language_fut = async {
+        if kind == "sonarr" {
+            // Sonarr v4 removed /languageprofile; treat absence as empty list.
+            transport::request(connection, "GET", &language_path, &[], None)
+                .await
+                .unwrap_or_else(|_| json!([]))
+        } else {
+            json!([])
+        }
+    };
+    let (roots, profiles, tags, metadata, languages) = tokio::join!(
+        roots_fut,
+        profiles_fut,
+        tags_fut,
+        metadata_fut,
+        language_fut
+    );
+    let roots = roots?;
+    let profiles = profiles?;
+    let metadata = metadata?;
+    let tags = tags.unwrap_or_else(|_| json!([]));
+    Ok(json!({
+        "rootFolders": normalize_root_folders(&roots),
+        "qualityProfiles": normalize_named_profiles(&profiles),
+        "metadataProfiles": normalize_named_profiles(&metadata),
+        "languageProfiles": normalize_named_profiles(&languages),
+        "tags": normalize_tags(&tags),
+    }))
+}
+
+async fn discover_arr(connection: &transport::Connection, kind: &str) -> Result<Value, Error> {
+    let prefix = arr_api_prefix(kind);
+    let status = transport::request(
+        connection,
+        "GET",
+        &format!("{prefix}/system/status"),
+        &[],
+        None,
+    )
+    .await?;
+    let options = fetch_arr_options(connection, kind).await?;
+    Ok(json!({
+        "ok": true,
+        "version": status["version"],
+        "appName": status["appName"],
+        "instanceName": status["instanceName"],
+        "system": {
+            "appName": status["appName"],
+            "version": status["version"],
+            "instanceName": status["instanceName"]
+        },
+        "options": options
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TestConnectionInput {
+    #[serde(default)]
+    id: Option<String>,
+    kind: String,
+    base_url: String,
+    #[serde(default)]
+    api_key: Option<String>,
+}
+
+async fn test_connection(
+    State(auth): State<AuthState>,
+    headers: HeaderMap,
+    Json(input): Json<TestConnectionInput>,
+) -> Result<Json<Value>, Error> {
+    admin(&auth, &headers, true).await?;
+    if !matches!(input.kind.as_str(), "radarr" | "sonarr" | "lidarr") {
+        return Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_acquisition_server",
+        ));
+    }
+    let key = match input.api_key.filter(|s| !s.is_empty()) {
+        Some(key) => key,
+        None => {
+            let previous = match input.id.as_deref() {
+                Some(id) => Some(server(&auth.store, id).await?),
+                None => None,
+            };
+            previous
+                .filter(|old| {
+                    old.kind == input.kind
+                        && old.base_url.trim_end_matches('/')
+                            == input.base_url.trim_end_matches('/')
+                })
+                .map(|s| s.api_key)
+                .ok_or_else(|| err(StatusCode::UNPROCESSABLE_ENTITY, "api_key_required"))?
+        }
+    };
+    let connection = transport::configure(&input.base_url, &key).await?;
+    let payload = discover_arr(&connection, &input.kind).await?;
+    Ok(Json(payload))
+}
+
+async fn sync_server_metadata(
+    store: &IdentityStore,
+    server: &Server,
+    discovered: &Value,
+) -> Result<(), Error> {
+    let mut settings = server.settings();
+    if let Ok(status) = serde_json::from_value::<ServerSystemStatus>(discovered["system"].clone()) {
+        settings.last_status = Some(status);
+    }
+    if let Ok(tags) = serde_json::from_value::<Vec<ArrTag>>(discovered["options"]["tags"].clone()) {
+        settings.available_tags = tags;
+    }
+    let live_profiles: Vec<QualityProfile> =
+        serde_json::from_value(discovered["options"]["qualityProfiles"].clone())
+            .unwrap_or_default();
+    let existing = server.quality_profiles();
+    let profiles: Vec<QualityProfile> = if existing.is_empty() {
+        live_profiles
+    } else {
+        let live_names: std::collections::BTreeMap<i64, String> = live_profiles
+            .iter()
+            .map(|p| (p.id, p.name.clone()))
+            .collect();
+        let mut updated: Vec<QualityProfile> = existing
+            .into_iter()
+            .map(|p| QualityProfile {
+                id: p.id,
+                name: live_names.get(&p.id).cloned().unwrap_or(p.name),
+            })
+            .collect();
+        if !updated.iter().any(|p| p.id == server.quality_profile_id)
+            && let Some(name) = live_names.get(&server.quality_profile_id)
+        {
+            updated.insert(
+                0,
+                QualityProfile {
+                    id: server.quality_profile_id,
+                    name: name.clone(),
+                },
+            );
+        }
+        updated
+    };
+    let settings_json = serde_json::to_string(&settings).map_err(|_| {
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "invalid_acquisition_server",
+        )
+    })?;
+    let profiles_json = serde_json::to_string(&profiles).map_err(|_| {
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "invalid_acquisition_server",
+        )
+    })?;
+    query("UPDATE acquisition_servers SET settings_json=?,quality_profiles_json=? WHERE id=?")
+        .bind(settings_json)
+        .bind(profiles_json)
+        .bind(&server.id)
+        .execute(store.pool())
+        .await
+        .map_err(db)?;
+    Ok(())
+}
+
 async fn test_server(
     State(auth): State<AuthState>,
     headers: HeaderMap,
@@ -338,10 +689,10 @@ async fn test_server(
 ) -> Result<Json<Value>, Error> {
     admin(&auth, &headers, true).await?;
     let server = server(&auth.store, &id).await?;
-    let status = server.call("GET", "system/status", &[], None).await?;
-    Ok(Json(
-        json!({"ok":true,"version":status["version"],"appName":status["appName"]}),
-    ))
+    let connection = server.connection()?;
+    let payload = discover_arr(&connection, &server.kind).await?;
+    sync_server_metadata(&auth.store, &server, &payload).await?;
+    Ok(Json(payload))
 }
 async fn options(
     State(auth): State<AuthState>,
@@ -350,16 +701,9 @@ async fn options(
 ) -> Result<Json<Value>, Error> {
     admin(&auth, &headers, false).await?;
     let server = server(&auth.store, &id).await?;
-    let roots = server.call("GET", "rootfolder", &[], None).await?;
-    let profiles = server.call("GET", "qualityprofile", &[], None).await?;
-    let metadata = if server.kind == "lidarr" {
-        server.call("GET", "metadataprofile", &[], None).await?
-    } else {
-        json!([])
-    };
-    Ok(Json(
-        json!({"rootFolders":roots,"qualityProfiles":profiles,"metadataProfiles":metadata}),
-    ))
+    let connection = server.connection()?;
+    let payload = fetch_arr_options(&connection, &server.kind).await?;
+    Ok(Json(payload))
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -385,24 +729,34 @@ async fn choose(
             ));
         }
     };
-    let server = if let Some(id) = id {
-        server(&auth.store, id).await?
-    } else {
-        let sql = format!(
-            "SELECT {SERVER_COLUMNS} FROM acquisition_servers WHERE kind=? AND enabled=1 ORDER BY is_default DESC,name,id LIMIT 1"
-        );
-        query_as(sqlx::AssertSqlSafe(sql))
-            .bind(service)
-            .fetch_optional(auth.store.pool())
-            .await
-            .map_err(db)?
-            .ok_or_else(|| err(StatusCode::CONFLICT, "acquisition_server_not_configured"))?
-    };
-    if server.enabled != 1 || server.kind != service {
-        return Err(err(StatusCode::CONFLICT, "acquisition_server_incompatible"));
+    if let Some(id) = id {
+        let server = server(&auth.store, id).await?;
+        if server.enabled != 1 || server.kind != service {
+            return Err(err(StatusCode::CONFLICT, "acquisition_server_incompatible"));
+        }
+        authorize(auth, actor, &server.library_id).await?;
+        return Ok(server);
     }
-    authorize(auth, actor, &server.library_id).await?;
-    Ok(server)
+    let sql = format!(
+        "SELECT {SERVER_COLUMNS} FROM acquisition_servers WHERE kind=? AND enabled=1 ORDER BY is_default DESC,name,id LIMIT 100"
+    );
+    let candidates: Vec<Server> = query_as(sqlx::AssertSqlSafe(sql))
+        .bind(service)
+        .fetch_all(auth.store.pool())
+        .await
+        .map_err(db)?;
+    if candidates.is_empty() {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "acquisition_server_not_configured",
+        ));
+    }
+    for server in candidates {
+        if authorize(auth, actor, &server.library_id).await.is_ok() {
+            return Ok(server);
+        }
+    }
+    Err(err(StatusCode::FORBIDDEN, "library_permission_denied"))
 }
 async fn search(
     State(auth): State<AuthState>,
@@ -591,6 +945,79 @@ struct PosterQuery {
     src: String,
     path: String,
 }
+#[derive(Clone)]
+struct CachedPoster {
+    bytes: axum::body::Bytes,
+    content_type: &'static str,
+    etag: String,
+}
+
+#[derive(Default)]
+struct PosterCache {
+    entries: std::collections::HashMap<(String, String), (u64, CachedPoster)>,
+    order: std::collections::VecDeque<((String, String), u64)>,
+    seq: u64,
+    bytes: usize,
+}
+
+impl PosterCache {
+    const MAX_ENTRIES: usize = 256;
+    const MAX_BYTES: usize = 16 * 1024 * 1024;
+
+    fn get(&mut self, key: &(String, String)) -> Option<CachedPoster> {
+        let entry = self.entries.get(key)?.1.clone();
+        self.seq = self.seq.wrapping_add(1).max(1);
+        let seq = self.seq;
+        if let Some(slot) = self.entries.get_mut(key) {
+            slot.0 = seq;
+        }
+        self.order.push_back((key.clone(), seq));
+        Some(entry)
+    }
+
+    fn insert(&mut self, key: (String, String), value: CachedPoster) {
+        let size = value.bytes.len();
+        if size > Self::MAX_BYTES {
+            return;
+        }
+        if let Some((_, old)) = self.entries.remove(&key) {
+            self.bytes = self.bytes.saturating_sub(old.bytes.len());
+        }
+        while self.bytes.saturating_add(size) > Self::MAX_BYTES
+            || self.entries.len() >= Self::MAX_ENTRIES
+        {
+            let evicted = loop {
+                let Some((cand, cand_seq)) = self.order.pop_front() else {
+                    break false;
+                };
+                if self.entries.get(&cand).is_some_and(|e| e.0 == cand_seq) {
+                    if let Some((_, old)) = self.entries.remove(&cand) {
+                        self.bytes = self.bytes.saturating_sub(old.bytes.len());
+                    }
+                    break true;
+                }
+            };
+            if !evicted {
+                if let Some(k) = self.entries.keys().next().cloned() {
+                    if let Some((_, old)) = self.entries.remove(&k) {
+                        self.bytes = self.bytes.saturating_sub(old.bytes.len());
+                    }
+                } else {
+                    break;
+                }
+            }
+        }
+        self.seq = self.seq.wrapping_add(1).max(1);
+        let seq = self.seq;
+        self.bytes = self.bytes.saturating_add(size);
+        self.order.push_back((key.clone(), seq));
+        self.entries.insert(key, (seq, value));
+    }
+}
+
+static POSTER_CACHE: std::sync::LazyLock<std::sync::Mutex<PosterCache>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(PosterCache::default()));
+
 /// Artwork for titles that are not in the library yet. Only fixed providers and plain image
 /// paths are served; the browser never contacts them directly.
 async fn poster(
@@ -613,14 +1040,51 @@ async fn poster(
     } else {
         format!("{prefix}{}", input.path)
     };
-    let (bytes, content_type) = transport::public_image(host, &full_path).await?;
+    let cache_key = (host.to_owned(), full_path.clone());
+    let cached = POSTER_CACHE.lock().ok().and_then(|mut c| c.get(&cache_key));
+    let entry = match cached {
+        Some(hit) => hit,
+        None => {
+            let (bytes, content_type) = transport::public_image(host, &full_path).await?;
+            let etag = format!("\"{}\"", media_contracts::protocol::sha256_hex(&bytes));
+            let entry = CachedPoster {
+                bytes: axum::body::Bytes::from(bytes),
+                content_type,
+                etag,
+            };
+            if let Ok(mut c) = POSTER_CACHE.lock() {
+                c.insert(cache_key, entry.clone());
+            }
+            entry
+        }
+    };
+    let matches = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(',')
+                .map(|part| part.trim().trim_start_matches("W/"))
+                .any(|part| part == entry.etag || part == "*")
+        });
+    if matches {
+        return Ok((
+            StatusCode::NOT_MODIFIED,
+            [
+                (header::ETAG, entry.etag.as_str()),
+                (header::CACHE_CONTROL, "private, max-age=86400"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+        )
+            .into_response());
+    }
     Ok((
         [
-            (header::CONTENT_TYPE, content_type),
+            (header::CONTENT_TYPE, entry.content_type),
+            (header::ETAG, entry.etag.as_str()),
             (header::CACHE_CONTROL, "private, max-age=86400"),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
-        bytes,
+        entry.bytes,
     )
         .into_response())
 }
@@ -643,11 +1107,12 @@ async fn annotate(
     }
     let marks = vec!["?"; ids.len()].join(",");
     let sql = format!(
-        "SELECT external_id,id,status,user_id FROM media_requests WHERE kind=? AND external_id IN ({marks}) AND status NOT IN ('rejected','cancelled','failed') ORDER BY created_at DESC,id"
+        "SELECT external_id,id,status,user_id,server_id FROM media_requests WHERE kind=? AND external_id IN ({marks}) AND status NOT IN ('rejected','cancelled','failed') ORDER BY created_at DESC,id"
     );
-    let mut statement =
-        query_as::<_, (String, String, String, Option<String>)>(sqlx::AssertSqlSafe(sql))
-            .bind(kind);
+    let mut statement = query_as::<_, (String, String, String, Option<String>, Option<String>)>(
+        sqlx::AssertSqlSafe(sql),
+    )
+    .bind(kind);
     for id in &ids {
         statement = statement.bind(id);
     }
@@ -698,14 +1163,55 @@ async fn annotate(
         if let Some(work) = readable.get(&external) {
             result["inLibrary"] = json!({"workId":work});
         }
-        if let Some((_, id, status, owner)) = requests.iter().find(|r| r.0 == external) {
+        let target_server = result["serverId"].as_str();
+        let matched = target_server
+            .and_then(|sid| {
+                requests
+                    .iter()
+                    .find(|r| r.0 == external && r.4.as_deref() == Some(sid))
+            })
+            .or_else(|| requests.iter().find(|r| r.0 == external));
+        if let Some((_, id, status, owner, server_id)) = matched {
             let mine = owner.as_deref() == Some(actor.user.id.as_str());
-            result["request"] = json!({"status":status,"mine":mine,
-                "id":(mine || administrator).then_some(id)});
+            result["request"] = json!({
+                "status": status,
+                "mine": mine,
+                "serverId": server_id,
+                "id": (mine || administrator).then_some(id)
+            });
         }
     }
     Ok(())
 }
+fn same_scope(a: &RequestInput, b: &RequestInput) -> bool {
+    if a.kind != b.kind || a.external_id != b.external_id {
+        return false;
+    }
+    match a.kind.as_str() {
+        "series" => {
+            let mut sa = a.seasons.clone();
+            let mut sb = b.seasons.clone();
+            sa.sort_unstable();
+            sb.sort_unstable();
+            let mut ea: Vec<(i64, i64)> =
+                a.episodes.iter().map(|e| (e.season, e.episode)).collect();
+            let mut eb: Vec<(i64, i64)> =
+                b.episodes.iter().map(|e| (e.season, e.episode)).collect();
+            ea.sort_unstable();
+            eb.sort_unstable();
+            sa == sb && ea == eb && a.monitor_future == b.monitor_future
+        }
+        "artist" => {
+            let mut aa = a.album_ids.clone();
+            let mut ab = b.album_ids.clone();
+            aa.sort();
+            ab.sort();
+            aa == ab && a.monitor_future == b.monitor_future
+        }
+        _ => true,
+    }
+}
+
 async fn create(
     State(auth): State<AuthState>,
     headers: HeaderMap,
@@ -723,10 +1229,28 @@ async fn create(
     }
     let administrator = actor.user.role == Role::Administrator;
     let effective = policy::effective(&auth.store, &actor.user.id, administrator).await?;
-    if !effective.grant(&input.kind).allow {
+    let grant = effective.grant(&input.kind);
+    if !grant.allow {
         return Err(err(StatusCode::FORBIDDEN, "request_permission_denied"));
     }
     let server = choose(&auth, &actor, &input.kind, input.server_id.as_deref()).await?;
+    if !administrator && !grant.advanced {
+        let default_server = choose(&auth, &actor, &input.kind, None).await?;
+        if server.id != default_server.id {
+            return Err(err(
+                StatusCode::FORBIDDEN,
+                "request_advanced_permission_denied",
+            ));
+        }
+        if let Some(profile_id) = input.quality_profile_id
+            && profile_id != server.quality_profile_id
+        {
+            return Err(err(
+                StatusCode::FORBIDDEN,
+                "request_advanced_permission_denied",
+            ));
+        }
+    }
     if let Some(profile_id) = input.quality_profile_id {
         let allowed = profile_id == server.quality_profile_id
             || server.quality_profiles().iter().any(|p| p.id == profile_id);
@@ -736,8 +1260,6 @@ async fn create(
                 "invalid_quality_profile",
             ));
         }
-    } else {
-        input.quality_profile_id = Some(server.quality_profile_id);
     }
     let validation =
         crate::applications::invoke(&auth.store, "requests", "requests.validate", json!(input))
@@ -772,9 +1294,14 @@ pub(super) async fn insert_request(
     let mut tx = crate::database::begin_write_serialized(&mut conn, LOCK)
         .await
         .map_err(db)?;
-    let duplicate:Option<String>=query_scalar("SELECT id FROM media_requests WHERE server_id=? AND kind=? AND external_id=? AND input_json=? AND status NOT IN ('rejected','cancelled','failed') LIMIT 1")
-        .bind(&server.id).bind(&input.kind).bind(&input.external_id).bind(json!(input).to_string()).fetch_optional(&mut *tx).await.map_err(db)?;
-    if duplicate.is_some() {
+    let existing_inputs: Vec<String> = query_scalar("SELECT input_json FROM media_requests WHERE server_id=? AND kind=? AND external_id=? AND status NOT IN ('rejected','cancelled','failed') LIMIT 50")
+        .bind(&server.id).bind(&input.kind).bind(&input.external_id).fetch_all(&mut *tx).await.map_err(db)?;
+    let is_duplicate = existing_inputs.iter().any(|raw| {
+        serde_json::from_str::<RequestInput>(raw)
+            .map(|other| same_scope(input, &other))
+            .unwrap_or(true)
+    });
+    if is_duplicate {
         return Err(err(StatusCode::CONFLICT, "request_already_exists"));
     }
     let pending: i64 = query_scalar(sqlx::AssertSqlSafe(format!(
@@ -909,17 +1436,27 @@ async fn list(
         rows.iter().filter_map(|r| r.user_id.as_deref()),
     )
     .await?;
+    let mut allowed_libraries = std::collections::BTreeMap::<String, bool>::new();
     let mut visible = vec![];
     for row in rows {
-        if match &row.library_id {
-            Some(library) => authorize(&auth, &actor, library).await.is_ok(),
+        let can_see = match &row.library_id {
+            Some(library) => {
+                if let Some(&cached) = allowed_libraries.get(library) {
+                    cached
+                } else {
+                    let ok = authorize(&auth, &actor, library).await.is_ok();
+                    allowed_libraries.insert(library.clone(), ok);
+                    ok
+                }
+            }
             None => row.imported == 1,
-        } {
+        };
+        if can_see {
             visible.push(present(&row, &actor, &labels));
         }
     }
-    let grouped: Vec<(String, i64)> = query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT status,COUNT(*) FROM media_requests WHERE {scope} GROUP BY status"
+    let grouped: Vec<(String, Option<String>, i64, i64)> = query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT status,library_id,imported,COUNT(*) FROM media_requests WHERE {scope} GROUP BY status,library_id,imported"
     )))
     .bind(actor.user.role.as_str())
     .bind(&actor.user.id)
@@ -928,7 +1465,25 @@ async fn list(
     .fetch_all(auth.store.pool())
     .await
     .map_err(db)?;
-    let counts: serde_json::Map<String, Value> = grouped
+    let mut counts_map = std::collections::BTreeMap::<String, i64>::new();
+    for (status, library_id, imported, count) in grouped {
+        let can_see = match library_id {
+            Some(library) => {
+                if let Some(&cached) = allowed_libraries.get(&library) {
+                    cached
+                } else {
+                    let ok = authorize(&auth, &actor, &library).await.is_ok();
+                    allowed_libraries.insert(library, ok);
+                    ok
+                }
+            }
+            None => imported == 1,
+        };
+        if can_see {
+            *counts_map.entry(status).or_default() += count;
+        }
+    }
+    let counts: serde_json::Map<String, Value> = counts_map
         .into_iter()
         .map(|(status, count)| (status, json!(count)))
         .collect();
@@ -1016,6 +1571,8 @@ struct Action {
     action: String,
     server_id: Option<String>,
     #[serde(default)]
+    quality_profile_id: Option<i64>,
+    #[serde(default)]
     reason: Option<String>,
 }
 async fn action(
@@ -1049,6 +1606,9 @@ async fn action(
     let mut selection: RequestInput = serde_json::from_str(&row.input_json)
         .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "invalid_request_state"))?;
     if let Some(server_id) = input.server_id.as_deref() {
+        if !administrator {
+            return Err(err(StatusCode::FORBIDDEN, "administrator_required"));
+        }
         if row.remote_id.is_some() {
             return Err(err(StatusCode::CONFLICT, "request_already_dispatched"));
         }
@@ -1062,12 +1622,36 @@ async fn action(
         selection.server_id.as_deref(),
     )
     .await?;
+    if let Some(profile_id) = input.quality_profile_id {
+        if !administrator {
+            return Err(err(StatusCode::FORBIDDEN, "administrator_required"));
+        }
+        if row.remote_id.is_some() {
+            return Err(err(StatusCode::CONFLICT, "request_already_dispatched"));
+        }
+        let allowed = profile_id == server.quality_profile_id
+            || server.quality_profiles().iter().any(|p| p.id == profile_id);
+        if !allowed {
+            return Err(err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_quality_profile",
+            ));
+        }
+        selection.quality_profile_id = Some(profile_id);
+    }
     if status == "approved" {
         let owner = row
             .user_id
             .as_deref()
             .ok_or_else(|| err(StatusCode::CONFLICT, "historical_author_mapping_required"))?;
         unrestricted(&auth.store, owner).await?;
+        crate::applications::authorize_background(
+            &auth.store,
+            "requests",
+            &server.library_id,
+            owner,
+        )
+        .await?;
     }
     let mut conn = auth.store.pool().acquire().await.map_err(db)?;
     let mut tx = crate::database::begin_write_serialized(&mut conn, LOCK)

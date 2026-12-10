@@ -33,7 +33,7 @@ ou seulement atteignable ainsi, sous-titre image à incruster, ou conversion HDR
 
 Vérifié le 9 novembre 2026 : 13 tests unitaires Rust (grammaire, plan d'encodeur, arguments,
 configuration, contrôles du Core), 256 tests web du lecteur et la construction réelle de l'étape
-FFmpeg 9.0.2 de l'image (libx264, AAC, NVENC, VAAPI, zscale, tonemap, overlay, muxer `sup`
+FFmpeg 9.1 de l'image (libx264, AAC, NVENC, VAAPI, zscale, tonemap, overlay, muxer `sup`
 contrôlés à la construction). Avec ce FFmpeg, un MKV HEVC 10 bits HDR10 + AC3 5.1 synthétique
 a été transcodé en H.264 480p BT.709 + AAC 5.1 normalisé, en 720p mode nuit stéréo, et en HEVC
 copié + AAC (test ignoré `transcodes_a_real_file_to_fragmented_mp4`, variable
@@ -97,7 +97,7 @@ via HTTP local Axum, **sans append MSE, Video.js, Shaka ou transcodage**.
 
 Même vidéo synthétique dans tous les cas : AV1 Main, `av01.0.00M.08`, 8 bits,
 YUV420p, 320×180, 24 fps, 8 secondes ; deux pistes Opus mono 48 kHz FR/EN.
-FFmpeg/ffprobe 9.0.2. Les remuxes conservent chaque paquet vidéo et audio
+FFmpeg/ffprobe 9.1. Les remuxes conservent chaque paquet vidéo et audio
 (SHA-256 comparés par piste), et les quatre fichiers sont décodables hors navigateur.
 
 | Source réelle | Chrome natif headless | Pause / seek 4 s / reprise / fin | Audio PCM / pixels | Edge | Firefox | Safari |
@@ -203,29 +203,29 @@ Pas une mesure NAS ou de remux à la volée. La vidéo est dupliquée et le
 démuxeur rechargé ; aucune sélection interne comparable n'a été mesurée avec
 l'API par défaut absente. Video.js/Shaka/MSE restent NT et le choix ouvert.
 
-Preuves : [préparation](evidence/2026-10-15/remux/preparation.json),
-[Chrome](evidence/2026-10-15/remux/chrome.json),
-[Edge](evidence/2026-10-15/remux/msedge.json),
-[Firefox](evidence/2026-10-15/remux/firefox.json),
-[résumé calculé](evidence/2026-10-15/remux/summary.json).
-Une [tentative intermédiaire Chrome](evidence/2026-10-15/remux/attempt-1-chrome.json)
+Preuves : préparation (`docs/evidence/2026-10-15/remux/preparation.json`),
+Chrome (`docs/evidence/2026-10-15/remux/chrome.json`),
+Edge (`docs/evidence/2026-10-15/remux/msedge.json`),
+Firefox (`docs/evidence/2026-10-15/remux/firefox.json`),
+résumé calculé (`docs/evidence/2026-10-15/remux/summary.json`).
+Une tentative intermédiaire Chrome (`docs/evidence/2026-10-15/remux/attempt-1-chrome.json`)
 a échoué avant l'essai MP4 : `readyState` prêt avant le traitement de l'événement
 activant le menu. Le harnais attend désormais aussi le contrôle activé ; la
 série finale ci-dessus a ensuite réussi.
 
 [Méthode et comparaison détaillées](archive/player-experiments/P0C_AUDIO_SWITCHING.md).
-Le [plan initial 10 bits/5.1](NEXT_MEDIA_TESTS.md) a ensuite donné lieu au
+Le [plan initial 10 bits/5.1](archive/player-experiments/NEXT_MEDIA_TESTS.md) a ensuite donné lieu au
 [jalon représentatif distinct](archive/player-experiments/P0C_REPRESENTATIVE_MEDIA.md). **P0C complet reste ouvert** : sélection
 interne, sous-titres, autres profils, moteurs et écoute humaine. Ce résultat
 valide le compromis du changement de source par remux préparé seulement.
 
-Preuves conservées : [rapport navigateur](evidence/2026-10-15/browser.json),
-[génération, SHA-256 et probes](evidence/2026-10-15/generation.json).
+Preuves conservées : rapport navigateur (`docs/evidence/2026-10-15/browser.json`),
+génération, SHA-256 et probes (`docs/evidence/2026-10-15/generation.json`).
 Les captures locales sont dans `artifacts/browser/` (ignoré par Git).
 Nouveau scénario partagé et preuves par navigateur :
-[Chrome](evidence/2026-10-15/native-audio/chrome.json),
-[Edge](evidence/2026-10-15/native-audio/msedge.json),
-[Firefox](evidence/2026-10-15/native-audio/firefox.json).
+Chrome (`docs/evidence/2026-10-15/native-audio/chrome.json`),
+Edge (`docs/evidence/2026-10-15/native-audio/msedge.json`),
+Firefox (`docs/evidence/2026-10-15/native-audio/firefox.json`).
 Leurs captures sont dans `artifacts/browser-{chrome,msedge,firefox}/`.
 Les SHA-256 des quatre fichiers sont identiques avant/après chaque scénario
 et correspondent à ceux du premier jalon ; aucune fixture n'a été régénérée.
@@ -287,12 +287,12 @@ malgré les dispositions `0` demandées ; MKV les conserve. `forced` sur le
 deuxième sous-titre et defaults audio restent corrects. Le rapport conserve
 `strict_disposition_preservation=false`, séparément de la réussite A/V.
 
-Preuves : [préparation](evidence/2026-10-15/representative/preparation.json),
-[Chrome](evidence/2026-10-15/representative/chrome.json),
-[Edge](evidence/2026-10-15/representative/msedge.json),
-[Firefox](evidence/2026-10-15/representative/firefox.json),
-[résumé et contrôle après seek](evidence/2026-10-15/representative/summary.json).
-[Vérification des textes/horodatages](evidence/2026-10-15/representative/subtitle-verification.json).
+Preuves : préparation (`docs/evidence/2026-10-15/representative/preparation.json`),
+Chrome (`docs/evidence/2026-10-15/representative/chrome.json`),
+Edge (`docs/evidence/2026-10-15/representative/msedge.json`),
+Firefox (`docs/evidence/2026-10-15/representative/firefox.json`),
+résumé et contrôle après seek (`docs/evidence/2026-10-15/representative/summary.json`).
+Vérification des textes/horodatages (`docs/evidence/2026-10-15/representative/subtitle-verification.json`).
 [Méthode détaillée](archive/player-experiments/P0C_REPRESENTATIVE_MEDIA.md).
 
 La [comparaison MSE/Video.js/Shaka](archive/player-experiments/PLAYER_COMPARISON_EXPERIMENT.md) est une
@@ -321,10 +321,10 @@ Video.js10 et Shaka : **NT**. CPU/RSS, mono/7.1, sortie physique5.1,
 propre à chaque piste, sans imposer du5.1. Choix définitif ouvert.
 
 [Protocole, échecs, comparaison et recommandation](archive/player-experiments/P0C_MSE_EXPERIMENT.md).
-[Préparation](evidence/2026-10-15/mse/preparation.json),
-[Chrome](evidence/2026-10-15/mse/chrome.json),
-[Edge](evidence/2026-10-15/mse/msedge.json),
-[Firefox](evidence/2026-10-15/mse/firefox.json).
+Préparation (`docs/evidence/2026-10-15/mse/preparation.json`),
+Chrome (`docs/evidence/2026-10-15/mse/chrome.json`),
+Edge (`docs/evidence/2026-10-15/mse/msedge.json`),
+Firefox (`docs/evidence/2026-10-15/mse/firefox.json`).
 
 ## P0C — Shaka DASH comparé au MSE, 2026-10-15
 

@@ -15,11 +15,11 @@ Accès : `/app/admin/libraries/`. Navigation par rubrique, liens directs et reto
 
 La restauration prépare un nouveau dossier et une nouvelle base hors ligne ; aucune base active n'est écrasée par le Web. Pas de suppression/rétention automatique d'archives. Les médias sont séparés des sauvegardes d'état. Les données propres des machines Media Nodes restent à préserver sur ces machines. La configuration extraite nécessite de vérifier les chemins, adresses et certificats avant redémarrage sur une autre machine.
 
-Le système d'extensions à dépôts/catalogue et permissions accordées par administrateur est décidé dans [EXTENSIONS.md](EXTENSIONS.md). L'installation et l'exécution des extensions ne sont pas encore implémentées ; l'écran l'indique.
+Le système d'extensions à dépôts/catalogue et permissions accordées par administrateur est décidé dans [EXTENSIONS.md](archive/EXTENSIONS_DECISION_2026_10.md). L'installation et l'exécution des extensions ne sont pas encore implémentées ; l'écran l'indique.
 
 ## Vérification
 
-Commandes et résultats effectivement exécutés consignés dans .ai/MEMORY.md et docs/TEST_PLAN.md. `apps/web/scripts/test-admin-ui.mjs` est un test d'interface avec API simulée ; `cargo test -p aether-core --test browser_admin -- --ignored` exerce le vrai Core avec SQLite sur un dossier temporaire et sans média personnel. `scripts/test-admin-postgres.ps1` vise uniquement un PostgreSQL18 jetable pour sauvegarde complète et restauration réelle.
+Commandes et résultats effectivement exécutés consignés dans docs/archive/MEMORY_2026-11-03.md (journal archivé) et docs/TEST_PLAN.md. `apps/web/scripts/test-admin-ui.mjs` est un test d'interface avec API simulée ; `cargo test -p aether-core --test browser_admin -- --ignored` exerce le vrai Core avec SQLite sur un dossier temporaire et sans média personnel. `scripts/test-admin-postgres.ps1` vise uniquement un PostgreSQL 19 jetable pour sauvegarde complète et restauration réelle.
 
 ## Présentation et thèmes — 19 octobre 2026
 
@@ -64,7 +64,7 @@ inconnu affiche un écran explicite. Une sauvegarde non configurée ne peut pas
 
 Paramètres personnels : Compte, Apparence, Lecture et Connexion SSO, avec pages
 directes par fragment. Lecture expose les décalages audio/sous-titres existants.
-Voir [revue des paramètres](SETTINGS_REVIEW.md) pour les fonctions raccordées et
+Voir [revue des paramètres](archive/audits/SETTINGS_REVIEW_2026_10_19.md) pour les fonctions raccordées et
 les chantiers nécessitant un développement serveur distinct.
 Captures actuelles : `docs/evidence/2026-10-19/settings-jellyfin/`.
 

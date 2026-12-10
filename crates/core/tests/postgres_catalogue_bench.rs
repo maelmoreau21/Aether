@@ -40,7 +40,7 @@ async fn get(app: &Router, path: &str, token: &str) -> (StatusCode, serde_json::
 }
 
 async fn seed(store: &IdentityStore) {
-    let token_hash = format!("{:x}", Sha256::digest("b".repeat(64).as_bytes()));
+    let token_hash = hex::encode(Sha256::digest("b".repeat(64).as_bytes()));
     for sql in [
         "INSERT INTO users(id,role,display_name) VALUES('reader','user','Reader')".to_owned(),
         format!("INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at,expires_at) VALUES('{token_hash}','reader',unixepoch(),unixepoch(),unixepoch()+3600)"),
@@ -96,7 +96,7 @@ async fn postgres_first_screens_stay_fast() {
         .await
         .unwrap();
     let token = "b".repeat(64);
-    let hash = format!("{:x}", Sha256::digest(token.as_bytes()));
+    let hash = hex::encode(Sha256::digest(token.as_bytes()));
     aether_core::inventory::descriptor_for_user(
         &store,
         "af15000",

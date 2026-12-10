@@ -771,20 +771,6 @@ fn concurrency(rows: &[Play], zone: &Zone, now: i64) -> (i64, Option<i64>, Vec<V
     (peak, peak_at, daily)
 }
 
-/// Totals used by the Wrapped comparison: qualified plays only.
-pub(crate) fn wrapped_totals(rows: &[Play]) -> (f64, i64, i64) {
-    let plays: Vec<&Play> = rows.iter().filter(|p| p.qualifies()).collect();
-    (
-        plays.iter().map(|p| p.seconds).sum(),
-        plays.len() as i64,
-        plays
-            .iter()
-            .map(|p| p.show_key())
-            .collect::<HashSet<_>>()
-            .len() as i64,
-    )
-}
-
 fn peak_index(values: &[(i64, f64)]) -> Option<usize> {
     values
         .iter()

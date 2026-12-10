@@ -125,7 +125,7 @@ Huit sessions, 512 requêtes de 64 Kio suivies d'annulation, trois alternances :
 médiane 255,879 → 101,665 ms pour le lot, soit 60,3 % de réduction.
 Mesure Windows/debug de lecture locale, sans TCP ni navigateur ; ce chiffre
 n'est pas une latence première image.
-[Échantillons bruts](evidence/2026-10-23/streaming-performance/node-cache.json).
+Échantillons bruts (`docs/evidence/2026-10-23/streaming-performance/node-cache.json`).
 
 ## Gros fichier et sessions simultanées
 
@@ -242,7 +242,7 @@ Les chiffres ci-dessus proviennent des JSON associés, pas des temps de tests
 Cargo. Droits, annulation, Range et nœuds déconnectés restent couverts par les
 tests de production ciblés ; ce banc ne les remplace pas.
 
-Preuves : [rapports JSON](evidence/2026-10-23/streaming-performance/).
+Preuves : rapports JSON (`docs/evidence/2026-10-23/streaming-performance/`).
 Les rapports `*-mp4-final` et `*-mkv-final` servent aux latences de démarrage,
 seek et nouveau signal, ainsi qu'aux quatre sessions. Leurs premiers oracles de
 silence et trou vidéo ont été corrigés ensuite ; **ne pas utiliser ces deux
@@ -282,7 +282,7 @@ n'ont pas été exécutés pour cette mission. Aucun déploiement ni média pers
 utilisé ; CPU/RSS Rust par session et mesures NAS restent à effectuer.
 
 Confirmation du lecteur final après le dernier correctif de transaction du
-candidat : [final-current-mp4.json](evidence/2026-10-23/streaming-performance/final-current-mp4.json).
+candidat : `docs/evidence/2026-10-23/streaming-performance/final-current-mp4.json`.
 Les deux stratégies terminent trois ouvertures et trois seeks chacune, plus
 six switches segmentés, sans erreur. Ce court passage de non-régression porte
 les SHA-256 des sept modules effectivement injectés et du média, et complète

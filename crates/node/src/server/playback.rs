@@ -283,7 +283,7 @@ pub(super) async fn internal_stream_asset(
         };
     let grant = {
         let inv = state.inventory.read().unwrap_or_else(|e| e.into_inner());
-        inv.grant_for_asset(&identity.node_id, &id)
+        inv.grant_for_asset_in_roots(&identity.node_id, &id, &state.config.allowed_roots)
     };
     let Some(grant) = grant else {
         return sign_stream_response(
@@ -353,7 +353,7 @@ pub(super) async fn internal_stream_image(
         };
     let grant = {
         let inv = state.inventory.read().unwrap_or_else(|e| e.into_inner());
-        inv.grant_for_image(&identity.node_id, &id)
+        inv.grant_for_image_in_roots(&identity.node_id, &id, &state.config.allowed_roots)
     };
     let Some(grant) = grant else {
         return sign_stream_response(
@@ -493,29 +493,7 @@ pub(super) async fn internal_trickplay_manifest(
         return sign_stream_response(res, &identity, &nonce);
     }
 
-    // 2. Check Jellyfin read-only sheets
-    if let Some(jellyfin) = state.trickplay.check_jellyfin(&trickplay_req).await {
-        let res = (
-            StatusCode::OK,
-            Json(serde_json::json!({
-                "status": "ready",
-                "source": "jellyfin",
-                "intervalMs": jellyfin.interval_ms,
-                "width": jellyfin.width,
-                "height": jellyfin.height,
-                "columns": jellyfin.columns,
-                "rows": jellyfin.rows,
-                "sheetCount": jellyfin.sheet_count,
-                "mime": jellyfin.mime,
-                "thumbnailCount": jellyfin.thumbnail_count,
-                "urlPrefix": format!("/api/v1/assets/{id}/trickplay/")
-            })),
-        )
-            .into_response();
-        return sign_stream_response(res, &identity, &nonce);
-    }
-
-    // 3. Request background generation
+    // 2. Request background generation
     let queue_status = state.trickplay.enqueue(trickplay_req);
     let (status, http) = match queue_status {
         crate::trickplay::QueueStatus::Queued => ("generating", StatusCode::ACCEPTED),
@@ -633,7 +611,7 @@ pub(super) async fn direct_stream_asset(
 
     let grant = {
         let inv = state.inventory.read().unwrap_or_else(|e| e.into_inner());
-        inv.grant_for_asset(&identity.node_id, &id)
+        inv.grant_for_asset_in_roots(&identity.node_id, &id, &state.config.allowed_roots)
     };
     let Some(grant) = grant else {
         return node_error_response(NodeErrorCode::UnknownAsset, true);
@@ -701,7 +679,7 @@ pub(super) async fn direct_stream_image(
 
     let grant = {
         let inv = state.inventory.read().unwrap_or_else(|e| e.into_inner());
-        inv.grant_for_image(&identity.node_id, &id)
+        inv.grant_for_image_in_roots(&identity.node_id, &id, &state.config.allowed_roots)
     };
     let Some(grant) = grant else {
         return node_error_response(NodeErrorCode::UnknownImage, true);

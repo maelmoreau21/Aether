@@ -1,17 +1,22 @@
 <script lang="ts">
   import { SvelteSet } from 'svelte/reactivity';
   import { page } from '$app/state';
-  import { onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { slide } from 'svelte/transition';
   import { resolve } from '$app/paths';
   import { goto } from '$app/navigation';
   import type { Work } from './api';
+  import { loadCatalog } from './page-cache';
   import Poster from './Poster.svelte';
+  import CatalogSkeleton from './CatalogSkeleton.svelte';
   import Icon from '../ui/Icon.svelte';
   import { t } from '../i18n';
+  import { session } from '../auth/session';
+  import { accessibleLibraries } from './libraries';
   import {
-    features, loadFeatures, discoverRequests, posterUrl, requestPayload,
-    statusLabels, statusTone, applicationRequest, type SearchResult, type MediaRequest
+    features, loadFeatures, discoverRequests, loadDestinations, loadMyPolicy, posterUrl, requestPayload,
+    statusLabels, statusTone, applicationRequest,
+    type DestinationServer, type MediaRequest, type MyPolicy, type SearchResult
   } from '../applications/api';
 
   let {
@@ -22,6 +27,8 @@
     totalSeries = 0,
     moreFilms = false,
     moreSeries = false,
+    loading = false,
+    pendingCatalogKinds = 0,
     search = $bindable(''),
     sort = $bindable('title-asc'),
     selectedKindFilter = $bindable('all'),
@@ -37,6 +44,8 @@
     totalSeries: number | null;
     moreFilms?: boolean;
     moreSeries?: boolean;
+    loading?: boolean;
+    pendingCatalogKinds?: number;
     search: string;
     sort: string;
     selectedKindFilter: 'all' | 'film' | 'series';
@@ -110,9 +119,15 @@
     });
   }
 
+  // Opening Films/Series on a touch screen must not pop the virtual keyboard;
+  // only the dedicated search page, or a mouse/keyboard device, focuses on arrival.
+  function focusOnArrival() {
+    if (section === 'search' || window.matchMedia('(hover: hover) and (pointer: fine)').matches) focusSearch();
+  }
+
   onMount(() => {
     if (activeFilterCount > 0) showFilters = true;
-    focusSearch();
+    focusOnArrival();
     void loadFeatures();
   });
 
@@ -120,11 +135,30 @@
     const libId = page.url.searchParams.get('library') ?? '';
     void libId;
     void section;
-    focusSearch();
+    focusOnArrival();
   });
+
+  let searchDebounceTimer: ReturnType<typeof setTimeout> | undefined;
+  function clearSearchDebounce() {
+    if (searchDebounceTimer !== undefined) {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = undefined;
+    }
+  }
+  onDestroy(clearSearchDebounce);
+
+  function handleSearchInput() {
+    clearSearchDebounce();
+    if (search.trim() === query.trim()) return;
+    searchDebounceTimer = setTimeout(() => {
+      searchDebounceTimer = undefined;
+      handleFilterSubmit();
+    }, 220);
+  }
 
   function handleFilterSubmit(event?: SubmitEvent) {
     if (event) event.preventDefault();
+    clearSearchDebounce();
     const params = new URLSearchParams();
     const library = page.url.searchParams.get('library');
     if (library) params.set('library', library);
@@ -159,6 +193,23 @@
 
   // Quick genre pill filters
   let activeGenre = $state<string | null>(null);
+  const activeLibraryId = $derived(page.url.searchParams.get('library') ?? '');
+  const sectionLibraries = $derived(
+    section === 'films' || section === 'series'
+      ? $accessibleLibraries.filter(lib => lib.kind === section)
+      : []
+  );
+  function chooseLibrary(id: string) {
+    const params = new URLSearchParams(page.url.search);
+    if (id) params.set('library', id);
+    else params.delete('library');
+    params.delete('offset');
+    const queryStr = params.toString();
+    const targetUrl = queryStr
+      ? resolve(`${section}/?${queryStr}` as `films/?${string}`)
+      : resolve(`${section}/` as 'films/');
+    void goto(targetUrl);
+  }
 
   const allAvailableGenres = $derived.by(() => {
     const works = [...films, ...series];
@@ -184,6 +235,7 @@
 
   // On-demand discovery state
   let discoverResults = $state<SearchResult[]>([]);
+  let discoverLoading = $state(false);
   // Posters that failed to load fall back to the placeholder (reactive set).
   const failedPosters = new SvelteSet<string>();
   const discoverMissing = $derived.by(() => {
@@ -195,8 +247,38 @@
   let requestingItem = $state<SearchResult | null>(null);
   let requestingScope = $state<'all' | 'pick'>('all');
   let chosenSeasons = $state<number[]>([]);
+  let requestingMonitorFuture = $state(false);
+  let requestingServerId = $state('');
+  let requestingQualityProfileId = $state(0);
   let requestingBusy = $state(false);
+  let requestError = $state('');
   let requestSuccessMessage = $state('');
+  let destinations = $state<DestinationServer[]>([]);
+  let myPolicy = $state<MyPolicy | null>(null);
+
+  const isAdmin = $derived($session?.user.role === 'administrator');
+  const serviceFor = (kind: string | undefined) => kind === 'film' ? 'radarr' : kind === 'series' ? 'sonarr' : 'lidarr';
+  const destinationsFor = (kind: string | undefined) => destinations.filter(d => d.kind === serviceFor(kind));
+  const destinationLabel = (dest: DestinationServer) => dest.libraryName ? `${dest.libraryName} (${dest.name})` : dest.name;
+  const requestingGrant = $derived(
+    requestingItem ? myPolicy?.classes?.[requestingItem.kind === 'film' ? 'film' : 'series'] : undefined
+  );
+  const canCustomizeRequest = $derived(isAdmin || (requestingGrant?.advanced ?? true));
+  const requestingDestination = $derived.by(() => {
+    if (!requestingItem) return undefined;
+    const list = destinationsFor(requestingItem.kind);
+    const id = requestingServerId || requestingItem.serverId;
+    return (id ? list.find(d => d.id === id) : undefined) ?? list.find(d => d.isDefault) ?? list[0];
+  });
+  const requestingQualityProfiles = $derived.by(() => {
+    const dest = requestingDestination;
+    if (!dest) return [];
+    const list = [...(dest.qualityProfiles ?? [])];
+    if (dest.qualityProfileId && !list.some(p => p.id === dest.qualityProfileId)) {
+      list.unshift({ id: dest.qualityProfileId, name: $t('rq_quality_profile_default_name', { id: dest.qualityProfileId }) });
+    }
+    return list;
+  });
 
   $effect(() => {
     const trimmed = query.trim();
@@ -204,16 +286,27 @@
     // filtering the films or series catalogue.
     if (section !== 'search' || !$features.requests || trimmed.length < 2) {
       discoverResults = [];
+      discoverLoading = false;
       return;
     }
     const controller = new AbortController();
-    void discoverRequests(trimmed, controller.signal)
-      .then(data => {
-        discoverResults = data.results ?? [];
-      })
-      .catch(() => {
-        discoverResults = [];
-      });
+    discoverLoading = true;
+    void Promise.all([
+      discoverRequests(trimmed, controller.signal)
+        .then(data => { if (!controller.signal.aborted) discoverResults = data.results ?? []; })
+        .catch(() => { if (!controller.signal.aborted) discoverResults = []; })
+        .finally(() => { if (!controller.signal.aborted) discoverLoading = false; }),
+      destinations.length
+        ? Promise.resolve()
+        : loadDestinations(controller.signal)
+            .then(servers => { if (!controller.signal.aborted) destinations = servers; })
+            .catch(() => {}),
+      myPolicy
+        ? Promise.resolve()
+        : loadMyPolicy(controller.signal)
+            .then(p => { if (!controller.signal.aborted) myPolicy = p; })
+            .catch(() => {})
+    ]);
     return () => controller.abort();
   });
 
@@ -221,18 +314,36 @@
     requestingItem = item;
     requestingScope = 'all';
     chosenSeasons = [];
+    requestingMonitorFuture = false;
+    requestError = '';
+    const list = destinationsFor(item.kind);
+    const dest = (item.serverId ? list.find(d => d.id === item.serverId) : undefined) ?? list.find(d => d.isDefault) ?? list[0];
+    requestingServerId = dest?.id ?? '';
+    requestingQualityProfileId = dest?.qualityProfileId ?? 0;
     requestDialog?.showModal();
+  }
+
+  function onDiscoverDestinationChange() {
+    requestingQualityProfileId = requestingDestination?.qualityProfileId ?? 0;
   }
 
   async function submitRequest(event: SubmitEvent) {
     event.preventDefault();
     if (!requestingItem || requestingBusy) return;
     const target = requestingItem;
+    const defaultProfile = requestingDestination?.qualityProfileId ?? 0;
+    const qualityProfileId = canCustomizeRequest && requestingQualityProfileId > 0 && requestingQualityProfileId !== defaultProfile
+      ? requestingQualityProfileId
+      : undefined;
+    const serverId = canCustomizeRequest ? (requestingServerId || target.serverId || undefined) : undefined;
     requestingBusy = true;
+    requestError = '';
     try {
       const payload = requestPayload(target, {
+        serverId,
+        qualityProfileId,
         seasons: requestingScope === 'all' ? [] : chosenSeasons,
-        monitorFuture: false
+        monitorFuture: target.kind === 'series' ? requestingMonitorFuture : false
       });
       const created = await applicationRequest<MediaRequest>('/api/v1/requests', {
         method: 'POST',
@@ -247,10 +358,36 @@
         ...r,
         request: { status: created.status, mine: true, id: created.id }
       } : r);
-    } catch {
-      // Ignored or handled
+      myPolicy = await loadMyPolicy().catch(() => myPolicy);
+    } catch (cause) {
+      requestError = cause instanceof Error ? cause.message : $t('request_impossible');
     } finally {
       requestingBusy = false;
+    }
+  }
+
+  function prefetchPage(targetOffset: number) {
+    if (targetOffset < 0 || targetOffset === offset) return;
+    const filters = Object.fromEntries(
+      ['genre', 'year', 'quality', 'codec', 'language'].flatMap(key => {
+        const value = page.url.searchParams.get(key);
+        return value ? [[key, value]] : [];
+      })
+    );
+    const currentLibrary = page.url.searchParams.get('library') ?? '';
+    const kinds = section === 'films' ? ['film'] : section === 'series' ? ['series'] : ['film', 'series'];
+    for (const kind of kinds) {
+      const url = `/api/v1/catalog?${new URLSearchParams({
+        ...filters,
+        ...(currentLibrary ? { library: currentLibrary } : {}),
+        kind,
+        q: query,
+        sort,
+        offset: String(targetOffset),
+        limit: '24',
+        count: 'false'
+      })}`;
+      void loadCatalog(url, url).catch(() => {});
     }
   }
 </script>
@@ -274,6 +411,7 @@
           type="search"
           name="q"
           bind:value={search}
+          oninput={handleSearchInput}
           placeholder={$t('admin_search')}
           maxlength="200"
           autocomplete="off"
@@ -399,6 +537,46 @@
     </div>
   {/if}
 
+  {#if sectionLibraries.length > 1}
+    <div class="library-cards-bar" role="group" aria-label={$t('libraries')}>
+      <button
+        type="button"
+        class="library-switch-card"
+        class:active={!activeLibraryId}
+        onclick={() => chooseLibrary('')}
+      >
+        <span class="lib-card-thumb" data-kind={section}>
+          <Icon name={section === 'films' ? 'film' : 'tv'} size={16} />
+        </span>
+        <span class="lib-card-name">{$t('all')}</span>
+      </button>
+      {#each sectionLibraries as lib (lib.id)}
+        {@const visualKind = lib.kind === 'series' && lib.anime ? 'anime' : lib.kind}
+        <button
+          type="button"
+          class="library-switch-card"
+          class:active={activeLibraryId === lib.id}
+          onclick={() => chooseLibrary(lib.id)}
+        >
+          <span class="lib-card-thumb" data-kind={visualKind}>
+            {#if lib.imageUrl}
+              <img class="lib-card-img" src={lib.imageUrl} alt="" loading="lazy" decoding="async" onerror={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }} />
+            {:else if lib.coverUrls?.length}
+              <span class="lib-card-collage" data-count={Math.min(lib.coverUrls.length, 4)} aria-hidden="true">
+                {#each lib.coverUrls.slice(0, 4) as url (url)}
+                  <img src={url} alt="" loading="lazy" decoding="async" onerror={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }} />
+                {/each}
+              </span>
+            {:else}
+              <Icon name={lib.kind === 'films' ? 'film' : 'tv'} size={16} />
+            {/if}
+          </span>
+          <span class="lib-card-name">{lib.name}</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
+
   <!-- Quick Genre Filters Bar if available -->
   {#if allAvailableGenres.length > 0}
     <div class="genre-pills-bar" aria-label={$t('filter_by_genre')}>
@@ -423,6 +601,10 @@
     </div>
   {/if}
 
+  {#if loading && filteredFilms.length === 0 && filteredSeries.length === 0}
+    <CatalogSkeleton label={$t('searching')} />
+  {/if}
+
   <!-- Films Shelf / Grid -->
   {#if section !== 'series' && (selectedKindFilter === 'all' || selectedKindFilter === 'film') && (section !== 'search' || filteredFilms.length > 0)}
     <section class="shelf" aria-labelledby={section === 'search' ? 'shelf-films-title' : undefined}>
@@ -435,14 +617,16 @@
 
       <div class="media-grid">
         {#each filteredFilms as work, index (work.id)}
-          <Poster {work} href={detailUrl(work)} eager={index < 8} />
+          <Poster {work} href={detailUrl(work)} eager={index < 8} priority={index < 4 ? 'high' : 'auto'} />
         {:else}
-          <div class="empty-media-box">
-            <Icon name="film" size={32} />
-            <p>
-              {query ? $t('no_film_matches_your_search') : $t('no_films_in_this_library')}
-            </p>
-          </div>
+          {#if !loading && pendingCatalogKinds === 0}
+            <div class="empty-media-box">
+              <Icon name="film" size={32} />
+              <p>
+                {query ? $t('no_film_matches_your_search') : $t('no_films_in_this_library')}
+              </p>
+            </div>
+          {/if}
         {/each}
       </div>
     </section>
@@ -460,20 +644,22 @@
 
       <div class="media-grid">
         {#each filteredSeries as work, index (work.id)}
-          <Poster {work} href={detailUrl(work)} eager={filteredFilms.length === 0 && index < 8} />
+          <Poster {work} href={detailUrl(work)} eager={filteredFilms.length < 8 && index < 8 - filteredFilms.length} priority={filteredFilms.length < 4 && index < 4 - filteredFilms.length ? 'high' : 'auto'} />
         {:else}
-          <div class="empty-media-box">
-            <Icon name="tv" size={32} />
-            <p>
-              {query ? $t('no_series_matches_your_search') : $t('no_series_in_this_library')}
-            </p>
-          </div>
+          {#if !loading && pendingCatalogKinds === 0}
+            <div class="empty-media-box">
+              <Icon name="tv" size={32} />
+              <p>
+                {query ? $t('no_series_matches_your_search') : $t('no_series_in_this_library')}
+              </p>
+            </div>
+          {/if}
         {/each}
       </div>
     </section>
   {/if}
 
-  {#if section === 'search' && filteredFilms.length === 0 && filteredSeries.length === 0 && discoverMissing.length === 0}
+  {#if section === 'search' && !loading && pendingCatalogKinds === 0 && filteredFilms.length === 0 && filteredSeries.length === 0 && discoverMissing.length === 0 && !discoverLoading}
     <div class="empty-media-box">
       <Icon name="search" size={32} />
       <p>{$t('no_results_search')}</p>
@@ -484,14 +670,18 @@
   {#if offset > 0 || films.length || series.length}
     <nav class="pagination" aria-label={$t('catalogue_pages')}>
       {#if offset > 0}
+        {@const previousOffset = Math.max(0, offset - 24)}
         <a
           class="page-nav-btn"
+          onpointerenter={() => prefetchPage(previousOffset)}
+          onfocus={() => prefetchPage(previousOffset)}
+          onpointerdown={() => prefetchPage(previousOffset)}
           href={resolve(
             `${section === 'films' ? 'films/' : section === 'series' ? 'series/' : 'search/'}?${new URLSearchParams({
               ...Object.fromEntries(page.url.searchParams),
               q: query,
               sort,
-              offset: String(Math.max(0, offset - 24))
+              offset: String(previousOffset)
             })}`
           )}
         >
@@ -502,14 +692,18 @@
         {$t('admin_page', { value: Math.floor(offset / 24) + 1 })}{#if paginationTotal !== null} {$t('page_of_total', { total: Math.max(1, Math.ceil(paginationTotal / 24)) })}{/if}
       </span>
       {#if hasNext || (paginationTotal !== null && paginationTotal > offset + 24)}
+        {@const nextOffset = offset + 24}
         <a
           class="page-nav-btn"
+          onpointerenter={() => prefetchPage(nextOffset)}
+          onfocus={() => prefetchPage(nextOffset)}
+          onpointerdown={() => prefetchPage(nextOffset)}
           href={resolve(
             `${section === 'films' ? 'films/' : section === 'series' ? 'series/' : 'search/'}?${new URLSearchParams({
               ...Object.fromEntries(page.url.searchParams),
               q: query,
               sort,
-              offset: String(offset + 24)
+              offset: String(nextOffset)
             })}`
           )}
         >
@@ -607,9 +801,49 @@
         </p>
       </header>
 
+      {#if requestError}
+        <p role="alert" class="dialog-error">{requestError}</p>
+      {/if}
+
       <p class="dialog-mode-hint" class:auto={requestingItem.autoApprove}>
         {requestingItem.autoApprove ? $t('rq_confirm_dialog_auto') : $t('rq_confirm_dialog_manual')}
       </p>
+
+      {#if requestingGrant?.quota}
+        <p class="muted small">
+          {$t('rq_quota_remaining_label', { remaining: requestingGrant.quota.remaining, limit: requestingGrant.quota.limit, days: requestingGrant.quota.days })}
+        </p>
+      {/if}
+
+      {#if destinationsFor(requestingItem.kind).length > 1 && canCustomizeRequest}
+        <label class="dialog-field">
+          <span>{$t('rq_destination_library')}</span>
+          <select bind:value={requestingServerId} onchange={onDiscoverDestinationChange}>
+            {#each destinationsFor(requestingItem.kind) as dest (dest.id)}
+              <option value={dest.id}>
+                {destinationLabel(dest)}{dest.isDefault ? ` (${$t('quality_profile_default_badge')})` : ''}
+              </option>
+            {/each}
+          </select>
+        </label>
+      {:else if requestingDestination}
+        <p class="dialog-summary-line">{$t('rq_destination_library')} : <strong>{destinationLabel(requestingDestination)}</strong></p>
+      {/if}
+
+      {#if requestingQualityProfiles.length > 1 && canCustomizeRequest}
+        <label class="dialog-field">
+          <span>{$t('quality_profile')}</span>
+          <select bind:value={requestingQualityProfileId}>
+            {#each requestingQualityProfiles as profile (profile.id)}
+              <option value={profile.id}>
+                {profile.name}{profile.id === requestingDestination?.qualityProfileId ? ` (${$t('quality_profile_default_badge')})` : ''}
+              </option>
+            {/each}
+          </select>
+        </label>
+      {:else if requestingQualityProfiles.length === 1}
+        <p class="dialog-summary-line">{$t('quality_profile')} : <strong>{requestingQualityProfiles[0].name}</strong></p>
+      {/if}
 
       {#if requestingItem.kind === 'series' && requestingItem.seasons?.length}
         <fieldset class="dialog-fieldset">
@@ -635,10 +869,16 @@
           {/if}
         </fieldset>
       {/if}
+      {#if requestingItem.kind === 'series'}
+        <label class="dialog-radio">
+          <input type="checkbox" bind:checked={requestingMonitorFuture} />
+          <span>{$t('monitor_future_episodes')}</span>
+        </label>
+      {/if}
 
       <footer class="dialog-footer">
         <button type="button" class="cancel-btn" onclick={() => requestDialog?.close()}>{$t('cancel')}</button>
-        <button type="submit" class="submit-btn" disabled={requestingBusy}>
+        <button type="submit" class="submit-btn" disabled={requestingBusy || (requestingItem.kind === 'series' && requestingScope === 'pick' && chosenSeasons.length === 0)}>
           <Icon name="download" size={15} />
           <span>{$t('confirm_request')}</span>
         </button>
@@ -655,8 +895,8 @@
   h1 { margin: 0; font-size: clamp(32px, 4vw, 44px); font-weight: 800; letter-spacing: -0.03em; line-height: 1.02; color: var(--tx); }
   .count-pill { font-size: 15px; font-weight: 600; color: var(--mu); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
-  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
-  .search-box { position: relative; display: flex; align-items: center; width: min(320px, 100%); }
+  .toolbar { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; margin-left: auto; max-width: 100%; }
+  .search-box { position: relative; display: flex; align-items: center; flex: 1 1 220px; min-width: 140px; max-width: 320px; }
   .search-icon { position: absolute; left: 14px; display: grid; color: var(--mu); pointer-events: none; }
   .search-box input { width: 100%; height: 44px; padding: 0 40px 0 42px; border: 1px solid transparent; border-radius: var(--r-sm); background: var(--pn); color: var(--tx); font-size: 14px; transition: background-color var(--t-fast) ease, border-color var(--t-fast) ease; }
   .search-box input:hover { background: var(--pn-2); }
@@ -665,10 +905,15 @@
   .clear-btn { position: absolute; right: 6px; width: 32px; height: 32px; border: 0; border-radius: 10px; background: none; color: var(--mu); font-size: 18px; }
   .clear-btn:hover { background: var(--pn-2); color: var(--tx); }
 
-  .control-select select { height: 44px; min-height: 44px; width: auto; min-width: 170px; border: 0; border-radius: var(--r-sm); background-color: var(--pn); color: var(--tx); font-size: 14px; font-weight: 600; box-shadow: none; }
+  .control-select { flex: 0 1 auto; min-width: 0; }
+  .control-select select { height: 44px; min-height: 44px; width: auto; max-width: 100%; min-width: 130px; border: 0; border-radius: var(--r-sm); background-color: var(--pn); color: var(--tx); font-size: 14px; font-weight: 600; box-shadow: none; }
   .control-select select:hover { background-color: var(--pn-2); }
 
-  .filter-toggle-btn { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border: 0; border-radius: var(--r-pill); background: var(--pn); color: var(--tx); font-size: 14px; font-weight: 700; }
+  .filter-toggle-btn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border: 0; border-radius: var(--r-pill); background: var(--pn); color: var(--tx); font-size: 14px; font-weight: 700; white-space: nowrap; }
+  @media (max-width: 520px) {
+    .toolbar { flex-wrap: wrap; }
+    .search-box { flex: 1 1 100%; max-width: none; }
+  }
   .filter-toggle-btn:hover { background: var(--pn-2); }
   .filter-toggle-btn.active { background: var(--ac-soft); color: var(--ac); }
   .filter-count-badge { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--ac); color: var(--on-ac); font-size: 11px; font-weight: 800; }
@@ -756,6 +1001,10 @@
   .dialog-header h2 { margin: 0; font-size: 20px; font-weight: 800; color: var(--tx); }
   .dialog-mode-hint { margin: 0; font-size: 14px; color: var(--mu); padding: 10px 14px; border-radius: var(--r-sm); background: var(--pn); }
   .dialog-mode-hint.auto { color: var(--ok); background: var(--ok-soft, rgba(34, 197, 94, 0.1)); }
+  .dialog-error { margin: 0; font-size: 13px; color: var(--err); padding: 10px 14px; border-radius: var(--r-sm); background: var(--err-soft, rgba(239, 68, 68, 0.12)); }
+  .dialog-summary-line { margin: 0; font-size: 13px; color: var(--mu); padding: 8px 12px; border-radius: var(--r-sm); background: var(--pn); }
+  .dialog-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--mu); }
+  .dialog-field select { height: 42px; padding: 0 12px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--bg-3); color: var(--tx); font: inherit; }
   .dialog-fieldset { border: 1px solid var(--line); border-radius: var(--r-sm); padding: 14px; margin: 0; display: flex; flex-direction: column; gap: 10px; }
   .dialog-fieldset legend { font-size: 13px; font-weight: 700; color: var(--tx); padding: 0 6px; }
   .dialog-radio { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--tx); cursor: pointer; }
@@ -766,4 +1015,18 @@
   .cancel-btn:hover { background: var(--pn); }
   .submit-btn { height: 40px; padding: 0 18px; border: 0; border-radius: var(--r-sm); background: var(--ac); color: var(--on-ac); font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
   .submit-btn:hover { opacity: 0.9; }
+  .library-cards-bar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+  .library-switch-card { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 14px 4px 5px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-2); color: var(--tx); font-size: 14px; font-weight: 700; cursor: pointer; transition: border-color var(--t-fast) ease, background-color var(--t-fast) ease; }
+  .library-switch-card:hover { background: var(--bg-3); border-color: var(--line-2); }
+  .library-switch-card.active { border-color: var(--ac); background: color-mix(in srgb, var(--ac) 14%, var(--bg-2)); }
+  .lib-card-thumb { position: relative; overflow: hidden; display: grid; place-items: center; width: 52px; height: 32px; border-radius: 6px; background: linear-gradient(135deg, #1c1218 0%, #9a3412 100%); color: #fff; flex: none; }
+  .lib-card-thumb[data-kind='series'] { background: linear-gradient(135deg, #0c1426 0%, #1d4ed8 100%); }
+  .lib-card-thumb[data-kind='anime'] { background: linear-gradient(135deg, #1a0f2e 0%, #7e22ce 100%); }
+  .lib-card-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .lib-card-collage { display: grid; grid-template-columns: repeat(4, 1fr); width: 100%; height: 100%; gap: 1px; }
+  .lib-card-collage[data-count='1'] { grid-template-columns: 1fr; }
+  .lib-card-collage[data-count='2'] { grid-template-columns: repeat(2, 1fr); }
+  .lib-card-collage[data-count='3'] { grid-template-columns: repeat(3, 1fr); }
+  .lib-card-collage img { width: 100%; height: 100%; object-fit: cover; }
+  .lib-card-name { white-space: nowrap; }
 </style>

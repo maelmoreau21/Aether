@@ -8,6 +8,7 @@
   import { t } from '../i18n';
   import { adminNavigation, adminDestinationLabel, adminEntryFor, normalizeAdminSearch, searchAdmin, type AdminSearchResult } from './navigation';
   import { extensionPins, extensionPinNames, hasOwnPage } from './extension-pins';
+  import { ensurePreferences } from '../preferences';
   import { features, loadFeatures } from '../applications/api';
 
   let { title, currentHash, administrator, onnavigate, children }: {
@@ -73,7 +74,10 @@
   }
   onMount(() => {
     try { collapsed = localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1'; } catch {}
-    if (administrator) void loadFeatures().catch(() => {});
+    if (administrator) {
+      void loadFeatures().catch(() => {});
+      void ensurePreferences().catch(() => {});
+    }
     const media = matchMedia('(min-width: 1100px)');
     const resize = () => {
       const wasNavigating = menuOpen || Boolean(sidebar?.contains(document.activeElement));
@@ -95,8 +99,18 @@
 </script>
 
 {#snippet navigation(place: 'side' | 'menu')}
-  {#if place === 'side'}
-    <div class="sidebar-collapse-row">
+  <div class="sidebar-top" class:only-toggle={place === 'side' && collapsed}>
+    {#if place !== 'side' || !collapsed}
+      <div class="settings-search" role="search">
+        <label class="h-sr" for={`admin-settings-search-${place}`}>{$t('admin_search_label')}</label>
+        <div class="search-field">
+          <Icon name="search" size={18} />
+          <input id={`admin-settings-search-${place}`} type="search" placeholder={$t('admin_search_placeholder')} autocomplete="off" spellcheck="false" bind:value={query} onkeydown={searchKeydown} aria-controls={searching ? `admin-settings-results-${place}` : undefined} />
+        </div>
+        <p class="h-sr" aria-live="polite">{searching ? (results.length ? $t('settings_found', { count: results.length }) : $t('no_matching_setting')) : ''}</p>
+      </div>
+    {/if}
+    {#if place === 'side'}
       <button
         type="button"
         class="sidebar-collapse-btn"
@@ -106,20 +120,9 @@
         title={collapsed ? $t('expand_the_menu') : $t('collapse_the_menu')}
       >
         <Icon name={collapsed ? 'chevron-right' : 'chevron-left'} size={16} />
-        {#if !collapsed}<span>{$t('collapse')}</span>{/if}
       </button>
-    </div>
-  {/if}
-  {#if place !== 'side' || !collapsed}
-    <div class="settings-search" role="search">
-      <label class="h-sr" for={`admin-settings-search-${place}`}>{$t('admin_search_label')}</label>
-      <div class="search-field">
-        <Icon name="search" size={18} />
-        <input id={`admin-settings-search-${place}`} type="search" placeholder={$t('admin_search_placeholder')} autocomplete="off" spellcheck="false" bind:value={query} onkeydown={searchKeydown} aria-controls={searching ? `admin-settings-results-${place}` : undefined} />
-      </div>
-      <p class="h-sr" aria-live="polite">{searching ? (results.length ? $t('settings_found', { count: results.length }) : $t('no_matching_setting')) : ''}</p>
-    </div>
-  {/if}
+    {/if}
+  </div>
   {#if searching && (place !== 'side' || !collapsed)}
     <nav class="sidebar-sections search-results" id={`admin-settings-results-${place}`} aria-label={$t('settings_search_results')}>
       {#if results.length}
@@ -218,13 +221,14 @@
   .admin-header { position: sticky; top: 0; z-index: 100; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 72px; padding: 10px var(--gutter); border-bottom: 1px solid var(--line); background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
   .header-left, .header-right { display: flex; align-items: center; gap: 16px; min-width: 0; }
   .header-right { flex: none; gap: 8px; }
-  .admin-brand { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.03em; color: var(--tx); }
+  .admin-brand { display: flex; align-items: center; gap: 10px; min-width: 28px; font-size: 20px; font-weight: 800; letter-spacing: -0.03em; color: var(--tx); }
   .admin-brand svg { flex: none; }
   .admin-brand span { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .header-context { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: var(--r-xs); background: var(--pn-2); font-size: 12px; font-weight: 700; color: var(--tx); }
   .back-link { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; border-radius: var(--r-sm); font-size: 14px; font-weight: 600; color: var(--mu); transition: background-color var(--t-fast) ease, color var(--t-fast) ease; }
   .back-link:hover { color: var(--tx); background: var(--pn); }
-  .mobile-menu-toggle { display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; height: 44px; border: 0; border-radius: var(--r-sm); background: var(--pn-2); color: var(--tx); font-size: 14px; font-weight: 700; max-width: 52vw; }
+  .mobile-menu-toggle { display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; height: 44px; border: 0; border-radius: var(--r-sm); background: var(--pn-2); color: var(--tx); font-size: 14px; font-weight: 700; max-width: 52vw; min-width: 0; }
+  .mobile-menu-toggle :global(svg) { flex: none; }
   .mobile-menu-toggle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .admin-dashboard-container { width: 100%; max-width: none; box-sizing: border-box; margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; padding: 24px var(--gutter) 64px; transition: grid-template-columns var(--t-fast) ease; }
   .with-sidebar { grid-template-columns: 260px minmax(0, 1fr); }
@@ -240,12 +244,11 @@
   .section-tabs a[aria-current='page'] { color: var(--tx); border-bottom-color: var(--ac); }
   .desktop-sidebar { position: sticky; top: 96px; align-self: start; max-height: calc(100dvh - 112px); overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none; }
   .desktop-sidebar::-webkit-scrollbar { display: none; }
-  .sidebar-collapse-row { display: flex; justify-content: flex-end; margin-bottom: 12px; }
-  .desktop-sidebar.collapsed .sidebar-collapse-row { justify-content: center; }
-  .sidebar-collapse-btn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--pn); color: var(--mu); font-size: 12px; font-weight: 600; cursor: pointer; transition: background-color var(--t-fast) ease, color var(--t-fast) ease, border-color var(--t-fast) ease; }
+  .sidebar-top { display: flex; align-items: center; gap: 8px; margin-bottom: 20px; }
+  .sidebar-top.only-toggle { justify-content: center; margin-bottom: 12px; }
+  .sidebar-collapse-btn { display: grid; place-items: center; flex: none; width: 42px; height: 42px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--pn); color: var(--mu); cursor: pointer; transition: background-color var(--t-fast) ease, color var(--t-fast) ease, border-color var(--t-fast) ease; }
   .sidebar-collapse-btn:hover { background: var(--pn-2); color: var(--tx); border-color: var(--line-2); }
   .sidebar-collapse-btn:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
-  .desktop-sidebar.collapsed .sidebar-collapse-btn { width: 42px; height: 38px; padding: 0; justify-content: center; }
   .desktop-sidebar.collapsed .sidebar-sections { gap: 8px; }
   .desktop-sidebar.collapsed .group-label { display: none; }
   .desktop-sidebar.collapsed .sidebar-nav-item { justify-content: center; padding: 0; width: 42px; margin-inline: auto; }
@@ -258,7 +261,7 @@
   .sidebar-nav-item span { min-width: 0; overflow-wrap: anywhere; }
   .sidebar-nav-item:hover { color: var(--tx); background: var(--pn); }
   .sidebar-nav-item.active { background: var(--pn-2); color: var(--tx); }
-  .settings-search { flex: none; margin-bottom: 20px; }
+  .settings-search { flex: 1; min-width: 0; }
   .search-field { display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 12px; border-radius: var(--r-sm); background: var(--pn); color: var(--mu); transition: background-color var(--t-fast) ease; }
   .search-field:hover { background: var(--pn-2); }
   .search-field:focus-within { outline: 2px solid var(--ac); outline-offset: 2px; background: var(--pn); }
@@ -277,6 +280,7 @@
   .admin-nav-dialog::backdrop { background: rgb(6 8 14 / 0.55); backdrop-filter: blur(4px); }
   .drawer-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px; border-bottom: 1px solid var(--line); flex: none; font-size: 18px; }
   .drawer-heading button { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 14px; background: var(--pn); color: inherit; }
+  .admin-nav-dialog .sidebar-nav-item { min-height: 44px; }
   .admin-nav-dialog .sidebar-sections { padding: 20px 12px calc(24px + env(safe-area-inset-bottom, 0px)); overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
   .skip-admin { position: fixed; top: -100px; left: 16px; z-index: 120; padding: 12px 16px; background: var(--btn); color: var(--btn-tx); border-radius: var(--r-sm); font-weight: 700; }
   .skip-admin:focus { top: 12px; }
@@ -285,7 +289,7 @@
   .admin-content-area :global(:where(input, select, button)) { max-width: 100%; }
   @media (min-width: 1100px) { .mobile-menu-toggle { display: none; } }
   @media (max-width: 1099px) { .header-context { display: none; } .admin-header { min-height: 64px; } }
-  @media (max-width: 640px) { .admin-header { gap: 8px; padding: 8px 16px; } .header-left { gap: 8px; } .admin-brand span, .back-link span { display: none; } .back-link { justify-content: center; width: 44px; padding: 0; } .admin-dashboard-container { padding: 16px 16px 48px; } .search-field input { font-size: 16px; } }
+  @media (max-width: 640px) { .admin-header { gap: 8px; padding: 8px 16px; } .header-left { gap: 8px; } .admin-brand span, .back-link span { display: none; } .back-link { justify-content: center; width: 44px; height: 44px; padding: 0; } .header-left { flex: 1 1 auto; } .admin-brand { flex: none; } .section-tabs { gap: 20px; } .admin-dashboard-container { padding: 16px 16px 48px; } .search-field input { font-size: 16px; } }
 
   /* La CSP interdit les attributs style : couleurs du dégradé du logo ici. */
   .logo-stop-a { stop-color: var(--logo-a); }

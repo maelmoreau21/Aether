@@ -30,7 +30,11 @@ fn fail(status: StatusCode, code: &str) -> Error {
 fn db(_: sqlx::Error) -> Error {
     fail(StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
 }
-async fn throttle(state: &AuthState, key: String) -> Result<(), Error> {
+/// Pairing starts per client address (an IPv6 /64) and minute.
+const START_PER_MINUTE: i64 = 3;
+/// Codes pending at once, all clients together (rows of a few hundred bytes).
+const PENDING_CODES: i64 = 2048;
+async fn throttle(state: &AuthState, key: String, limit: i64) -> Result<(), Error> {
     let allowed: Option<i64> = crate::database::query_scalar(
         "INSERT INTO login_throttle(throttle_key,window_started,attempts) VALUES(?,unixepoch(),1) \
             ON CONFLICT(throttle_key) DO UPDATE \
@@ -38,10 +42,11 @@ async fn throttle(state: &AuthState, key: String) -> Result<(), Error> {
             THEN unixepoch() ELSE login_throttle.window_started END, attempts=CASE \
             WHEN login_throttle.window_started<=unixepoch()-60 THEN 1 \
             ELSE login_throttle.attempts+1 END \
-            WHERE login_throttle.window_started<=unixepoch()-60 OR login_throttle.attempts<10 \
+            WHERE login_throttle.window_started<=unixepoch()-60 OR login_throttle.attempts<? \
             RETURNING attempts",
     )
     .bind(key)
+    .bind(limit)
     .fetch_optional(&state.store.pool)
     .await
     .map_err(db)?;
@@ -57,9 +62,12 @@ async fn start(
     state
         .check_origin_or_native(&headers)
         .map_err(|s| fail(s, "forbidden"))?;
+    // A code lives five minutes: a few starts a minute cover a person retrying,
+    // and one address cannot hold much of the shared pool of pending codes.
     throttle(
         &state,
         format!("device:start:{}", extract_client_key(&headers)),
+        START_PER_MINUTE,
     )
     .await?;
     crate::database::query("DELETE FROM device_connections WHERE expires_at<=unixepoch()")
@@ -68,8 +76,8 @@ async fn start(
         .map_err(db)?;
     let secret = random_token();
     let code = random_token()[..8].to_ascii_uppercase();
-    let created = crate::database::query("INSERT INTO device_connections(code_hash,requester_hash,device_label,expires_at) SELECT ?,?,?,unixepoch()+300 WHERE (SELECT COUNT(*) FROM device_connections)<256")
-        .bind(hash(&code)).bind(hash(&secret)).bind(device_label(&headers)).execute(&state.store.pool).await.map_err(db)?;
+    let created = crate::database::query("INSERT INTO device_connections(code_hash,requester_hash,device_label,expires_at) SELECT ?,?,?,unixepoch()+300 WHERE (SELECT COUNT(*) FROM device_connections)<?")
+        .bind(hash(&code)).bind(hash(&secret)).bind(device_label(&headers)).bind(PENDING_CODES).execute(&state.store.pool).await.map_err(db)?;
     if created.rows_affected() != 1 {
         return Err(fail(StatusCode::TOO_MANY_REQUESTS, "try_later"));
     }
@@ -106,7 +114,7 @@ async fn actor(state: &AuthState, headers: &HeaderMap) -> Result<super::Authenti
     state
         .require_csrf(headers, &actor)
         .map_err(|s| fail(s, "forbidden"))?;
-    throttle(state, format!("device:approve:{}", actor.token_hash)).await?;
+    throttle(state, format!("device:approve:{}", actor.token_hash), 10).await?;
     Ok(actor)
 }
 async fn inspect(
@@ -695,7 +703,8 @@ mod tests {
             .status(),
             StatusCode::TOO_MANY_REQUESTS
         );
-        for _ in 0..10 {
+        // The budget is per client address and survives a restart.
+        for _ in 0..START_PER_MINUTE {
             start(&state).await;
         }
         assert_eq!(

@@ -52,10 +52,10 @@ async fn fixture() -> Fixture {
             .await
             .unwrap();
         query("INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at,expires_at) VALUES(?,?,?,?,?)")
-            .bind(format!("{:x}",Sha256::digest(&raw))).bind(id).bind(now).bind(now).bind(now+3600).execute(store.pool()).await.unwrap();
+            .bind(hex::encode(Sha256::digest(&raw))).bind(id).bind(now).bind(now).bind(now+3600).execute(store.pool()).await.unwrap();
         sessions.push((
             format!("aether_session={raw}"),
-            format!("{:x}", Sha256::digest(format!("csrf:{raw}"))),
+            hex::encode(Sha256::digest(format!("csrf:{raw}"))),
         ));
     }
     // The fresh schema already seeds the 'local' media node.
@@ -113,7 +113,7 @@ fn signed_package(cap: &str) -> (Package, String) {
         },
         publisher_id: "test".into(),
         wasm: STANDARD.encode(&wasm),
-        sha256: format!("{:x}", Sha256::digest(&wasm)),
+        sha256: hex::encode(Sha256::digest(&wasm)),
         signature: String::new(),
     };
     package.signature = STANDARD.encode(key.sign(&package.signing_bytes().unwrap()).as_ref());

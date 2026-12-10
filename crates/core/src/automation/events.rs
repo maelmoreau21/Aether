@@ -130,7 +130,7 @@ pub async fn emit_snapshot(
         }
         for (asset, size, modified, available, root, probe) in rows {
             cursor = asset.clone();
-            let probe_digest = format!("{:x}", Sha256::digest(probe.as_bytes()));
+            let probe_digest = hex::encode(Sha256::digest(probe.as_bytes()));
             let fingerprint = hash(&(&asset, size, &modified, available, &root, probe_digest))?;
             let old: Option<(String, i64)> = query_as(
                 "SELECT fingerprint,revision FROM automation_observations WHERE asset_id=?",

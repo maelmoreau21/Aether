@@ -10,7 +10,10 @@
 //! * direct-streaming capability tokens are bound to a Node, an asset, an action and a live
 //!   session, and are refused when tampered, forged for another viewer or after logout;
 //! * a protocol-version mismatch is rejected and the Node recovers on its next valid call;
-//! * commands queued for a Node survive between and behind control polls.
+//! * commands queued for a Node survive between and behind control polls;
+//! * a durable outbox command is executed once and acknowledged, even when delivered twice;
+//! * a secret rotation over the channel is promoted by the Node's first use of the new key,
+//!   after which the old key is refused, without interrupting the Node's polling.
 //!
 //! The scenarios need the generated fixtures (`scripts/generate-fixtures.ps1`) and, for the
 //! non-equivalent copy, an `ffmpeg` binary; they say so and return early when it is missing.
@@ -106,6 +109,7 @@ async fn spawn_node_server(
     token: &str,
 ) -> (
     String,
+    NodeServerState,
     tokio::sync::oneshot::Sender<()>,
     tokio::sync::oneshot::Receiver<()>,
 ) {
@@ -137,16 +141,18 @@ async fn spawn_node_server(
             })
             .await
             .expect("node state");
+            let handle = state.clone();
             tokio::spawn(async move {
                 let _ = axum::serve(listener, node_router(state)).await;
             });
-            let _ = ready_tx.send(public_url);
+            let _ = ready_tx.send((public_url, handle));
             let _ = stop_rx.await;
         });
         drop(runtime);
         let _ = stopped_tx.send(());
     });
-    (ready_rx.await.expect("node started"), stop_tx, stopped_rx)
+    let (url, state) = ready_rx.await.expect("node started");
+    (url, state, stop_tx, stopped_rx)
 }
 
 fn fixture(name: &str) -> PathBuf {
@@ -174,12 +180,15 @@ struct Cluster {
     core_origin: String,
     store: IdentityStore,
     admin_cookie: String,
+    admin_csrf: String,
     alice_cookie: String,
     alice_hash: String,
     bob_cookie: String,
     bob_hash: String,
     node1: NodeHandle,
     node2: NodeHandle,
+    /// Node 1's runtime state (identity, inventory, channel epoch fence).
+    node1_state: NodeServerState,
     lib1: String,
     lib2: String,
     /// Playback asset hosted by Node 1 / Node 2.
@@ -266,8 +275,8 @@ impl Cluster {
             let _ = axum::serve(listener, app).await;
         });
 
-        let (u1, s1, w1) = spawn_node_server("Node A", r1.clone(), d1, "pair-a").await;
-        let (u2, s2, w2) = spawn_node_server("Node B", r2.clone(), d2, "pair-b").await;
+        let (u1, node1_state, s1, w1) = spawn_node_server("Node A", r1.clone(), d1, "pair-a").await;
+        let (u2, _, s2, w2) = spawn_node_server("Node B", r2.clone(), d2, "pair-b").await;
 
         let (st, headers, body) = http_request(
             &core_origin,
@@ -354,7 +363,12 @@ impl Cluster {
                 serde_json::to_vec(&json!({
                     "name": format!("Films {idx}"), "kind": "films", "nodeId": node_id,
                     "root": root, "enabled": true,
-                    "userIds": [if idx == 0 { "user-alice" } else { "user-bob" }]
+                    "userIds": [if idx == 0 { "user-alice" } else { "user-bob" }],
+                    "options": {
+                        "trickplayDuringScan": false,
+                        "chapterImagesDuringScan": false,
+                        "realtimeMonitoring": false
+                    }
                 }))
                 .unwrap(),
             )
@@ -451,6 +465,7 @@ impl Cluster {
             core_origin,
             store,
             admin_cookie,
+            admin_csrf: csrf,
             alice_cookie: users[0].0.clone(),
             alice_hash: users[0].1.clone(),
             bob_cookie: users[1].0.clone(),
@@ -469,6 +484,7 @@ impl Cluster {
                 stop: Some(s2),
                 stopped: Some(w2),
             },
+            node1_state,
             lib1: libs[0].clone(),
             lib2: libs[1].clone(),
             asset1,
@@ -523,14 +539,28 @@ impl Cluster {
         protocol: &str,
     ) -> (StatusCode, Bytes) {
         let (secret, key_id) = self.node_secret(&node.id).await;
+        self.signed_node_post_with(node, path, body, protocol, &key_id, &secret)
+            .await
+    }
+
+    /// Like [`Self::signed_node_post`], signed with an explicit key.
+    async fn signed_node_post_with(
+        &self,
+        node: &NodeHandle,
+        path: &str,
+        body: Vec<u8>,
+        protocol: &str,
+        key_id: &str,
+        secret: &str,
+    ) -> (StatusCode, Bytes) {
         let (now, nonce, sha) = (unix_now(), random_nonce_hex(), sha256_hex(&body));
         let signature = sign_internal_request(
-            &secret,
+            secret,
             "node-to-core",
             "POST",
             path,
             &node.id,
-            &key_id,
+            key_id,
             now,
             &nonce,
             &sha,
@@ -542,7 +572,7 @@ impl Cluster {
             &[
                 (HDR_PROTOCOL, protocol),
                 (HDR_NODE_ID, &node.id),
-                (HDR_KEY_ID, &key_id),
+                (HDR_KEY_ID, key_id),
                 (HDR_TIMESTAMP, &now.to_string()),
                 (HDR_NONCE, &nonce),
                 (HDR_BODY_SHA256, &sha),
@@ -568,6 +598,8 @@ impl Cluster {
             resource_pressure: None,
             indexed_assets: 1,
             timestamp: unix_now(),
+            command_acks: false,
+            acked_command_ids: Vec::new(),
         })
         .unwrap()
     }
@@ -958,6 +990,157 @@ async fn commands_queued_behind_a_poll_or_between_polls_are_delivered_in_order()
         "{:?}",
         started.elapsed()
     );
+    c.node1.kill().await;
+    c.node2.kill().await;
+}
+
+/// Multi-Core fencing with a real Node running its real channel worker: every delivered command
+/// carries the channel ownership epoch, the Node keeps the highest one, and a command stamped
+/// with a lower epoch (a former owner that missed the takeover) is never executed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_real_node_never_executes_a_command_of_a_former_channel_owner() {
+    let Some(mp4) = identical_copy() else { return };
+    let mut c = Cluster::start_with(&mp4, &mp4, 0, false).await;
+    let worker = media_node::server::start_channel_worker(c.node1_state.clone());
+    let node = c.node1.id.clone();
+    let allowed_root = c.node1_state.config.allowed_roots[0]
+        .to_string_lossy()
+        .to_string();
+    let sync = |library: &str| {
+        command(
+            &format!("sync-{library}"),
+            "sync_inventory",
+            json!({"payload": {"libraryId": library, "rootSnapshot": &allowed_root, "assets": [], "images": []}}),
+        )
+    };
+    let applied = |library: &'static str| {
+        let state = c.node1_state.clone();
+        async move {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                while !state
+                    .inventory
+                    .read()
+                    .unwrap()
+                    .libraries
+                    .contains_key(library)
+                {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{library} was not applied"));
+        }
+    };
+    // The channel of this Core under `epoch`, once the Node's poll acquired it.
+    let channel_at = |epoch: Option<i64>| {
+        let node = node.clone();
+        async move {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                loop {
+                    if let Some(channel) = ACTIVE_CHANNELS.read().await.get(&node).cloned()
+                        && channel.epoch() != 0
+                        && epoch.is_none_or(|e| channel.epoch() == e)
+                    {
+                        break channel;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("the Node polls its channel")
+        }
+    };
+    let set_epoch = |epoch: i64| {
+        let (pool, node) = (c.store.pool().clone(), node.clone());
+        async move {
+            query("UPDATE node_channel_owner SET epoch=? WHERE node_id=?")
+                .bind(epoch)
+                .bind(&node)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    let wake = |id: &str| command(id, "cancel_scan", json!({"payload": {"scanId": "none"}}));
+
+    // The current owner's commands are executed and raise the Node's mark to its epoch.
+    let channel = channel_at(None).await;
+    let current = channel.epoch();
+    let owner: (String, i64) = aether_core::database::query_as(
+        "SELECT core_id, epoch FROM node_channel_owner WHERE node_id=?",
+    )
+    .bind(&node)
+    .fetch_one(c.store.pool())
+    .await
+    .unwrap();
+    assert_eq!(owner, (c.store.instance_id().to_owned(), current));
+    channel.try_send(sync("fence-current")).unwrap();
+    applied("fence-current").await;
+    assert_eq!(c.node1_state.channel_epoch.highest().await, current);
+
+    // A former owner speaks with an older epoch (simulated: this Core's row is set back).
+    set_epoch(current - 1).await;
+    channel.try_send(wake("wake-1")).unwrap();
+    let stale = channel_at(Some(current - 1)).await;
+    stale.try_send(sync("fence-stale")).unwrap();
+    // Wait until it was handed to the Node: the epoch did not change meanwhile, so the poll that
+    // took it stamped it with the older epoch (nothing was dropped on the Core side).
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while stale.queued() > 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the stale command is delivered");
+
+    // The legitimate owner speaks again: its command runs, and it was handled after the stale
+    // one on the Node's single command loop, so the stale one was refused, not merely late.
+    set_epoch(current + 1).await;
+    stale.try_send(wake("wake-2")).unwrap();
+    let newer = channel_at(Some(current + 1)).await;
+    newer.try_send(sync("fence-after")).unwrap();
+    applied("fence-after").await;
+    assert!(
+        !c.node1_state
+            .inventory
+            .read()
+            .unwrap()
+            .libraries
+            .contains_key("fence-stale"),
+        "a command of an older epoch was executed"
+    );
+    assert_eq!(c.node1_state.channel_epoch.highest().await, current + 1);
+
+    // The administrator sees who owns the channel.
+    let (status, _, body) = http_request(
+        &c.core_origin,
+        Method::GET,
+        "/api/v1/admin/nodes",
+        &[("cookie", &c.admin_cookie)],
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let nodes = serde_json::from_slice::<Value>(&body).unwrap()["nodes"].clone();
+    let listed = nodes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == node.as_str())
+        .unwrap();
+    assert_eq!(listed["channelOwner"], c.store.instance_id());
+    assert_eq!(listed["channelEpoch"], current + 1);
+    assert!(
+        nodes
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n["id"] != node.as_str())
+            .all(|n| n.get("channelEpoch").is_none()),
+        "{nodes}"
+    );
+
+    worker.abort();
     c.node1.kill().await;
     c.node2.kill().await;
 }
@@ -1380,6 +1563,349 @@ async fn direct_streaming_bypasses_the_core_and_the_relay_costs_are_measured() {
             "build": "debug, loopback, Core and Nodes in one process"
         })
     );
+    c.node1.kill().await;
+    c.node2.kill().await;
+}
+
+/// Durable outbox (multi-Core step 4) with a real Node running its real channel worker: a command
+/// written while the Node's poll is parked on this Core is delivered at once (in-process wake, no
+/// database probe on SQLite), executed once and acknowledged by the Node's next poll. Delivered
+/// again (an acknowledgement lost, a redelivery after a takeover), it is acknowledged again but
+/// never executed a second time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_real_node_executes_an_outbox_command_once_and_acknowledges_it() {
+    let Some(mp4) = identical_copy() else { return };
+    let mut c = Cluster::start_with(&mp4, &mp4, 0, false).await;
+    let worker = media_node::server::start_channel_worker(c.node1_state.clone());
+    let node = c.node1.id.clone();
+    let allowed_root = c.node1_state.config.allowed_roots[0]
+        .to_string_lossy()
+        .to_string();
+    let sync = |library: &str| {
+        command(
+            &format!("sync-{library}"),
+            "sync_inventory",
+            json!({"payload": {"libraryId": library, "rootSnapshot": &allowed_root, "assets": [], "images": []}}),
+        )
+    };
+    let has_library = |library: &str| {
+        c.node1_state
+            .inventory
+            .read()
+            .unwrap()
+            .libraries
+            .contains_key(library)
+    };
+    let row = |id: String| {
+        let pool = c.store.pool().clone();
+        async move {
+            aether_core::database::query_as::<_, (String, i64, Option<i64>)>(
+                "SELECT state, attempts, epoch FROM node_commands WHERE id=?",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let acked = |id: String| {
+        let row = &row;
+        async move {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                loop {
+                    let current = row(id.clone()).await;
+                    if current.0 == "acked" {
+                        break current;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{id} was not acknowledged"))
+        }
+    };
+
+    // The Node's poll is parked on this Core (it acquired the channel).
+    let channel = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Some(channel) = ACTIVE_CHANNELS.read().await.get(&node).cloned()
+                && channel.epoch() != 0
+                && !channel.is_closed()
+            {
+                break channel;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the Node polls its channel");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let started = std::time::Instant::now();
+    let id = aether_core::nodes::outbox::enqueue(&c.store, &node, sync("outbox-lib"))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while !has_library("outbox-lib") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the outbox command is executed");
+    // Far below the 25 s long poll: the parked poll was woken in-process.
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    let (_, attempts, epoch) = acked(id.clone()).await;
+    assert_eq!(attempts, 1);
+    assert_eq!(epoch, Some(channel.epoch()));
+
+    // The acknowledgement is lost and the command delivered again: the Node must not apply it
+    // twice. Its effect is undone on the Node so that a second execution would show.
+    c.node1_state
+        .inventory
+        .write()
+        .unwrap()
+        .libraries
+        .remove("outbox-lib");
+    let payload = json!({"libraryId": "outbox-lib", "rootSnapshot": &allowed_root, "assets": [], "images": []});
+    query("UPDATE node_commands SET state='queued', payload_json=? WHERE id=?")
+        .bind(payload.to_string())
+        .bind(&id)
+        .execute(c.store.pool())
+        .await
+        .unwrap();
+    // A newer command wakes the poll; the requeued one is older and handed over first.
+    let wake = aether_core::nodes::outbox::enqueue(&c.store, &node, sync("outbox-wake"))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while !has_library("outbox-wake") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the newer command is executed");
+    let (_, attempts, _) = acked(id.clone()).await;
+    assert_eq!(attempts, 2, "delivered a second time");
+    acked(wake).await;
+    assert!(
+        !has_library("outbox-lib"),
+        "a redelivered command was executed twice"
+    );
+
+    worker.abort();
+    c.node1.kill().await;
+    c.node2.kill().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_rotation_over_the_channel_is_promoted_by_the_nodes_first_use_of_the_new_key() {
+    let Some(mp4) = identical_copy() else { return };
+    let mut c = Cluster::start_with(&mp4, &mp4, 0, false).await;
+    let worker = media_node::server::start_channel_worker(c.node1_state.clone());
+    let node = c.node1.id.clone();
+    let node_key = || {
+        let identity = c.node1_state.identity.read().unwrap();
+        (
+            identity.key_id.clone(),
+            identity.shared_secret.clone().unwrap_or_default(),
+        )
+    };
+    let stored = || {
+        let pool = c.store.pool().clone();
+        let node = node.clone();
+        async move {
+            aether_core::database::query_as::<_, (String, Option<String>)>(
+                "SELECT key_id, pending_key_id FROM media_nodes WHERE id=?",
+            )
+            .bind(node)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Some(channel) = ACTIVE_CHANNELS.read().await.get(&node).cloned()
+                && channel.epoch() != 0
+                && !channel.is_closed()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the Node polls its channel");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (old_key, old_secret) = node_key();
+    assert_eq!(stored().await, (old_key.clone(), None));
+
+    let (status, _, body) = http_request(
+        &c.core_origin,
+        Method::POST,
+        &format!("/api/v1/admin/nodes/{node}/rotate-secret"),
+        &[
+            ("origin", c.core_origin.as_str()),
+            ("cookie", c.admin_cookie.as_str()),
+            ("x-csrf-token", c.admin_csrf.as_str()),
+        ],
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let view: Value = serde_json::from_slice(&body).unwrap();
+    // Answered before the Node used the new key: it is still pending, never exposed.
+    if view["keyId"] == old_key.as_str() {
+        assert_eq!(view["pendingRotation"], true, "{view}");
+    }
+    assert!(view.get("pendingKeyId").is_none() && view.get("sharedSecret").is_none());
+
+    // The Node applies the command; its next poll, signed with the new key, promotes it.
+    let (new_key, new_secret) = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let current = node_key();
+            if current.0 != old_key && stored().await == (current.0.clone(), None) {
+                break current;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the new key is applied by the Node and promoted by the Core");
+    assert_ne!(new_secret, old_secret);
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let state: String = query_scalar(
+                "SELECT state FROM node_commands WHERE node_id=? AND command_type='rotate_secret'",
+            )
+            .bind(&node)
+            .fetch_one(c.store.pool())
+            .await
+            .unwrap();
+            if state == "acked" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the rotation is acknowledged");
+
+    // The old key is refused from now on; the new one is accepted.
+    let heartbeat = "/internal/v1/core/heartbeat";
+    let (status, body) = c
+        .signed_node_post_with(
+            &c.node1,
+            heartbeat,
+            c.heartbeat(&c.node1),
+            PROTOCOL_VERSION,
+            &old_key,
+            &old_secret,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(String::from_utf8_lossy(&body).contains("invalid_key_id"));
+    let (status, _) = c
+        .signed_node_post_with(
+            &c.node1,
+            heartbeat,
+            c.heartbeat(&c.node1),
+            PROTOCOL_VERSION,
+            &new_key,
+            &new_secret,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // The Node kept polling with the new key: a later command still reaches it.
+    let allowed_root = c.node1_state.config.allowed_roots[0]
+        .to_string_lossy()
+        .to_string();
+    let sync = command(
+        "sync-after-rotation",
+        "sync_inventory",
+        json!({"payload": {"libraryId": "after-rotation", "rootSnapshot": allowed_root, "assets": [], "images": []}}),
+    );
+    aether_core::nodes::outbox::enqueue(&c.store, &node, sync)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if c.node1_state
+                .inventory
+                .read()
+                .unwrap()
+                .libraries
+                .contains_key("after-rotation")
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the channel keeps working after the rotation");
+
+    worker.abort();
+    c.node1.kill().await;
+    c.node2.kill().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_direct_rotation_is_confirmed_by_the_node_and_current_at_once() {
+    let Some(mp4) = identical_copy() else { return };
+    let mut c = Cluster::start_with(&mp4, &mp4, 0, false).await;
+    // No channel worker: the Node is reachable only through its `baseUrl` (synchronous path).
+    let node = c.node1.id.clone();
+    let (old_secret, old_key) = c.node_secret(&node).await;
+    let (status, _, body) = http_request(
+        &c.core_origin,
+        Method::POST,
+        &format!("/api/v1/admin/nodes/{node}/rotate-secret"),
+        &[
+            ("origin", c.core_origin.as_str()),
+            ("cookie", c.admin_cookie.as_str()),
+            ("x-csrf-token", c.admin_csrf.as_str()),
+        ],
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let view: Value = serde_json::from_slice(&body).unwrap();
+    assert!(view.get("pendingRotation").is_none(), "{view}");
+    let (new_secret, new_key) = c.node_secret(&node).await;
+    assert_ne!(new_key, old_key);
+    let pending: Option<String> = query_scalar("SELECT pending_key_id FROM media_nodes WHERE id=?")
+        .bind(&node)
+        .fetch_one(c.store.pool())
+        .await
+        .unwrap();
+    assert_eq!(pending, None);
+    {
+        let identity = c.node1_state.identity.read().unwrap();
+        assert_eq!(identity.key_id, new_key);
+        assert_eq!(identity.shared_secret.as_deref(), Some(new_secret.as_str()));
+    }
+    let heartbeat = "/internal/v1/core/heartbeat";
+    let (status, _) = c
+        .signed_node_post_with(
+            &c.node1,
+            heartbeat,
+            c.heartbeat(&c.node1),
+            PROTOCOL_VERSION,
+            &old_key,
+            &old_secret,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = c
+        .signed_node_post(&c.node1, heartbeat, c.heartbeat(&c.node1), PROTOCOL_VERSION)
+        .await;
+    assert_eq!(status, StatusCode::OK);
     c.node1.kill().await;
     c.node2.kill().await;
 }

@@ -294,7 +294,7 @@ pub async fn drain(store: &IdentityStore, now: i64, limit: i64) -> Result<u64, s
             let Some(priority) = priority else {
                 continue;
             };
-            c.priority = priority;
+            c.priority = crate::task_engine::pipeline::automation(&c.operation, priority);
             if kind == "scheduled" && marker_plugin {
                 continue;
             }
@@ -567,6 +567,9 @@ pub async fn persist_result(
                 now,
             )
             .await?;
+            // Once per task result, last catalogue write of this transaction: catalogue caches
+            // of every Core are keyed by this generation (PostgreSQL has no triggers).
+            crate::inventory::bump_shared_generation(tx).await?;
         }
     }
     Ok(true)

@@ -124,7 +124,7 @@ Chromecast.
 - `cargo test -p aether-core --test postgres -- --include-ignored` : émission,
   playlist maîtresse avec CORS pour une origine Chromecast, playlist média,
   refus sur un autre asset, survie au renouvellement et fin à la déconnexion,
-  sur SQLite et PostgreSQL 18.
+  sur SQLite et PostgreSQL 19.
 - Le test `reduced_rendition_segments_join_into_the_source_frames` encode une
   variante 720p d'une source 1920×800 à B-frames, segments servis dans le
   désordre : chaque image d'origine une fois à son instant, une image clé en

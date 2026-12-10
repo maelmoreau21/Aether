@@ -1,9 +1,23 @@
+<script module lang="ts">
+  /** Détermine synchronement l'état d'affichage (instantané si déjà connu/en cache). */
+  export function resolvePosterPresentation(
+    imageUrl: string,
+    loadedUrl: string,
+    instantUrl: string,
+    isCachedAtUrlChange: boolean
+  ): { loaded: boolean; instant: boolean } {
+    if (!imageUrl) return { loaded: false, instant: false };
+    const instant = isCachedAtUrlChange || instantUrl === imageUrl;
+    return { loaded: instant || loadedUrl === imageUrl, instant };
+  }
+</script>
+
 <script lang="ts">
   import { session } from '../auth/session';
   import { selectArtwork } from './artwork-selection';
   import { type Work, localizedTitle } from './api';
   import { locale, t } from '../i18n';
-  import { history } from './watch-state';
+  import { historyByWorkId } from './watch-state';
   import { isResumable } from '../player/progress';
   import { serverPresentation } from '../config/presentation';
   import Icon from '../ui/Icon.svelte';
@@ -13,19 +27,20 @@
   import { goto } from '$app/navigation';
   import { markWatched } from './watch-state';
   import { quickPlay, readFavorite, toggleFavorite } from './quick-play';
-  import MetadataEditorModal from './MetadataEditorModal.svelte';
 
   let failedUrls = $state<string[]>([]);
   let {
     work,
     href = '',
     showMetadata = true,
-    eager = false
+    eager = false,
+    priority = 'auto'
   }: {
     work: Work;
     href?: string;
     showMetadata?: boolean;
     eager?: boolean;
+    priority?: 'high' | 'auto' | 'low';
   } = $props();
 
   const displayTitle = $derived(localizedTitle(work, $locale));
@@ -35,23 +50,50 @@
   const wide = $derived($tvLayout && showMetadata && Boolean(landscapeUrl));
   const posterUrl = $derived(wide ? landscapeUrl : artwork.poster);
   const previewUrl = $derived(imagePreviewUrl(posterUrl, showMetadata ? 320 : 640));
-  const imageUrl = $derived([previewUrl, posterUrl ?? ''].find(url => url && !failedUrls.includes(url)) ?? '');
+  const hasCorePreview = $derived(
+    Boolean(
+      previewUrl &&
+        posterUrl &&
+        previewUrl !== posterUrl &&
+        (/^\/api\/v1\/assets\/[^/]+\/image/.test(posterUrl) || /^\/api\/v1\/works\/[^/]+\/images\/[^/]+/.test(posterUrl))
+    )
+  );
+  const imageUrl = $derived(
+    (hasCorePreview ? [previewUrl] : [previewUrl, posterUrl ?? '']).find(url => url && !failedUrls.includes(url)) ?? ''
+  );
+  let imgElement = $state<HTMLImageElement | null>(null);
   let loadedUrl = $state('');
+  let instantUrl = $state('');
+  // Calculé uniquement lorsque `imageUrl` change : affiche immédiatement sans attendre onload/$effect.
+  const cachedAtUrlChange = $derived(Boolean(imageUrl) && isImageLoaded(imageUrl));
+  const posterVisual = $derived(
+    resolvePosterPresentation(imageUrl, loadedUrl, instantUrl, cachedAtUrlChange)
+  );
 
   $effect(() => {
-    if (imageUrl && isImageLoaded(imageUrl)) {
-      loadedUrl = imageUrl;
+    const url = imageUrl;
+    if (!url) return;
+    if (isImageLoaded(url)) {
+      if (loadedUrl !== url) loadedUrl = url;
+      if (instantUrl !== url) instantUrl = url;
+      return;
+    }
+    if (imgElement && imgElement.complete && imgElement.naturalWidth > 0) {
+      instantUrl = url;
+      loadedUrl = url;
+      markImageLoaded(url);
     }
   });
 
   function checkLoaded(node: HTMLImageElement) {
     if (node.complete && node.naturalWidth > 0 && imageUrl) {
+      instantUrl = imageUrl;
       loadedUrl = imageUrl;
       markImageLoaded(imageUrl);
     }
   }
 
-  const watchProgress = $derived($history.find(item => item.workId === work.id));
+  const watchProgress = $derived($historyByWorkId.get(work.id));
   const isWatched = $derived(watchProgress?.watched ?? false);
   const progressRatio = $derived(
     watchProgress && isResumable(watchProgress, $serverPresentation) && watchProgress.duration > 0
@@ -137,22 +179,27 @@
       showPlaylists = false;
     }
   }
+  $effect(() => {
+    if (!menuOpen) return;
+    window.addEventListener('keydown', handleKeydown);
+    return () => window.removeEventListener('keydown', handleKeydown);
+  });
 </script>
-
-<svelte:window onkeydown={handleKeydown} />
 
 {#snippet posterContent()}
   <div class="poster">
     {#if imageUrl}
       <img
+        bind:this={imgElement}
         class="poster-image"
-        class:loaded={loadedUrl === imageUrl}
+        class:loaded={posterVisual.loaded}
+        class:is-instant={posterVisual.instant}
         src={imageUrl}
         alt=""
         width="400"
         height="600"
         loading={eager ? 'eager' : 'lazy'}
-        fetchpriority={eager ? 'high' : 'auto'}
+        fetchpriority={priority}
         decoding="async"
         use:checkLoaded
         use:fitArtwork
@@ -455,14 +502,16 @@
   </div>
 
   {#if metadataOpen && isAdmin}
-    <MetadataEditorModal
-      {work}
-      onclose={() => (metadataOpen = false)}
-      onsaved={() => {
-        metadataOpen = false;
-        window.dispatchEvent(new CustomEvent('media-artwork-updated', { detail: { id: work.id } }));
-      }}
-    />
+    {#await import('./MetadataEditorModal.svelte') then { default: MetadataEditorModal }}
+      <MetadataEditorModal
+        {work}
+        onclose={() => (metadataOpen = false)}
+        onsaved={() => {
+          metadataOpen = false;
+          window.dispatchEvent(new CustomEvent('media-artwork-updated', { detail: { id: work.id } }));
+        }}
+      />
+    {/await}
   {/if}
 {:else if href}
   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- URL resolved by caller. -->
@@ -509,6 +558,10 @@
 
   .poster img.loaded {
     opacity: 1;
+  }
+
+  .poster img.is-instant {
+    transition: none;
   }
 
   .card-shell {

@@ -370,6 +370,51 @@ pub struct AssetStats {
     pub orphaned: i64,
 }
 
+/// Which durable assets are embedded into a `.media-backup` archive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BackupAssetsMode {
+    /// Only database, runtime configuration and TLS certificates; no `/data/assets` blobs.
+    None,
+    /// Database, config, certs + user/gallery avatar images (`user_avatars`, `avatar_images`,
+    /// `extension_avatar_images`). Omits heavy catalogue artwork (posters, backdrops, actor photos).
+    Essential,
+    /// Complete backup including all `/data/assets` blobs (default for full backward compatibility).
+    #[default]
+    Full,
+}
+
+impl BackupAssetsMode {
+    pub fn parse_str(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "none" => Some(Self::None),
+            "essential" => Some(Self::Essential),
+            "full" => Some(Self::Full),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Essential => "essential",
+            Self::Full => "full",
+        }
+    }
+}
+
+/// Breakdown of committed `/data/assets` objects by backup scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupAssetBreakdown {
+    pub essential_objects: u64,
+    pub essential_bytes: u64,
+    pub catalogue_objects: u64,
+    pub catalogue_bytes: u64,
+    pub total_objects: u64,
+    pub total_bytes: u64,
+}
+
 /// Prevents the collector from deleting an asset while a processing step or response uses it.
 pub struct Lease {
     store: Arc<LeaseTable>,
@@ -377,6 +422,79 @@ pub struct Lease {
 }
 
 type LeaseTable = StdMutex<HashMap<String, usize>>;
+
+const META_CACHE_CAP: usize = 8192;
+
+#[derive(Default)]
+struct MetaCache {
+    entries: HashMap<String, (u64, AssetMeta)>,
+    order: std::collections::VecDeque<(String, u64)>,
+    seq: u64,
+}
+
+impl MetaCache {
+    fn get(&mut self, sha: &str) -> Option<AssetMeta> {
+        let meta = self.entries.get(sha)?.1.clone();
+        self.seq = self.seq.wrapping_add(1).max(1);
+        let seq = self.seq;
+        if let Some(entry) = self.entries.get_mut(sha) {
+            entry.0 = seq;
+        }
+        self.order.push_back((sha.to_owned(), seq));
+        if self.order.len() > self.entries.len().saturating_mul(4).saturating_add(64) {
+            self.compact();
+        }
+        Some(meta)
+    }
+
+    fn insert(&mut self, meta: AssetMeta) {
+        self.seq = self.seq.wrapping_add(1).max(1);
+        let seq = self.seq;
+        if !self.entries.contains_key(&meta.sha256) {
+            while self.entries.len() >= META_CACHE_CAP {
+                let evicted = loop {
+                    let Some((cand, cand_seq)) = self.order.pop_front() else {
+                        break false;
+                    };
+                    if self.entries.get(&cand).is_some_and(|e| e.0 == cand_seq) {
+                        self.entries.remove(&cand);
+                        break true;
+                    }
+                };
+                if !evicted {
+                    if let Some(k) = self.entries.keys().next().cloned() {
+                        self.entries.remove(&k);
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+        let key = meta.sha256.clone();
+        self.entries.insert(key.clone(), (seq, meta));
+        self.order.push_back((key, seq));
+        if self.order.len() > self.entries.len().saturating_mul(4).saturating_add(64) {
+            self.compact();
+        }
+    }
+
+    fn remove(&mut self, sha: &str) {
+        self.entries.remove(sha);
+    }
+
+    fn compact(&mut self) {
+        let mut live: Vec<(u64, String)> = self
+            .entries
+            .iter()
+            .map(|(k, (seq, _))| (*seq, k.clone()))
+            .collect();
+        live.sort_unstable_by_key(|(seq, _)| *seq);
+        self.order.clear();
+        for (seq, k) in live {
+            self.order.push_back((k, seq));
+        }
+    }
+}
 
 impl Drop for Lease {
     fn drop(&mut self) {
@@ -401,6 +519,7 @@ pub struct AssetStore {
     /// Serializes quota check + publish + row insertion (short critical section).
     commit: Mutex<()>,
     leases: Arc<LeaseTable>,
+    meta_cache: StdMutex<MetaCache>,
 }
 
 fn now() -> i64 {
@@ -442,6 +561,7 @@ impl AssetStore {
             gate: RwLock::new(()),
             commit: Mutex::new(()),
             leases: Arc::new(StdMutex::new(HashMap::new())),
+            meta_cache: StdMutex::new(MetaCache::default()),
         }
     }
 
@@ -603,11 +723,21 @@ impl AssetStore {
         if !is_sha256_hex(sha256) {
             return Err(AssetError::InvalidDigest);
         }
-        crate::database::query_as("SELECT sha256, size, mime FROM assets WHERE sha256=?")
-            .bind(sha256)
-            .fetch_optional(&self.pool)
-            .await?
-            .ok_or(AssetError::NotFound)
+        if let Ok(mut cache) = self.meta_cache.lock()
+            && let Some(meta) = cache.get(sha256)
+        {
+            return Ok(meta);
+        }
+        let meta: AssetMeta =
+            crate::database::query_as("SELECT sha256, size, mime FROM assets WHERE sha256=?")
+                .bind(sha256)
+                .fetch_optional(&self.pool)
+                .await?
+                .ok_or(AssetError::NotFound)?;
+        if let Ok(mut cache) = self.meta_cache.lock() {
+            cache.insert(meta.clone());
+        }
+        Ok(meta)
     }
 
     /// Hold an asset against collection for as long as the returned guard lives.
@@ -636,19 +766,28 @@ impl AssetStore {
     /// Open for streaming. Verifies the stored length (cheap) but not the digest (see `verify`).
     pub async fn open(&self, sha256: &str) -> Result<(AssetMeta, tokio::fs::File), AssetError> {
         let meta = self.meta(sha256).await?;
+        let file = self.open_with_meta(&meta).await?;
+        Ok((meta, file))
+    }
+
+    async fn open_with_meta(&self, meta: &AssetMeta) -> Result<tokio::fs::File, AssetError> {
         let (backend, sha) = (self.backend.clone(), meta.sha256.clone());
-        let file = tokio::task::spawn_blocking(move || backend.open(&sha))
-            .await
-            .map_err(|_| io::Error::other("storage worker failed"))?;
-        let file = match file {
-            Ok(file) => file,
+        let opened = tokio::task::spawn_blocking(move || {
+            let file = backend.open(&sha)?;
+            let len = file.metadata()?.len();
+            Ok::<_, io::Error>((file, len))
+        })
+        .await
+        .map_err(|_| io::Error::other("storage worker failed"))?;
+        let (file, actual_len) = match opened {
+            Ok(pair) => pair,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(AssetError::Corrupt),
             Err(e) => return Err(e.into()),
         };
-        if file.metadata()?.len() != meta.size as u64 {
+        if actual_len != meta.size as u64 {
             return Err(AssetError::Corrupt);
         }
-        Ok((meta, tokio::fs::File::from_std(file)))
+        Ok(tokio::fs::File::from_std(file))
     }
 
     /// Whole-object read for small assets only (bounded by `max_object_bytes`).
@@ -668,7 +807,7 @@ impl AssetStore {
         sha256: &str,
         request: &HeaderMap,
     ) -> Result<Response, AssetError> {
-        let (meta, file) = self.open(sha256).await?;
+        let meta = self.meta(sha256).await?;
         let etag = format!("\"{}\"", meta.sha256);
         let mut builder = Response::builder()
             .header(header::ETAG, &etag)
@@ -692,6 +831,7 @@ impl AssetStore {
                 .body(Body::empty())
                 .map_err(|_| AssetError::Corrupt);
         }
+        let file = self.open_with_meta(&meta).await?;
         let content_type =
             HeaderValue::from_str(&meta.mime).map_err(|_| AssetError::InvalidMime)?;
         if meta.mime == "image/svg+xml" {
@@ -789,10 +929,35 @@ impl AssetStore {
     /// Everything a complete backup must embed: all committed rows plus a way to open each object.
     /// Rows come from SQL (the source of truth); bytes are re-hashed by the backup writer.
     pub async fn export_source(&self) -> Result<crate::backup_bundle::AssetSource, AssetError> {
-        let rows: Vec<AssetMeta> =
-            crate::database::query_as("SELECT sha256, size, mime FROM assets ORDER BY sha256")
+        self.export_source_for_mode(BackupAssetsMode::Full).await
+    }
+
+    /// SQL condition selecting assets belonging to user profiles and avatar galleries.
+    const ESSENTIAL_ASSETS_PREDICATE: &'static str = "(EXISTS (SELECT 1 FROM user_avatars u WHERE u.sha256 = assets.sha256) \
+        OR EXISTS (SELECT 1 FROM avatar_images ai WHERE ai.sha256 = assets.sha256) \
+        OR EXISTS (SELECT 1 FROM extension_avatar_images eai WHERE eai.sha256 = assets.sha256))";
+
+    /// Export assets according to [`BackupAssetsMode`].
+    pub async fn export_source_for_mode(
+        &self,
+        mode: BackupAssetsMode,
+    ) -> Result<crate::backup_bundle::AssetSource, AssetError> {
+        let rows: Vec<AssetMeta> = match mode {
+            BackupAssetsMode::None => Vec::new(),
+            BackupAssetsMode::Essential => {
+                crate::database::query_as(sqlx::AssertSqlSafe(format!(
+                    "SELECT sha256, size, mime FROM assets WHERE {} ORDER BY sha256",
+                    Self::ESSENTIAL_ASSETS_PREDICATE
+                )))
                 .fetch_all(&self.pool)
-                .await?;
+                .await?
+            }
+            BackupAssetsMode::Full => {
+                crate::database::query_as("SELECT sha256, size, mime FROM assets ORDER BY sha256")
+                    .fetch_all(&self.pool)
+                    .await?
+            }
+        };
         let backend = self.backend.clone();
         Ok(crate::backup_bundle::AssetSource {
             items: rows
@@ -800,6 +965,32 @@ impl AssetStore {
                 .map(|r| (r.sha256, r.size.max(0) as u64, r.mime))
                 .collect(),
             open: Box::new(move |sha| backend.open(sha)),
+        })
+    }
+
+    /// Compute the exact size breakdown between essential assets (avatars) and catalogue artwork.
+    pub async fn backup_breakdown(&self) -> Result<BackupAssetBreakdown, AssetError> {
+        let (total_objects, total_bytes, essential_objects, essential_bytes): (i64, i64, i64, i64) =
+            crate::database::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT COUNT(*), COALESCE(SUM(size), 0), \
+                 COALESCE(SUM(CASE WHEN {pred} THEN 1 ELSE 0 END), 0), \
+                 COALESCE(SUM(CASE WHEN {pred} THEN size ELSE 0 END), 0) \
+                 FROM assets",
+                pred = Self::ESSENTIAL_ASSETS_PREDICATE
+            )))
+            .fetch_one(&self.pool)
+            .await?;
+        let total_objects = total_objects.max(0) as u64;
+        let total_bytes = total_bytes.max(0) as u64;
+        let essential_objects = (essential_objects.max(0) as u64).min(total_objects);
+        let essential_bytes = (essential_bytes.max(0) as u64).min(total_bytes);
+        Ok(BackupAssetBreakdown {
+            essential_objects,
+            essential_bytes,
+            catalogue_objects: total_objects.saturating_sub(essential_objects),
+            catalogue_bytes: total_bytes.saturating_sub(essential_bytes),
+            total_objects,
+            total_bytes,
         })
     }
 
@@ -859,8 +1050,10 @@ impl AssetStore {
     }
 
     /// Import every object listed in `<dir>/assets.json` (written by backup extraction), then audit
-    /// the whole store against SQL. The restore is only complete when the returned report has
-    /// `is_complete()`: rows without bytes, or altered bytes, are never reported as success.
+    /// the whole store against SQL. When `<dir>/config.json` records `MEDIA_BACKUP_ASSETS_MODE`
+    /// as `essential` or `none`, unbundled catalogue artwork (or avatar) SQL references without
+    /// bytes on disk are pruned first so that `verify_all()` and catalogue regeneration remain
+    /// consistent. The restore is only complete when the returned report has `is_complete()`.
     pub async fn restore_extracted(&self, dir: &Path) -> Result<RestoreReport, AssetError> {
         #[derive(serde::Deserialize)]
         struct Entry {
@@ -887,11 +1080,159 @@ impl AssetStore {
                 already_present += 1;
             }
         }
+        let mode = match tokio::fs::read(dir.join("config.json")).await {
+            Ok(bytes) => {
+                serde_json::from_slice::<std::collections::BTreeMap<String, String>>(&bytes)
+                    .ok()
+                    .and_then(|cfg| cfg.get("MEDIA_BACKUP_ASSETS_MODE").cloned())
+                    .and_then(|v| BackupAssetsMode::parse_str(&v))
+                    .unwrap_or(BackupAssetsMode::Full)
+            }
+            Err(_) => BackupAssetsMode::Full,
+        };
+        if mode != BackupAssetsMode::Full {
+            self.prune_unbundled_after_restore(mode).await?;
+        }
         Ok(RestoreReport {
             imported,
             already_present,
             audit: self.verify_all().await?,
         })
+    }
+
+    /// Remove SQL rows referencing assets that were intentionally omitted from a `none` or
+    /// `essential` backup and are not already present on disk, so catalogue artwork and auto-retry
+    /// markers can be cleanly regenerated without leaving broken image links.
+    async fn prune_unbundled_after_restore(
+        &self,
+        mode: BackupAssetsMode,
+    ) -> Result<(), AssetError> {
+        let audit = self.verify_all().await?;
+        if audit.missing.is_empty() {
+            return Ok(());
+        }
+        let _exclusive = self.gate.write().await;
+        let _commit = self.commit.lock().await;
+        let mut conn = self.pool.acquire().await?;
+        let mut tx = crate::database::begin_write(&mut conn).await?;
+        for sha in &audit.missing {
+            let is_essential: i64 = crate::database::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT COUNT(*) FROM assets WHERE sha256=? AND {}",
+                Self::ESSENTIAL_ASSETS_PREDICATE
+            )))
+            .bind(sha)
+            .fetch_one(&mut *tx)
+            .await?;
+            if mode == BackupAssetsMode::Essential && is_essential > 0 {
+                // An essential avatar was expected in the bundle: keep the row so verify_all fails closed.
+                continue;
+            }
+            crate::database::query("DELETE FROM poster_previews WHERE sha256=?")
+                .bind(sha)
+                .execute(&mut *tx)
+                .await?;
+            crate::database::query(
+                "DELETE FROM poster_previews WHERE work_id IN (SELECT work_id FROM work_posters WHERE sha256=?)",
+            )
+            .bind(sha)
+            .execute(&mut *tx)
+            .await?;
+            crate::database::query("DELETE FROM work_posters WHERE sha256=?")
+                .bind(sha)
+                .execute(&mut *tx)
+                .await?;
+            crate::database::query(
+                "DELETE FROM artwork_annotations WHERE (work_id, image_id) IN \
+                 (SELECT e.work_id, e.id FROM work_image_entries e JOIN work_image_data d ON d.image_id=e.id WHERE d.sha256=?)",
+            )
+            .bind(sha)
+            .execute(&mut *tx)
+            .await?;
+            crate::database::query(
+                "DELETE FROM work_image_order WHERE (work_id, image_id) IN \
+                 (SELECT e.work_id, e.id FROM work_image_entries e JOIN work_image_data d ON d.image_id=e.id WHERE d.sha256=?)",
+            )
+            .bind(sha)
+            .execute(&mut *tx)
+            .await?;
+            crate::database::query(
+                "DELETE FROM work_image_hidden WHERE (work_id, image_id) IN \
+                 (SELECT e.work_id, e.id FROM work_image_entries e JOIN work_image_data d ON d.image_id=e.id WHERE d.sha256=?)",
+            )
+            .bind(sha)
+            .execute(&mut *tx)
+            .await?;
+            crate::database::query("DELETE FROM work_image_data WHERE sha256=?")
+                .bind(sha)
+                .execute(&mut *tx)
+                .await?;
+            crate::database::query(
+                "DELETE FROM work_image_entries WHERE NOT EXISTS (SELECT 1 FROM work_image_data d WHERE d.image_id = work_image_entries.id)",
+            )
+            .execute(&mut *tx)
+            .await?;
+            crate::database::query("DELETE FROM library_artwork_previews WHERE sha256=?")
+                .bind(sha)
+                .execute(&mut *tx)
+                .await?;
+            crate::database::query(
+                "DELETE FROM library_artwork_previews WHERE (library_id, kind) IN \
+                 (SELECT library_id, kind FROM library_artwork WHERE sha256=?)",
+            )
+            .bind(sha)
+            .execute(&mut *tx)
+            .await?;
+            crate::database::query("DELETE FROM library_artwork WHERE sha256=?")
+                .bind(sha)
+                .execute(&mut *tx)
+                .await?;
+            crate::database::query("DELETE FROM person_images WHERE sha256=?")
+                .bind(sha)
+                .execute(&mut *tx)
+                .await?;
+            crate::database::query("DELETE FROM image_migration_attempts WHERE sha256=?")
+                .bind(sha)
+                .execute(&mut *tx)
+                .await?;
+            if mode == BackupAssetsMode::None {
+                crate::database::query("DELETE FROM user_avatars WHERE sha256=?")
+                    .bind(sha)
+                    .execute(&mut *tx)
+                    .await?;
+                crate::database::query("DELETE FROM avatar_images WHERE sha256=?")
+                    .bind(sha)
+                    .execute(&mut *tx)
+                    .await?;
+                crate::database::query("DELETE FROM extension_avatar_images WHERE sha256=?")
+                    .bind(sha)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            let unref = self.unreferenced();
+            crate::database::query(sqlx::AssertSqlSafe(format!(
+                "DELETE FROM assets WHERE sha256=? AND {unref}"
+            )))
+            .bind(sha)
+            .execute(&mut *tx)
+            .await?;
+            if let Ok(mut cache) = self.meta_cache.lock() {
+                cache.remove(sha);
+            }
+        }
+        // Reset artwork auto-attempts so automatic artwork collection re-fetches omitted posters.
+        let _ = crate::database::query("DELETE FROM artwork_auto_attempts")
+            .execute(&mut *tx)
+            .await;
+        if mode == BackupAssetsMode::None {
+            let _ = crate::database::query("DELETE FROM avatar_gallery_initialization")
+                .execute(&mut *tx)
+                .await;
+            let _ = crate::database::query("DELETE FROM avatar_builtin_seeds")
+                .execute(&mut *tx)
+                .await;
+        }
+        crate::database::commit(tx).await?;
+        Ok(())
     }
 
     /// Audit every committed row against the store (streaming, bounded memory). A restore is only
@@ -971,6 +1312,9 @@ impl AssetStore {
             .await;
             match deleted {
                 Ok(done) if done.rows_affected() == 1 => {
+                    if let Ok(mut cache) = self.meta_cache.lock() {
+                        cache.remove(&sha);
+                    }
                     report.deleted_assets += 1;
                     report.deleted_bytes += size as u64;
                     let (backend, file) = (self.backend.clone(), sha.clone());

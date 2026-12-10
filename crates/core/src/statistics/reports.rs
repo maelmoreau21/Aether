@@ -40,6 +40,21 @@ impl Selection {
         }
         q
     }
+
+    pub(super) fn statement_with_join(
+        &self,
+        select: &str,
+        join: &str,
+        tail: &str,
+    ) -> sqlx::query::Query<'_, sqlx::Any, sqlx::any::AnyArguments> {
+        let joined = self.sql.replacen(" WHERE ", &format!(" {join} WHERE "), 1);
+        let text = crate::database::normalize_sql(&format!("{select} {joined} {tail}"));
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(text));
+        for value in &self.binds {
+            q = q.bind(value);
+        }
+        q
+    }
 }
 pub(super) async fn select(
     auth: &AuthState,
@@ -346,17 +361,35 @@ async fn report(
         let rows=selection.statement(&format!("SELECT {expression} AS label,COUNT(*) AS plays,COALESCE(SUM(s.seconds),0.0) AS seconds"),&format!("GROUP BY {expression} ORDER BY plays DESC,label LIMIT 50")).fetch_all(&auth.store.pool).await.map_err(db)?;
         distributions.insert(name.into(),json!(rows.iter().map(|r|json!({"label":r.get::<String,_>("label"),"plays":count(r,"plays"),"seconds":number(r,"seconds")})).collect::<Vec<_>>()));
     }
-    for dimension in ["audio", "subtitles", "method"] {
-        let sql = format!(
-            "SELECT d.label,COUNT(DISTINCT d.session_id) AS plays,COALESCE(SUM(d.seconds),0.0) AS seconds FROM statistics_dimensions d WHERE d.dimension='{dimension}' AND d.session_id IN (SELECT s.id {}) GROUP BY d.label ORDER BY seconds DESC,d.label LIMIT 50",
-            selection.sql
-        );
-        let mut q = sqlx::query(sqlx::AssertSqlSafe(crate::database::normalize_sql(&sql)));
-        for value in &selection.binds {
-            q = q.bind(value);
+    let dim_sql = format!(
+        "SELECT d.dimension,d.label,COUNT(DISTINCT d.session_id) AS plays,COALESCE(SUM(d.seconds),0.0) AS seconds FROM statistics_dimensions d WHERE d.dimension IN ('audio','subtitles','method') AND d.session_id IN (SELECT s.id {}) GROUP BY d.dimension,d.label ORDER BY seconds DESC,d.label",
+        selection.sql
+    );
+    let mut dim_q = sqlx::query(sqlx::AssertSqlSafe(crate::database::normalize_sql(
+        &dim_sql,
+    )));
+    for value in &selection.binds {
+        dim_q = dim_q.bind(value);
+    }
+    let dim_rows = dim_q.fetch_all(&auth.store.pool).await.map_err(db)?;
+    let mut by_dim: std::collections::HashMap<&str, Vec<Value>> = [
+        ("audio", Vec::new()),
+        ("subtitles", Vec::new()),
+        ("method", Vec::new()),
+    ]
+    .into_iter()
+    .collect();
+    for r in dim_rows {
+        let dim: String = r.get("dimension");
+        if let Some(bucket) = by_dim.get_mut(dim.as_str())
+            && bucket.len() < 50
+        {
+            bucket.push(json!({"label":r.get::<String,_>("label"),"plays":count(&r,"plays"),"seconds":number(&r,"seconds")}));
         }
-        let rows = q.fetch_all(&auth.store.pool).await.map_err(db)?;
-        distributions.insert(format!("{dimension}Time"),json!(rows.iter().map(|r|json!({"label":r.get::<String,_>("label"),"plays":count(r,"plays"),"seconds":number(r,"seconds")})).collect::<Vec<_>>()));
+    }
+    for dimension in ["audio", "subtitles", "method"] {
+        let items = by_dim.remove(dimension).unwrap_or_default();
+        distributions.insert(format!("{dimension}Time"), json!(items));
     }
     let mut music = serde_json::Map::new();
     for name in ["artist", "album"] {
@@ -439,8 +472,13 @@ async fn detail(
         .ok_or(StatusCode::NOT_FOUND)?;
     let session = session(&row, now(), true)?;
     let config = settings(&auth.store).await?;
+    let cutoff = if config.event_retention_days > 0 {
+        now() - config.event_retention_days * 86400
+    } else {
+        0
+    };
     let rows=query("SELECT occurred_at,event_json,sequence FROM statistics_events WHERE session_id=? AND sequence>? AND received_at>=? ORDER BY sequence LIMIT 2001")
-        .bind(&id).bind(page.after).bind(now()-config.event_retention_days*86400).fetch_all(&auth.store.pool).await.map_err(db)?;
+        .bind(&id).bind(page.after).bind(cutoff).fetch_all(&auth.store.pool).await.map_err(db)?;
     let timeline = rows
         .iter()
         .take(2000)

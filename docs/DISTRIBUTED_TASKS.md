@@ -306,7 +306,7 @@ massive. `MEDIA_REPORT_DIR` sélectionne le dossier des preuves.
 
 ## Résultats observés le 25 octobre 2026
 
-Preuves brutes et synthèse : [dossier de validation](evidence/2026-10-25/distributed-tasks/summary.json).
+Preuves brutes et synthèse : dossier de validation (`docs/evidence/2026-10-25/distributed-tasks/summary.json`).
 Hôte Windows 11, Core Ultra 7 256V, 8 processeurs logiques, Rust 1.99.1,
 profil `test` non optimisé, SQLite WAL. Les 100 Nodes de charge sont des
 identités simulées. Les limites de ces mesures s'appliquent aux chiffres suivants.

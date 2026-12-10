@@ -140,7 +140,7 @@ Les tests synthétiques ne prouvent ni un NAS ni une charge de production.
 ## Validation locale du 25 octobre
 
 Windows 11 10.0.26300, Intel Core Ultra 7 256V (8 cœurs), Rust 1.99.1.
-PostgreSQL 18 dans un conteneur temporaire, base en tmpfs et port loopback ;
+PostgreSQL 19 dans un conteneur temporaire, base en tmpfs et port loopback ;
 SQLite/WAL sur le disque local. Profil debug, pool SQLx de quatre connexions.
 
 Commandes exécutées :

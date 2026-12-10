@@ -13,7 +13,7 @@ try {
     $password = $env:POSTGRES_PASSWORD
     $container = (& docker run --detach --name ('media-two-cores-' + [Guid]::NewGuid().ToString('N')) `
         --tmpfs /var/lib/postgresql --env POSTGRES_PASSWORD --env POSTGRES_DB=media_test `
-        --publish '127.0.0.1::5432' postgres:18-alpine).Trim()
+        --publish '127.0.0.1::5432' postgres:19-alpine).Trim()
     if ($LASTEXITCODE -ne 0 -or $container -notmatch '^[a-f0-9]{64}$') { throw 'Could not start test PostgreSQL.' }
     for ($i = 0; $i -lt 120; $i++) {
         & docker exec $container pg_isready -U postgres -d media_test *> $null

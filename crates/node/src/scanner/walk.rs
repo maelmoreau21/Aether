@@ -190,7 +190,7 @@ where
             continue;
         }
         if metadata.is_dir() {
-            if directory_is_ignored(&path) {
+            if directory_is_ignored(&path).await {
                 continue;
             }
             match tokio::fs::read_dir(&path).await {
@@ -229,10 +229,16 @@ where
         report.discovered += 1;
         let opened = match OpenedFile::open_in_root(&root, relative).await {
             Ok(f) => f,
-            Err(_) => {
+            Err(err) => {
+                let message = if err.kind() == io::ErrorKind::PermissionDenied {
+                    "file unreadable: permission denied (check Docker UID 10001 / file permissions)"
+                        .into()
+                } else {
+                    "file failed confinement validation".into()
+                };
                 let issue = ScanIssue {
                     relative_path,
-                    message: "file failed confinement validation".into(),
+                    message,
                 };
                 record_error(&mut report, &mut current_batch_errors, issue);
                 continue;
@@ -286,7 +292,7 @@ where
             }
         };
         // Do not persist metadata paired with a file changed during its probe.
-        if opened.verify_unchanged_sync().is_err()
+        if opened.verify_unchanged_sync_async().await.is_err()
             || file_size != metadata.len()
             || opened.modified() != metadata.modified().ok()
         {

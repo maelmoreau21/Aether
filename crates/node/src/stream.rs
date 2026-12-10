@@ -2,7 +2,7 @@
 //! from an already-confined `OpenedFile` handle, eliminating path-reopen TOCTOU races.
 
 use crate::files::OpenedFile;
-use bytes::Bytes;
+use bytes::{BufMut, Bytes, BytesMut};
 use http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode, header};
 use http_body_util::{BodyExt, Empty, combinators::BoxBody};
 use std::io::{self, SeekFrom};
@@ -123,7 +123,7 @@ pub fn serve_opened_parts(
 
     async move {
         let lease = opened.take_cache_lease();
-        opened.verify_unchanged()?;
+        opened.verify_unchanged_async().await?;
         let file_size = opened.size();
         let etag_str = format!("\"{}-{:x}\"", opened.modified_ns(), file_size);
         let etag_value = HeaderValue::from_str(&etag_str)
@@ -203,7 +203,7 @@ pub fn serve_opened_parts(
 struct ChunkedFileBody {
     reader: tokio::io::Take<tokio::fs::File>,
     remaining: u64,
-    buf: Vec<u8>,
+    buf: BytesMut,
     _lease: Option<std::sync::Arc<crate::cache_dirs::CacheDirectory>>,
 }
 
@@ -220,7 +220,7 @@ impl ChunkedFileBody {
         Self {
             reader,
             remaining,
-            buf: vec![0u8; cap],
+            buf: BytesMut::with_capacity(cap),
             _lease: None,
         }
     }
@@ -238,18 +238,24 @@ impl http_body::Body for ChunkedFileBody {
             return std::task::Poll::Ready(None);
         }
         let this = &mut *self;
-        let max_read = this.remaining.min(this.buf.len() as u64) as usize;
-        let mut read_buf = tokio::io::ReadBuf::new(&mut this.buf[..max_read]);
+        let max_read = this.remaining.min(STREAM_CHUNK_BYTES as u64) as usize;
+        if this.buf.capacity() < max_read {
+            this.buf.reserve(max_read - this.buf.len());
+        }
+        let spare = this.buf.spare_capacity_mut();
+        let limit = max_read.min(spare.len());
+        let mut read_buf = tokio::io::ReadBuf::uninit(&mut spare[..limit]);
         match std::pin::Pin::new(&mut this.reader).poll_read(cx, &mut read_buf) {
             std::task::Poll::Ready(Ok(())) => {
-                let filled = read_buf.filled();
-                if filled.is_empty() {
+                let n = read_buf.filled().len();
+                if n == 0 {
                     this.remaining = 0;
                     std::task::Poll::Ready(None)
                 } else {
-                    let n = filled.len();
+                    // SAFETY: `read_buf` initialized `n` bytes in `this.buf`'s spare capacity.
+                    unsafe { this.buf.advance_mut(n) };
                     this.remaining = this.remaining.saturating_sub(n as u64);
-                    let chunk = Bytes::copy_from_slice(filled);
+                    let chunk = this.buf.split().freeze();
                     std::task::Poll::Ready(Some(Ok(http_body::Frame::data(chunk))))
                 }
             }

@@ -52,6 +52,10 @@ inchangés.
 | Aperçus d'images (mémoire) | 64 Mio, 2 048 entrées | clé = chemin + taille + date + largeur | n/a |
 | Aperçus d'images (disque) | **512 Mio** (`MEDIA_IMAGE_CACHE_MAX_BYTES`), éviction du plus ancien jusqu'à 80 % | clé = chemin + taille + date | `*.tmp` abandonnés > 1 h supprimés au premier écrit puis tous les 64 écrits |
 | Empreintes audio | **64 Mio** (`MEDIA_FINGERPRINT_CACHE_MAX_BYTES`) | clé = asset + taille + date | `*.tmp.*` abandonnés > 1 h supprimés à chaque écriture |
+| Pages SQLite du Core (mémoire) | **192 Mio au total**, répartis entre les connexions du pool (8 Mio chacune pour les 24 par défaut, entre 2 Mio et 32 Mo) ; `MEDIA_SQLITE_CACHE_KIB` fixe la valeur par connexion (négatif = Kio, positif = pages) | gérée par SQLite | libérée quand une connexion inactive est fermée (`MEDIA_DB_IDLE_TIMEOUT_SECS`) |
+
+Chaque connexion SQLite possède son propre cache de pages : l'ancien réglage fixe de
+32 Mo par connexion montait jusqu'à environ 750 Mio de RSS avec le pool par défaut.
 
 Avant cette révision, les deux derniers caches disque n'avaient ni quota ni
 nettoyage : des fichiers de médias modifiés ou supprimés y laissaient des entrées

@@ -17,7 +17,17 @@ runs:
     - name: Install source build dependencies
       if: steps.ffmpeg.outputs.cache-hit != 'true'
       shell: bash
-      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential ca-certificates curl xz-utils nasm pkg-config libaom-dev libopus-dev libx264-dev libx265-dev libwebp-dev
+      run: |
+        sudo apt-get update
+        if ! apt-cache show libopus-dev >/dev/null 2>&1; then
+          . /etc/os-release
+          arch=$(dpkg --print-architecture)
+          case "$arch" in amd64|i386) uri="http://archive.ubuntu.com/ubuntu/" ;; *) uri="http://ports.ubuntu.com/ubuntu-ports/" ;; esac
+          printf 'Types: deb\nURIs: %s\nSuites: %s %s-updates %s-security\nComponents: main restricted universe multiverse\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+            "$uri" "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" | sudo tee /etc/apt/sources.list.d/ubuntu-ci-fallback.sources >/dev/null
+          sudo apt-get update
+        fi
+        sudo apt-get install -y --no-install-recommends build-essential ca-certificates curl xz-utils nasm pkg-config libaom-dev libopus-dev libx264-dev libx265-dev libwebp-dev
     - name: Verify cached FFmpeg runtime dependencies
       if: steps.ffmpeg.outputs.cache-hit == 'true'
       shell: bash
@@ -29,6 +39,14 @@ runs:
           # Shared codec libraries are not part of the binary cache. Restore
           # the runtime dependencies FFmpeg 9.1 was linked against.
           sudo apt-get update
+          if ! apt-cache show libopus-dev >/dev/null 2>&1; then
+            . /etc/os-release
+            arch=$(dpkg --print-architecture)
+            case "$arch" in amd64|i386) uri="http://archive.ubuntu.com/ubuntu/" ;; *) uri="http://ports.ubuntu.com/ubuntu-ports/" ;; esac
+            printf 'Types: deb\nURIs: %s\nSuites: %s %s-updates %s-security\nComponents: main restricted universe multiverse\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+              "$uri" "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" | sudo tee /etc/apt/sources.list.d/ubuntu-ci-fallback.sources >/dev/null
+            sudo apt-get update
+          fi
           sudo apt-get install -y --no-install-recommends libaom-dev libopus-dev libx264-dev libx265-dev libwebp-dev
         fi
     - name: Build FFmpeg 9.1

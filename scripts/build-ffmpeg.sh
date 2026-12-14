@@ -37,8 +37,8 @@ download_source() {
 }
 # Chromaprint (audio fingerprints for intro/credits detection) is built statically
 # with its bundled KissFFT: the distribution package drags a whole second libavcodec.
-chromaprint_version=1.5.1
-chromaprint_sha256=a1aad8fa3b8b18b78d3755b3767faff9abb67242e01b478ec9a64e190f335e1c
+chromaprint_version=1.6.2
+chromaprint_sha256=d54ada62c16b2db396d3251ec54fc7a58909c163131a1cfcf7fa6407dbc14360
 build_chromaprint() {
   curl --fail --location --proto '=https' --proto-redir '=https' \
     --retry 2 --retry-all-errors --retry-delay 2 --retry-max-time 60 \
@@ -60,8 +60,8 @@ build_chromaprint() {
 }
 # NVENC/NVDEC headers (MIT): FFmpeg loads the NVIDIA driver libraries at run time,
 # so the image carries no proprietary code. Debian ships them outside main only.
-nv_codec_version=12.1.14.0
-nv_codec_sha256=62b30ab37e4e9be0d0c5b37b8fee4b094e38e570984d56e1135a6b6c2c164c9f
+nv_codec_version=13.1.15.0
+nv_codec_sha256=52532ceade3d5c1af62624986f13cf01b63c910576b08c0c278756c5e4b41ad0
 install_nv_codec_headers() {
   curl --fail --location --proto '=https' --proto-redir '=https' \
     --retry 2 --retry-all-errors --retry-delay 2 --retry-max-time 60 \

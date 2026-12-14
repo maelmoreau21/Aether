@@ -40,6 +40,10 @@ pub(super) struct PluginEntry {
     pub(super) publisher_id: Option<String>,
     #[serde(default)]
     pub(super) public_key: Option<String>,
+    /// ML-DSA-65 key of the same publisher, for its hybrid packages. A separate
+    /// field so that older Cores keep reading the catalogue.
+    #[serde(default)]
+    pub(super) ml_dsa_public_key: Option<String>,
     pub(super) versions: Vec<VersionEntry>,
 }
 
@@ -72,6 +76,8 @@ pub(super) struct VersionEntry {
     pub(super) publisher_id: Option<String>,
     #[serde(default)]
     pub(super) public_key: Option<String>,
+    #[serde(default)]
+    pub(super) ml_dsa_public_key: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -187,6 +193,14 @@ pub(super) fn public_key(raw: &str) -> bool {
     raw.len() <= 64 && STANDARD.decode(raw).is_ok_and(|key| key.len() == 32)
 }
 
+pub(super) fn ml_dsa_public_key(raw: &str) -> bool {
+    use crate::extensions::package::ML_DSA_KEY;
+    raw.len() <= ML_DSA_KEY.div_ceil(3) * 4
+        && STANDARD
+            .decode(raw)
+            .is_ok_and(|key| key.len() == ML_DSA_KEY)
+}
+
 pub(super) fn legacy_items(document: LegacyManifest) -> Result<Vec<Item>, Error> {
     if document.api_version != 1 || document.extensions.len() > 100 {
         return Err(invalid_manifest());
@@ -221,6 +235,7 @@ pub(super) fn legacy_items(document: LegacyManifest) -> Result<Vec<Item>, Error>
             image_url: None,
             publisher_id: entry.publisher_id,
             public_key: entry.public_key,
+            ml_dsa_public_key: None,
             source_url: entry.package_url,
             checksum: entry.package_sha256,
             target_abi: m.target_abi.clone(),
@@ -272,6 +287,15 @@ pub(super) fn versioned_items(plugins: Vec<PluginEntry>) -> Result<Vec<Item>, Er
                 .public_key
                 .or_else(|| plugin.public_key.clone())
                 .ok_or_else(invalid_manifest)?;
+            let ml_dsa_key = entry
+                .ml_dsa_public_key
+                .or_else(|| plugin.ml_dsa_public_key.clone());
+            if ml_dsa_key
+                .as_deref()
+                .is_some_and(|raw| !ml_dsa_public_key(raw))
+            {
+                return Err(invalid_manifest());
+            }
             // Integrity is SHA-256 only. A Jellyfin-style MD5 is not a substitute.
             let checksum = entry
                 .checksum_algorithm
@@ -322,6 +346,7 @@ pub(super) fn versioned_items(plugins: Vec<PluginEntry>) -> Result<Vec<Item>, Er
                 image_url: plugin.image_url.clone(),
                 publisher_id,
                 public_key: key,
+                ml_dsa_public_key: ml_dsa_key,
                 source_url: entry.source_url,
                 checksum,
                 target_abi: entry.target_abi,

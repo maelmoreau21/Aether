@@ -216,6 +216,11 @@ n'est effectif que si l'autre extrémité le propose. Les autres connexions des
 applications (lecteur vidéo, images, WebSocket de télécommande) passent par la pile
 TLS de la plateforme, qu'Aether ne contrôle pas.
 
+Les paquets d'extensions peuvent être signés en hybride Ed25519 + ML-DSA-65
+(roadmap 1.5, voir [EXTENSIONS_API.md](EXTENSIONS_API.md)). Un paquet Ed25519 seul
+reste accepté pendant la transition : la protection contre une signature forgée ne
+vaut que pour les extensions déjà passées à une clé hybride.
+
 Le MAC de contrôle lie désormais les octets des réponses JSON. Le relais lie ses
 métadonnées par signature et ses octets par TLS sur les liens non fiables. Ne pas
 confondre cela avec un MAC de contenu indépendant du transport sur un bridge HTTP.

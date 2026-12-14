@@ -304,6 +304,7 @@ fn signed_module() -> (ring::signature::Ed25519KeyPair, Package) {
         wasm: STANDARD.encode(&wasm),
         sha256: hex::encode(Sha256::digest(&wasm)),
         signature: String::new(),
+        ml_dsa_signature: None,
     };
     package.signature = STANDARD.encode(key.sign(&package.signing_bytes().unwrap()).as_ref());
     assert!(!key.public_key().as_ref().is_empty());

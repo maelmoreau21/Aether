@@ -62,6 +62,7 @@ async fn setup(store: &IdentityStore) {
         wasm: String::new(),
         sha256: "synthetic-digest".into(),
         signature: String::new(),
+        ml_dsa_signature: None,
     };
     query("INSERT INTO extensions(id,publisher_id,package_json,enabled,generation) VALUES('fixture.metadata','fixture-publisher',?,1,'generation-1')")
         .bind(serde_json::to_string(&package).unwrap()).execute(store.pool()).await.unwrap();
@@ -211,6 +212,7 @@ async fn installed_marker_extension_queues_chapter_work_for_episodes_and_films()
         wasm: String::new(),
         sha256: "synthetic-markers".into(),
         signature: String::new(),
+        ml_dsa_signature: None,
     };
     query("INSERT INTO extensions(id,publisher_id,package_json,enabled,generation) VALUES('fixture.markers','fixture-publisher',?,1,'generation-1')")
         .bind(serde_json::to_string(&package).unwrap()).execute(store.pool()).await.unwrap();
@@ -332,6 +334,7 @@ async fn marker_reanalysis_reuses_completed_fingerprints_and_restarts_detection_
         wasm: String::new(),
         sha256: "synthetic-markers".into(),
         signature: String::new(),
+        ml_dsa_signature: None,
     };
     query("INSERT INTO extensions(id,publisher_id,package_json,enabled,generation) VALUES('fixture.markers','fixture-publisher',?,1,'generation-1')")
         .bind(serde_json::to_string(&package).unwrap()).execute(store.pool()).await.unwrap();
@@ -629,6 +632,7 @@ async fn signed_marker_wasm_result_survives_restart() {
         wasm: STANDARD.encode(&wasm),
         sha256: hex::encode(Sha256::digest(&wasm)),
         signature: String::new(),
+        ml_dsa_signature: None,
     };
     package.signature = STANDARD.encode(signing.sign(&package.signing_bytes().unwrap()).as_ref());
     aether_core::extensions::validate_package(&package, signing.public_key().as_ref()).unwrap();
@@ -1428,6 +1432,7 @@ async fn real_av1_opus_scan_runs_signed_wasm_automatically_and_persists_after_re
         wasm: STANDARD.encode(&wasm),
         sha256: hex::encode(Sha256::digest(&wasm)),
         signature: String::new(),
+        ml_dsa_signature: None,
     };
     package.signature = STANDARD.encode(signing.sign(&package.signing_bytes().unwrap()).as_ref());
     aether_core::extensions::validate_package(&package, signing.public_key().as_ref()).unwrap();
@@ -1745,6 +1750,7 @@ async fn signed_synthetic_lyrics_wasm_is_applied_with_provenance() {
         wasm: STANDARD.encode(&wasm),
         sha256: hex::encode(Sha256::digest(&wasm)),
         signature: String::new(),
+        ml_dsa_signature: None,
     };
     package.signature = STANDARD.encode(signing.sign(&package.signing_bytes().unwrap()).as_ref());
     aether_core::extensions::validate_package(&package, signing.public_key().as_ref()).unwrap();
@@ -1863,6 +1869,7 @@ async fn music_automation_pipeline_and_lyrics_provenance() {
         wasm: String::new(),
         sha256: "lrc-sha".into(),
         signature: String::new(),
+        ml_dsa_signature: None,
     };
     query("INSERT INTO extensions(id,publisher_id,package_json,enabled,generation) VALUES('lrclib','fixture-publisher',?,1,'gen-1')")
         .bind(serde_json::to_string(&lrc_pkg).unwrap()).execute(store.pool()).await.unwrap();
@@ -2407,6 +2414,7 @@ async fn a_film_end_picture_is_measured_then_its_chapters_are_read_again_with_it
         wasm: String::new(),
         sha256: "synthetic-markers".into(),
         signature: String::new(),
+        ml_dsa_signature: None,
     };
     query("INSERT INTO extensions(id,publisher_id,package_json,enabled,generation) VALUES('fixture.markers','fixture-publisher',?,1,'generation-1')")
         .bind(serde_json::to_string(&package).unwrap()).execute(store.pool()).await.unwrap();

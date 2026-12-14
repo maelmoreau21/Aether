@@ -70,7 +70,7 @@ jamais la partie classique tant que les implémentations post-quantiques sont je
 | Core → SMTP | `lettre` rustls aws-lc-rs | Dépend du serveur SMTP | Documenter |
 | Node ↔ Core (transport, les deux sens) | rustls + aws-lc-rs depuis le 7 décembre 2026 (étape 1.3) | Hybride `X25519MLKEM768` en premier choix ; effectif si le proxy en face le propose | Fait ; reste à le prouver entre deux machines (phase 5) |
 | Applications (Android, iOS, desktop) via `crates/client` | rustls + aws-lc-rs depuis le 14 décembre 2026 (étape 1.2) | Hybride pour les appels à l'API ; affiches, flux vidéo et WebSocket des applications passent par la pile TLS de la plateforme | Compiler et prouver sur appareil (1.4) |
-| Signatures d'extensions et des dépôts | Ed25519 (`extensions/package.rs`, `repositories.rs`, `extension-pack`) | **Non PQ** | Signature hybride Ed25519 + ML-DSA-65, nouveau format versionné ; dépôt Aether-Plugins à signer aussi |
+| Signatures d'extensions et des dépôts | Ed25519, ou Ed25519 + ML-DSA-65 depuis le 14 décembre 2026 (étape 1.5) | Hybride acceptée et vérifiée ; le catalogue publié est encore signé Ed25519 seul | Activer la clé ML-DSA du catalogue, puis refuser Ed25519 seul |
 | Passkeys (WebAuthn) | ES256, Ed25519, RS256 | Non PQ, dépend des authentificateurs | Accepter ML-DSA (COSE) dès qu'authentificateurs et navigateurs le proposent |
 | Jetons OIDC du fournisseur | RS256/384/512, ES256 vérifiés | Non PQ, choisi par le fournisseur | Accepter ML-DSA (JOSE) quand les fournisseurs le publient |
 | TOTP (MFA) | HMAC-SHA1 (RFC 6238) | Sûr en pratique ; imposé par les applications d'authentification | Aucune |
@@ -99,6 +99,10 @@ jamais la partie classique tant que les implémentations post-quantiques sont je
 - [ ] **1.5 Signatures d'extensions hybrides** : format v2 Ed25519 + ML-DSA-65 ; le Core accepte v1
       et v2 pendant la transition, puis refuse v1 après une version annoncée ; outil
       `extension-pack` et CI du dépôt d'extensions mis à jour.
+      Format, Core, `extension-pack` et scripts du dépôt d'extensions faits le 14 décembre 2026
+      (branche `claude/pq-1.5-hybrid-signatures` ; tests `publisher_turns_hybrid_keeping_private_data_and_rollback`
+      et `versioned_catalogue_installs_zip_assets_and_older_versions`). Reste : créer la clé ML-DSA du catalogue et le secret
+      `ML_DSA_PRIVATE_KEY`, puis annoncer le refus d'Ed25519 seul.
 - [ ] **1.6 Proxy inverse** : guide et contrôle dans l'interface d'administration indiquant si la
       connexion du navigateur courant est hybride (quand l'information est disponible).
 - [ ] **1.7 Documentation** : section post-quantique dans [`SECURITY.md`](SECURITY.md), avec ce qui

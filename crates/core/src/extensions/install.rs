@@ -153,7 +153,11 @@ pub(super) async fn change_version_with_key(
     if installed.publisher_id != package.publisher_id {
         return Err(err(StatusCode::FORBIDDEN, "publisher_mismatch"));
     }
-    if STANDARD.decode(&trusted_key).ok().as_deref() != Some(key.as_slice()) {
+    let trusted = STANDARD
+        .decode(&trusted_key)
+        .map_err(|_| err(StatusCode::CONFLICT, "invalid_public_key"))?;
+    let strengthened = super::package::strengthens(&trusted, &key);
+    if trusted != key && !strengthened {
         return Err(err(StatusCode::FORBIDDEN, "publisher_key_mismatch"));
     }
     let version = |value: &str| -> Option<Vec<u32>> {
@@ -340,6 +344,22 @@ pub(super) async fn change_version_with_key(
     // Snapshot and all declarative migration operations share the package commit.
     updates::snapshot(&mut tx, &id, &existing_package, &package.sha256).await?;
     updates::migrate(&mut tx, &id, package.manifest.storage_migration.as_ref()).await?;
+    if strengthened {
+        // Only this extension moves to the hybrid pin: the publisher's other
+        // extensions keep accepting Ed25519 updates until they are signed too.
+        let key_id = format!("key.{}", hex::encode(Sha256::digest(&key)));
+        query("INSERT INTO extension_publishers(id,public_key,active) VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET active=1")
+            .bind(&key_id).bind(&public_key).execute(&mut *tx).await.map_err(db)?;
+        adopt_data(&mut tx, &id, &key_id, &public_key, &trusted_key)
+            .await
+            .map_err(db)?;
+        query("UPDATE extensions SET publisher_id=? WHERE id=?")
+            .bind(&key_id)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+    }
     let changed =
         query("UPDATE extensions SET package_json=?,generation=?,enabled=CASE WHEN ?=1 THEN 0 ELSE enabled END WHERE id=? AND package_json=?")
             .bind(bytes)
@@ -369,6 +389,25 @@ pub(super) async fn change_version_with_key(
         eprintln!("Plugin '{id}' cache synchronization pending: {error}");
     }
     Ok((StatusCode::CREATED, Json(json!({"id":id}))))
+}
+
+/// Re-pins the private data of `extension` from the Ed25519 key `classical` to
+/// the hybrid publisher that signed with it.
+pub(super) async fn adopt_data(
+    conn: &mut sqlx::AnyConnection,
+    extension: &str,
+    key_id: &str,
+    public_key: &str,
+    classical: &str,
+) -> Result<(), sqlx::Error> {
+    query("UPDATE extension_data_namespaces SET publisher_id=?,publisher_key=? WHERE extension_id=? AND publisher_key=?")
+        .bind(key_id)
+        .bind(public_key)
+        .bind(extension)
+        .bind(classical)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 pub(super) async fn install_with_key(
@@ -404,6 +443,19 @@ pub(super) async fn install_with_key(
         .map_err(|_| err(StatusCode::BAD_REQUEST, "invalid_package"))?;
     // Duplicate IDs are refused: updates must not inherit previous consents.
     let mut tx = auth.store.pool().begin().await.map_err(db)?;
+    if key.len() > 32 {
+        // Data kept after an uninstall follows the publisher to its hybrid key.
+        let classical = STANDARD.encode(super::package::classical_key(&key));
+        adopt_data(
+            &mut tx,
+            &package.manifest.id,
+            &key_id,
+            &public_key,
+            &classical,
+        )
+        .await
+        .map_err(db)?;
+    }
     query("INSERT INTO extension_publishers(id,public_key,active) VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET active=1")
         .bind(&key_id).bind(&public_key).execute(&mut *tx).await.map_err(db)?;
     query("INSERT INTO extensions(id,publisher_id,package_json,generation,all_libraries) VALUES(?,?,?,?,?)")

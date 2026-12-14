@@ -25,6 +25,7 @@ pub(super) async fn fixture() -> (
         wasm: String::new(),
         sha256: String::new(),
         signature: String::new(),
+        ml_dsa_signature: None,
     };
     query("INSERT INTO extension_publishers(id,public_key,active) VALUES('test','synthetic',1)")
         .execute(store.pool())

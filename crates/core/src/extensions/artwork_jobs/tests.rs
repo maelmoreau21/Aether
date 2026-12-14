@@ -241,6 +241,7 @@ fn pick_series_details_provider_prefers_tmdb_for_episode_stills() {
                 wasm: String::new(),
                 sha256: String::new(),
                 signature: String::new(),
+                ml_dsa_signature: None,
             },
         )
     };

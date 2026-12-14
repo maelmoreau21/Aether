@@ -1096,6 +1096,7 @@ mod tests {
             wasm: String::new(),
             sha256: String::new(),
             signature: String::new(),
+            ml_dsa_signature: None,
         };
         for url in [
             "http://image.example.org/a.png",

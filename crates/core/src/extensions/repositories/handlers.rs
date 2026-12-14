@@ -246,6 +246,19 @@ pub(super) async fn install(
     if current.as_deref() != Some(snapshot.as_str()) {
         return Err(err(StatusCode::CONFLICT, "repository_changed"));
     }
+    // The publisher of a hybrid package is trusted with both keys. Older,
+    // Ed25519-only versions of the same plugin keep the classical key alone.
+    let public_key = match (&item.ml_dsa_public_key, &package.ml_dsa_signature) {
+        (Some(ml_dsa), Some(_)) => {
+            let decode = |key: &str| {
+                STANDARD
+                    .decode(key)
+                    .map_err(|_| err(StatusCode::BAD_REQUEST, "invalid_public_key"))
+            };
+            STANDARD.encode([decode(&item.public_key)?, decode(ml_dsa)?].concat())
+        }
+        _ => item.public_key,
+    };
     if input.confirm_downgrade {
         if !input.upgrade {
             return Err(err(
@@ -272,7 +285,7 @@ pub(super) async fn install(
             headers,
             input.extension_id,
             package,
-            item.public_key,
+            public_key,
             Some(guard),
             &input.approved_access,
         )
@@ -283,12 +296,12 @@ pub(super) async fn install(
             headers,
             input.extension_id,
             package,
-            item.public_key,
+            public_key,
             &input.approved_access,
         )
         .await
     } else {
-        super::super::install_with_key(auth, headers, package, item.public_key).await
+        super::super::install_with_key(auth, headers, package, public_key).await
     }
 }
 

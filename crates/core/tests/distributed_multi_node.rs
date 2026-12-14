@@ -258,6 +258,7 @@ async fn install_automatic_metadata_fixture(store: &IdentityStore, libraries: &[
         wasm: STANDARD.encode(&wasm),
         sha256: hex::encode(Sha256::digest(&wasm)),
         signature: String::new(),
+        ml_dsa_signature: None,
     };
     package.signature = STANDARD.encode(signing.sign(&package.signing_bytes().unwrap()).as_ref());
     aether_core::extensions::validate_package(&package, signing.public_key().as_ref()).unwrap();

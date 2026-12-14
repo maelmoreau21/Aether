@@ -140,6 +140,9 @@ installables. Une liste JSON nue de plugins (forme Jellyfin) est aussi acceptée
 - `permissions`/`httpHosts` (facultatifs) sont affichés avant installation ; s'ils
   sont présents, ils doivent correspondre exactement au manifeste signé.
 - `publisherId`/`publicKey` peuvent être redéfinis dans une version (rotation de clé).
+- `mlDsaPublicKey` (optionnel, extension ou version) : clé ML-DSA-65 en base64 du
+  même éditeur. Elle ne s'applique qu'aux paquets portant `mlDsaSignature`, et les
+  Cores antérieurs l'ignorent. `publicKey` reste la clé Ed25519.
 - À l'installation, le paquet doit porter l'`id`, la `version` et le `publisherId`
   de l'entrée ; sa signature Ed25519 reste la seule source de confiance.
 - Les champs inconnus sont ignorés.

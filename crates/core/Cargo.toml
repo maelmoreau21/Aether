@@ -44,6 +44,8 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls", 
 base64 = "0.23.1"
 flate2 = "1.1.11"
 ring = "0.17.14"
+# ML-DSA-65 signatures of extension packages (already built for rustls).
+aws-lc-rs = "1"
 wasmi = "=2.0.5"
 
 [dev-dependencies]

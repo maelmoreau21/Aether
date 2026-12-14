@@ -1,4 +1,5 @@
 use super::*;
+use aws_lc_rs::signature::{KeyPair as _, ML_DSA_65_SIGNING, PqdsaKeyPair};
 use axum::{
     body::Body,
     http::{Request, header},
@@ -188,6 +189,7 @@ async fn browser_repository_catalogue_version_trust_and_install() {
             wasm: STANDARD.encode(&wasm),
             sha256: hex::encode(Sha256::digest(&wasm)),
             signature: String::new(),
+            ml_dsa_signature: None,
         };
         package.signature = STANDARD.encode(key.sign(&package.signing_bytes().unwrap()).as_ref());
         let bytes = serde_json::to_vec(&package).unwrap();
@@ -324,6 +326,7 @@ async fn repository_catalogue_install_preserves_trust_signature_and_persistence(
         wasm: STANDARD.encode(&wasm),
         sha256: hex::encode(Sha256::digest(&wasm)),
         signature: String::new(),
+        ml_dsa_signature: None,
     };
     package.signature = STANDARD.encode(key.sign(&package.signing_bytes().unwrap()).as_ref());
     let package_bytes = serde_json::to_vec(&package).unwrap();
@@ -879,6 +882,7 @@ async fn versioned_catalogue_installs_zip_assets_and_older_versions() {
             wasm: STANDARD.encode(&wasm),
             sha256: hex::encode(Sha256::digest(&wasm)),
             signature: String::new(),
+            ml_dsa_signature: None,
         };
         package.signature = STANDARD.encode(key.sign(&package.signing_bytes().unwrap()).as_ref());
         let json_bytes = serde_json::to_vec(&package).unwrap();
@@ -900,6 +904,7 @@ async fn versioned_catalogue_installs_zip_assets_and_older_versions() {
         urls.push(url);
     }
     versions.reverse();
+    let ml_dsa = PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap();
     let image_url = format!("https://raw.githubusercontent.com/{run}/main/logo.svg");
     test_documents().lock().unwrap().insert(
         image_url.clone(),
@@ -907,7 +912,9 @@ async fn versioned_catalogue_installs_zip_assets_and_older_versions() {
     );
     let manifest_url = format!("https://raw.githubusercontent.com/{run}/main/manifest.json");
     let catalogue = json!({"apiVersion":2,"plugins":[{"id":"repo.versioned","name":"Versioned fixture","description":"Versioned catalogue",
-        "owner":"Tests","category":"Metadata","imageUrl":image_url,"publisherId":"repository-test","publicKey":public,"versions":versions}]});
+        "owner":"Tests","category":"Metadata","imageUrl":image_url,"publisherId":"repository-test","publicKey":public,
+        // Declared for the whole plugin: its Ed25519-only versions keep installing.
+        "mlDsaPublicKey":STANDARD.encode(ml_dsa.public_key().as_ref()),"versions":versions}]});
     test_documents().lock().unwrap().insert(
         manifest_url.clone(),
         serde_json::to_vec(&catalogue).unwrap(),
@@ -1002,6 +1009,47 @@ async fn versioned_catalogue_installs_zip_assets_and_older_versions() {
             .version,
         "1.0.0"
     );
+    // A hybrid release of the same plugin moves its trust to both keys.
+    let mut hybrid = installed.clone();
+    hybrid.manifest.version = "1.2.0".into();
+    let signed = hybrid.signing_bytes().unwrap();
+    hybrid.signature = STANDARD.encode(key.sign(&signed).as_ref());
+    let mut signature = vec![0; ML_DSA_65_SIGNING.signature_len()];
+    ml_dsa.sign(&signed, &mut signature).unwrap();
+    hybrid.ml_dsa_signature = Some(STANDARD.encode(signature));
+    let bytes = serde_json::to_vec(&hybrid).unwrap();
+    let url = format!("https://github.com/{run}/releases/download/v1.2.0/plugin.package.json");
+    let mut hybrid_catalogue = catalogue.clone();
+    hybrid_catalogue["plugins"][0]["versions"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"version":"1.2.0","sourceUrl":url,"checksum":hex::encode(Sha256::digest(&bytes))}));
+    test_documents().lock().unwrap().insert(url.clone(), bytes);
+    query("UPDATE extension_repositories SET manifest_json=? WHERE id=?")
+        .bind(hybrid_catalogue.to_string())
+        .bind(&id)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    let response = request(
+        &app,
+        &endpoint,
+        "POST",
+        &cookie,
+        &csrf,
+        json!({"extensionId":"repo.versioned","version":"1.2.0","upgrade":true}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let pinned: String = query_scalar("SELECT p.public_key FROM extensions e JOIN extension_publishers p ON p.id=e.publisher_id WHERE e.id='repo.versioned'")
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(
+        STANDARD.decode(pinned).unwrap(),
+        [key.public_key().as_ref(), ml_dsa.public_key().as_ref()].concat()
+    );
+    test_documents().lock().unwrap().remove(&url);
     // A catalogue that misdescribes the signed permissions is refused.
     let mut misleading = catalogue.clone();
     misleading["plugins"][0]["versions"][0]["permissions"] = json!(["images"]);

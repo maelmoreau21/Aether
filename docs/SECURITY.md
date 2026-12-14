@@ -216,11 +216,6 @@ n'est effectif que si l'autre extrémité le propose. Les autres connexions des
 applications (lecteur vidéo, images, WebSocket de télécommande) passent par la pile
 TLS de la plateforme, qu'Aether ne contrôle pas.
 
-Les paquets d'extensions peuvent être signés en hybride Ed25519 + ML-DSA-65
-(roadmap 1.5, voir [EXTENSIONS_API.md](EXTENSIONS_API.md)). Un paquet Ed25519 seul
-reste accepté pendant la transition : la protection contre une signature forgée ne
-vaut que pour les extensions déjà passées à une clé hybride.
-
 Le MAC de contrôle lie désormais les octets des réponses JSON. Le relais lie ses
 métadonnées par signature et ses octets par TLS sur les liens non fiables. Ne pas
 confondre cela avec un MAC de contenu indépendant du transport sur un bridge HTTP.
@@ -232,6 +227,49 @@ Les URL sont porteuses : expurger leurs queries dans tout proxy/journal. Les
 anciens rapports synthétiques conservés ont été expurgés sans changer les
 observations de lecture ; aucune nouvelle preuve n'est déduite de ces anciens
 rapports. L'amorçage ne peut plus reconstituer une identité déjà appairée.
+
+## Cryptographie post-quantique
+
+État au 14 décembre 2026. La menace visée aujourd'hui est « enregistrer maintenant,
+déchiffrer plus tard » sur les échanges ; la falsification de signatures ne devient
+possible qu'avec un ordinateur quantique en service. La règle est l'hybride : la
+partie classique n'est jamais retirée. Inventaire détaillé et travaux restants :
+[ROADMAP.md](ROADMAP.md), phase 1.
+
+### Ce qu'Aether garantit
+
+- **Node ↔ Core, dans les deux sens** : `X25519MLKEM768` proposé en premier sur les
+  connexions HTTPS, prouvé par test. Le HTTP interne autorisé (loopback ou réseau
+  déclaré fiable) n'est pas chiffré du tout.
+- **Appels HTTPS sortants du Core et appels API des applications** (`crates/client`) :
+  même préférence, prouvée par test. Elle n'a d'effet que si l'autre extrémité la
+  propose.
+- **Secrets symétriques** : jetons de session, clés d'API, secrets Node et clés de
+  sauvegarde générés sur 256 bits ; sauvegardes en HKDF-SHA256 + ChaCha20-Poly1305,
+  preuves en HMAC-SHA256, mots de passe en Argon2id. Les codes courts saisis à la
+  main restent limités en débit et à usage unique.
+- **Extensions** : signature hybride Ed25519 + ML-DSA-65 acceptée et exigée pour
+  toute extension passée à une clé hybride (voir
+  [EXTENSIONS_API.md](EXTENSIONS_API.md)). Les paquets Ed25519 seuls restent
+  acceptés pendant la transition, et le catalogue publié en est encore là.
+
+### Ce qui dépend de tiers
+
+| Liaison ou preuve | Qui décide | Aujourd'hui |
+| --- | --- | --- |
+| Navigateur → Aether | Navigateur et proxy inverse | Hybride seulement si le proxy le propose (Go récent ou OpenSSL ≥ 3.5) ; guide et contrôle dans l'administration : étape 1.6 |
+| Certificats TLS | Autorités de certification | ECDSA/RSA ; aucun certificat post-quantique dans la PKI web |
+| Core → PostgreSQL, Core → SMTP | Serveur distant | rustls + aws-lc-rs côté Aether ; négociation hybride non testée |
+| Lecteur vidéo, images et WebSocket des applications | Pile TLS de la plateforme | Non contrôlé par Aether |
+| Connexion par fournisseur OIDC | Fournisseur | Jetons RS256/384/512 ou ES256 |
+| Passkeys | Authentificateur et navigateur | ES256, Ed25519 ou RS256 |
+| TOTP | Applications d'authentification | HMAC-SHA1 (RFC 6238), sûr en pratique |
+| Signature des applications distribuées | Plateformes (Android, Apple, Windows) | Algorithmes imposés, non post-quantiques |
+
+La confiance initiale dans une clé d'éditeur d'extension vient d'un catalogue
+téléchargé en HTTPS, donc authentifié par un certificat classique. La clé hybride
+protège les mises à jour des extensions déjà installées, pas cette première
+installation face à un attaquant capable de forger un certificat.
 
 ## Durcissement opérationnel & Alignement OWASP ASVS 5.0.0 (Niveau 2)
 

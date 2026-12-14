@@ -2850,12 +2850,23 @@ async fn private_extension_update_migrates_atomically_and_rollback_restores_snap
 /// Ed25519 alone, and can still be rolled back.
 #[tokio::test]
 async fn publisher_turns_hybrid_keeping_private_data_and_rollback() {
-    use aether_core::database::{query, query_as, query_scalar};
-    use aws_lc_rs::signature::{KeyPair as _, ML_DSA_65_SIGNING, PqdsaKeyPair};
     let temp = tempfile::tempdir().unwrap();
     let store = IdentityStore::open(&temp.path().join("hybrid.sqlite"))
         .await
         .unwrap();
+    publisher_turns_hybrid(store).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an empty, disposable PostgreSQL 19 database and MEDIA_TEST_POSTGRES_URL"]
+async fn publisher_turns_hybrid_on_postgresql() {
+    let url = Zeroizing::new(std::env::var("MEDIA_TEST_POSTGRES_URL").unwrap());
+    publisher_turns_hybrid(IdentityStore::open_postgres(&url).await.unwrap()).await;
+}
+
+async fn publisher_turns_hybrid(store: IdentityStore) {
+    use aether_core::database::{query, query_as, query_scalar};
+    use aws_lc_rs::signature::{KeyPair as _, ML_DSA_65_SIGNING, PqdsaKeyPair};
     store
         .bootstrap(
             "hybrid-admin",

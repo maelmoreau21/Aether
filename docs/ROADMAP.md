@@ -65,11 +65,11 @@ jamais la partie classique tant que les implémentations post-quantiques sont je
 | Mots de passe | Argon2id | Sûr | Aucune |
 | Preuves Core ↔ Node, jetons de flux | HMAC-SHA256 | Sûr (clé ≥ 256 bits) | Audit des longueurs de clés et jetons |
 | Jetons de session, CSRF, appairage | aléatoire système | Sûr si ≥ 256 bits | Audit des longueurs |
-| Sortant du Core (TMDb, *arr, OIDC, dépôts d'extensions) | `reqwest` + rustls 0.23 | À prouver : hybride si le fournisseur aws-lc-rs est actif | Forcer aws-lc-rs, préférer `X25519MLKEM768`, test qui vérifie le groupe négocié |
+| Sortant du Core (TMDb, *arr, OIDC, dépôts d'extensions) | `reqwest` + rustls 0.23 + aws-lc-rs | Hybride `X25519MLKEM768` en premier choix, prouvé le 14 décembre 2026 (étape 1.2) ; effectif si le service le propose | Fait |
 | Core → PostgreSQL | `sqlx` rustls aws-lc-rs | Hybride seulement si le serveur PG le propose (OpenSSL ≥ 3.5) | Documenter, test d'intégration |
 | Core → SMTP | `lettre` rustls aws-lc-rs | Dépend du serveur SMTP | Documenter |
 | Node ↔ Core (transport, les deux sens) | rustls + aws-lc-rs depuis le 7 décembre 2026 (étape 1.3) | Hybride `X25519MLKEM768` en premier choix ; effectif si le proxy en face le propose | Fait ; reste à le prouver entre deux machines (phase 5) |
-| Applications (Android, iOS, desktop) via `crates/client` | rustls avec fournisseur **ring** | **Non PQ** : ring n'implémente pas ML-KEM | Passer à aws-lc-rs (build CMake/NDK dans l'image Android) ou à un fournisseur offrant ML-KEM |
+| Applications (Android, iOS, desktop) via `crates/client` | rustls + aws-lc-rs depuis le 14 décembre 2026 (étape 1.2) | Hybride pour les appels à l'API ; affiches, flux vidéo et WebSocket des applications passent par la pile TLS de la plateforme | Compiler et prouver sur appareil (1.4) |
 | Signatures d'extensions et des dépôts | Ed25519 (`extensions/package.rs`, `repositories.rs`, `extension-pack`) | **Non PQ** | Signature hybride Ed25519 + ML-DSA-65, nouveau format versionné ; dépôt Aether-Plugins à signer aussi |
 | Passkeys (WebAuthn) | ES256, Ed25519, RS256 | Non PQ, dépend des authentificateurs | Accepter ML-DSA (COSE) dès qu'authentificateurs et navigateurs le proposent |
 | Jetons OIDC du fournisseur | RS256/384/512, ES256 vérifiés | Non PQ, choisi par le fournisseur | Accepter ML-DSA (JOSE) quand les fournisseurs le publient |
@@ -80,9 +80,13 @@ jamais la partie classique tant que les implémentations post-quantiques sont je
 ### Travaux
 
 - [ ] **1.1 Audit** : longueur de toutes les clés, jetons et sels ; aucun secret symétrique < 256 bits.
-- [ ] **1.2 TLS hybride côté Aether** : un seul fournisseur crypto (aws-lc-rs) dans le Core, le Node
+- [x] **1.2 TLS hybride côté Aether** : un seul fournisseur crypto (aws-lc-rs) dans le Core, le Node
       et `crates/client`, `X25519MLKEM768` en premier choix ; test qui échoue si le groupe négocié
       n'est pas hybride face à un serveur qui le propose.
+      Fait le 14 décembre 2026 (branche `claude/pq-1.2-hybrid-tls`) : `crates/client` quitte `ring`
+      (TLS et vérificateur SSO) ; rustls n'a plus de fournisseur `ring` dans le workspace. Tests :
+      `crates/client/tests/tls.rs` et `crates/core/tests/tls_outbound.rs`. La compilation des
+      applications complètes reste l'étape 1.4.
 - [x] **1.3 Node → Core** : remplacer `tokio-native-tls` par rustls, sans changer le protocole Node.
       Fait le 7 décembre 2026 (branche `claude/pq-1.3-node-rustls`) : rustls 0.23 + aws-lc-rs,
       `X25519MLKEM768` puis X25519, P-256, P-384 ; OpenSSL et `native-tls` ne sont plus dans le

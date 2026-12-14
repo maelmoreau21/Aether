@@ -31,7 +31,7 @@ RUN curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/grad
 
 RUN rustup target add aarch64-linux-android x86_64-linux-android
 
-# The NDK's clang links the Rust library and compiles `ring`'s C/assembly.
+# The NDK's clang links the Rust library and compiles aws-lc's C/assembly.
 ENV CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang \
     CC_aarch64_linux_android=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang \
     AR_aarch64_linux_android=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar \

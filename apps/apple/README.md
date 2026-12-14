@@ -55,8 +55,9 @@ fait la même chose sur un runner macOS et compile les deux apps sans signature
 (`CODE_SIGNING_ALLOWED=NO`, appareils et simulateurs) ; les `.ipa` non signés
 sont publiés comme artefact (`aether-apple`) et joints aux releases GitHub.
 
-Sans Mac, la partie Rust se vérifie dans Docker (bibliothèques statiques des
-quatre cibles Apple, sans édition de liens) :
+Sans Mac, seuls le cœur Rust (build Linux) et ses bindings Swift se vérifient
+dans Docker ; les cibles Apple demandent les SDK d'Apple (aws-lc) et ne sont
+compilées que par le workflow macOS :
 
 ```sh
 docker build -t aether-apple-check apps/apple/docker

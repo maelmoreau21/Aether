@@ -209,6 +209,13 @@ vaut absence) ; ces racines sont lues à la première connexion HTTPS, un change
 de CA demande donc un redémarrage du Node ou du Core. Le protocole Node, ses signatures et ses
 en-têtes sont inchangés.
 
+Depuis le 14 décembre 2026 (roadmap 1.2), les appels HTTPS sortants du Core et les
+appels à l'API faits par `crates/client` (applications) utilisent eux aussi
+aws-lc-rs et proposent `X25519MLKEM768` en premier, avec repli classique ; l'hybride
+n'est effectif que si l'autre extrémité le propose. Les autres connexions des
+applications (lecteur vidéo, images, WebSocket de télécommande) passent par la pile
+TLS de la plateforme, qu'Aether ne contrôle pas.
+
 Le MAC de contrôle lie désormais les octets des réponses JSON. Le relais lie ses
 métadonnées par signature et ses octets par TLS sur les liens non fiables. Ne pas
 confondre cela avec un MAC de contenu indépendant du transport sur un bridge HTTP.

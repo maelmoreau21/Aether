@@ -73,19 +73,14 @@ fn user_agent(device: &str) -> String {
     format!("Aether/{} ({})", env!("CARGO_PKG_VERSION"), device.trim())
 }
 
-/// Mozilla's roots through `ring`: identical on every platform, no native
-/// verifier to initialize. A self-signed Core is not trusted (use a real
-/// certificate, or plain HTTP on a private network). Public so that an
-/// application's other connections (the remote-control WebSocket) trust the
-/// same roots.
+/// Mozilla's roots through aws-lc-rs: identical on every platform, no native
+/// verifier to initialize. Its default groups offer the hybrid post-quantum
+/// `X25519MLKEM768` first and fall back to classical ones for older servers.
+/// A self-signed Core is not trusted (use a real certificate, or plain HTTP on
+/// a private network). Public so that an application's other connections (the
+/// remote-control WebSocket) trust the same roots.
 pub fn tls_config() -> Result<rustls::ClientConfig> {
-    // Known non-post-quantum spot (docs/ROADMAP.md, step 1.4): ring has no
-    // ML-KEM. Leaving it needs aws-lc-rs in the Android/iOS builds.
-    #[expect(
-        deprecated,
-        reason = "ring provider kept until the aws-lc-rs mobile builds of ROADMAP 1.4"
-    )]
-    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
@@ -282,11 +277,12 @@ impl Client {
     /// `error`. No network: the request only exists once the browser opens it.
     pub fn start_sso(&self, redirect: &str) -> Result<SsoRequest> {
         let mut secret = [0u8; 32];
-        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut secret)
-            .map_err(|_| Error::InvalidUrl)?;
+        aws_lc_rs::rand::fill(&mut secret).map_err(|_| Error::InvalidUrl)?;
         let verifier = hex(&secret);
         let challenge =
-            hex(ring::digest::digest(&ring::digest::SHA256, verifier.as_bytes()).as_ref());
+            hex(
+                aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, verifier.as_bytes()).as_ref(),
+            );
         let mut url = self
             .base
             .join("api/v1/auth/oidc/app/start")

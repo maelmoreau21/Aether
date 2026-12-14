@@ -182,7 +182,7 @@ L'initialisation d'une instance neuve peut s'effectuer de deux manières exclusi
 1. **CLI interactive locale (`media-bootstrap`)** : accès direct au terminal et au système de fichiers, sans passer par HTTP.
 2. **API Web (`POST /api/v1/auth/bootstrap`) protégée par jeton secret** :
    - Exige la fourniture d'un **secret d'installation à usage unique** (`bootstrap_token`).
-   - Ce jeton est configuré via `MEDIA_BOOTSTRAP_TOKEN` ou généré aléatoirement au démarrage (aléa cryptographique 128 bits), affiché dans les journaux console du conteneur et écrit dans `<data_dir>/.bootstrap_token` (droits `0o600`).
+   - Ce jeton est configuré via `MEDIA_BOOTSTRAP_TOKEN` ou généré aléatoirement au démarrage (aléa cryptographique 256 bits), affiché dans les journaux console du conteneur et écrit dans `<data_dir>/.bootstrap_token` (droits `0o600`).
    - L'endpoint vérifie l'Origine HTTP, applique une limitation de débit stricte et compare le jeton en **temps constant**.
    - Dès la création du premier administrateur, le jeton est détruit en mémoire, le fichier `.bootstrap_token` est supprimé du disque et la route est **définitivement verrouillée** (`403 Forbidden`).
    - **Option de verrouillage total HTTP** : la variable `MEDIA_DISABLE_HTTP_BOOTSTRAP=true` désactive intégralement la route HTTP de bootstrap, imposant l'usage exclusif de la CLI `media-bootstrap`.
@@ -243,7 +243,7 @@ Aether applique les exigences du standard **OWASP ASVS 5.0.0 Niveau 2** pour les
    - Protection contre le déni de service (DoS) : les attaques par force brute ou bourrage d'identifiants provenant d'une IP malveillante ne bloquent aucun utilisateur légitime naviguant depuis une autre adresse.
    - Nettoyage opportuniste et mémoire bornée des anciennes fenêtres d'étranglement.
 2. **V3 — Gestion des Sessions** :
-   - Jetons de session de 256 bits d'aléa système (`ring::rand::SystemRandom`).
+   - Jetons de session de 256 bits d'aléa système (générateur du système d'exploitation, via `getrandom`).
    - Secrets de session jamais persistés en clair en base (uniquement hash SHA-256).
    - Cookies `HttpOnly`, `SameSite=Strict`, et `Secure` inconditionnel en HTTPS.
    - Expiration absolue (12 h) et expiration d'inactivité (30 min) validées à chaque requête.

@@ -77,12 +77,9 @@ pub(crate) fn device_label(headers: &HeaderMap) -> String {
         .take(256)
         .collect()
 }
+/// Session, API-key, OIDC and pairing secrets: 256 random bits, 64 hex characters.
 pub(crate) fn random_token() -> String {
-    format!(
-        "{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    )
+    media_contracts::protocol::random_secret_hex()
 }
 pub(crate) fn hash(raw: &str) -> String {
     hex::encode(Sha256::digest(raw.as_bytes()))

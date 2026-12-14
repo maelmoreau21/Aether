@@ -150,6 +150,7 @@ async fn application_events_are_opt_in_owned_revocable_and_imports_are_silent() 
             wasm: STANDARD.encode(&wasm),
             sha256: hex::encode(Sha256::digest(&wasm)),
             signature: String::new(),
+            ml_dsa_signature: None,
         };
         package.signature = STANDARD.encode(key.sign(&package.signing_bytes().unwrap()).as_ref());
         crate::extensions::install_internal_with_key(

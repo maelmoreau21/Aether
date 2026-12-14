@@ -87,6 +87,7 @@ struct Item {
     image_url: Option<String>,
     publisher_id: String,
     public_key: String,
+    ml_dsa_public_key: Option<String>,
     source_url: String,
     checksum: String,
     target_abi: Option<String>,

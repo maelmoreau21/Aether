@@ -352,6 +352,7 @@ async fn avatar_policy_is_independent_of_active_plugins() {
         sha256: String::new(),
         wasm: String::new(),
         signature: String::new(),
+        ml_dsa_signature: None,
     };
     aether_core::database::query(
         "INSERT INTO extension_publishers(id,public_key) VALUES('fixture','synthetic')",

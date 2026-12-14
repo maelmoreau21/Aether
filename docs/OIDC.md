@@ -134,7 +134,7 @@ indisponible. Le callback retourne une erreur JSON générique sans recopier le 
 les claims, l'URL fournisseur ou les descriptions d'erreur du fournisseur.
 
 Code flow confidentiel avec HTTP Basic au token endpoint et PKCE S256. State,
-nonce, verifier et liaison navigateur utilisent chacun 244 bits d'aléa système.
+nonce, verifier et liaison navigateur utilisent chacun 256 bits d'aléa système.
 Le state est haché en SQLite ; verifier/nonce sont conservés temporairement dans
 `oidc_flows` (5 min). Le verifier ne figure jamais dans une URL. State et nonce
 figurent dans la requête d’autorisation OIDC ; ils ne sont pas journalisés par

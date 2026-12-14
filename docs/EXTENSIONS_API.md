@@ -71,6 +71,24 @@ approbation manuelle. Son digest identifie la clé côté Core, indépendamment 
 nom d’auteur. Aucune clé privée dans le serveur. Les anciennes routes de gestion
 de clés sont conservées pour compatibilité des outils existants.
 
+### Signature hybride post-quantique
+
+Un paquet peut porter, en plus de `signature`, un champ `mlDsaSignature` :
+signature ML-DSA-65 (FIPS 204, mode pur, sans contexte) des mêmes octets. Une clé
+d'éditeur est soit la clé Ed25519 (32 octets), soit la clé Ed25519 suivie de la
+clé ML-DSA-65 (1 984 octets), en base64 dans `publicKey`. Avec une clé hybride les
+deux signatures sont exigées ; avec une clé Ed25519 seule, seule la signature
+classique est vérifiée (transition). Les paquets Ed25519 restent acceptés ; leur
+refus sera annoncé dans une version ultérieure.
+
+Une extension installée avec une clé Ed25519 passe à la clé hybride par une mise
+à jour signée par les deux, dont la partie Ed25519 est celle déjà approuvée. Ses
+données privées suivent. Ensuite, une mise à jour ou un retour à une version du
+catalogue signée Ed25519 seul est refusé ; le rollback de la version précédente
+reste possible et garde la clé hybride. La clé hybride est une entrée distincte :
+révoquer la clé Ed25519 d'un éditeur ne la révoque pas. Un Core antérieur à ce format refuse un
+paquet portant `mlDsaSignature`.
+
 Le paquet est conservé en base applicative, hors médias; installation atomique
 par insertion et unicité. Installation et activation restent séparées.
 Une route de mise à jour en place existe désormais, mais son parcours complet
@@ -259,6 +277,9 @@ Pour l'auteur d'un paquet, l'outil de signature est générique :
 cargo build -p aether-core --bin media-extension-pack --bin media-extension-worker -j 1
 media-extension-pack keygen CHEMIN_PRIVE.pk8
 media-extension-pack pack MANIFEST.json MODULE.wasm CHEMIN_PRIVE.pk8 IDENTIFIANT_EDITEUR PAQUET.json
+# Hybride : une clé ML-DSA en plus, puis son chemin en dernier argument de pack.
+media-extension-pack keygen-pq CHEMIN_PQ.pk8
+media-extension-pack public-key CHEMIN_PRIVE.pk8 CHEMIN_PQ.pk8
 ```
 
 Les chemins sont ceux de l'auteur, jamais des chemins NAS envoyés par le

@@ -13,9 +13,10 @@ name = "aether-client"
 version = "0.1.0"
 dependencies = [
  "aether-core",
+ "aws-lc-rs",
  "axum",
+ "rcgen",
  "reqwest",
- "ring",
  "rustls",
  "serde",
  "serde_json",
@@ -41,6 +42,7 @@ name = "aether-core"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "aws-lc-rs",
  "axum",
  "base64 0.23.1",
  "bytes",
@@ -60,9 +62,11 @@ dependencies = [
  "media-node",
  "qrcode",
  "quick-xml",
+ "rcgen",
  "reqwest",
  "ring",
  "rpassword",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
@@ -2395,6 +2399,7 @@ name = "media-contracts"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "getrandom 0.4.4",
  "hex",
  "serde",
  "serde_json",
@@ -3451,7 +3456,6 @@ dependencies = [
  "aws-lc-rs",
  "log",
  "once_cell",
- "ring",
  "rustls-pki-types",
  "rustls-webpki",
  "subtle",

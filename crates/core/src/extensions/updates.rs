@@ -116,8 +116,8 @@ pub(super) async fn rollback(
     let _lock = MUTATIONS.lock().await;
     let mut conn = auth.store.pool().acquire().await.map_err(db)?;
     let mut tx = crate::database::begin_write(&mut conn).await.map_err(db)?;
-    let saved: Option<(String, String, String, String, String)> = query_as(
-        "SELECT r.package_json,r.settings_json,r.target_sha256,e.package_json,p.public_key \
+    let saved: Option<(String, String, String, String, String, String)> = query_as(
+        "SELECT r.package_json,r.settings_json,r.target_sha256,e.package_json,p.public_key,p.id \
             FROM extension_update_revisions r \
             JOIN extensions e ON e.id=r.extension_id \
             JOIN extension_publishers p ON p.id=e.publisher_id AND p.active=1 \
@@ -127,7 +127,7 @@ pub(super) async fn rollback(
     .fetch_optional(&mut *tx)
     .await
     .map_err(db)?;
-    let (previous, settings, target, current, key) =
+    let (previous, settings, target, current, public_key, key_id) =
         saved.ok_or_else(|| err(StatusCode::CONFLICT, "extension_rollback_unavailable"))?;
     let package: Package = serde_json::from_str(&previous)
         .map_err(|_| err(StatusCode::CONFLICT, "installed_package_invalid"))?;
@@ -140,9 +140,15 @@ pub(super) async fn rollback(
         return Err(err(StatusCode::CONFLICT, "extension_changed"));
     }
     let key = STANDARD
-        .decode(key)
+        .decode(&public_key)
         .map_err(|_| err(StatusCode::CONFLICT, "invalid_public_key"))?;
-    validate_package(&package, &key).map_err(|code| err(StatusCode::CONFLICT, code))?;
+    // A snapshot taken before the publisher turned hybrid only carries the
+    // Ed25519 signature; it was verified when installed and the pin stays hybrid.
+    let verification_key = match package.ml_dsa_signature {
+        Some(_) => key.as_slice(),
+        None => super::package::classical_key(&key),
+    };
+    validate_package(&package, verification_key).map_err(|code| err(StatusCode::CONFLICT, code))?;
     if package.manifest.id != id || package.publisher_id != active.publisher_id {
         return Err(err(StatusCode::CONFLICT, "publisher_mismatch"));
     }
@@ -174,6 +180,14 @@ pub(super) async fn rollback(
     ] {
         query(sqlx::AssertSqlSafe(format!("INSERT INTO {destination} SELECT * FROM extension_update_{snapshot} WHERE extension_id=?")))
             .bind(&id).execute(&mut *tx).await.map_err(db)?;
+    }
+    if key.len() > super::package::classical_key(&key).len() {
+        // The restored data may still be pinned to the key used before the
+        // publisher turned hybrid.
+        let classical = STANDARD.encode(super::package::classical_key(&key));
+        install::adopt_data(&mut tx, &id, &key_id, &public_key, &classical)
+            .await
+            .map_err(db)?;
     }
     query("INSERT INTO extension_object_chunks SELECT c.* FROM extension_update_chunks c JOIN extension_update_objects o ON o.id=c.object_id WHERE o.extension_id=?")
         .bind(&id).execute(&mut *tx).await.map_err(db)?;

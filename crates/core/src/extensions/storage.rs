@@ -515,6 +515,7 @@ mod tests {
             wasm: STANDARD.encode(module),
             sha256: hex::encode(Sha256::digest(module)),
             signature: String::new(),
+            ml_dsa_signature: None,
         };
         persist(&store, &package).await.unwrap();
         assert_eq!(wasm(&store, &package).await.unwrap(), package.wasm);

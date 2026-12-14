@@ -498,12 +498,14 @@ pub fn random_nonce_hex() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 
+/// 256 bits from the operating-system RNG, as 64 lowercase hex characters.
+///
+/// Same shape as the former two concatenated UUIDv4s, which carried only 244 random bits.
+/// Panics only if the OS RNG is unavailable, as `uuid::Uuid::new_v4` already does.
 pub fn random_secret_hex() -> String {
-    format!(
-        "{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    )
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).expect("operating-system random generator unavailable");
+    hex::encode(bytes)
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -612,11 +614,7 @@ pub fn compute_enrollment_mutual_proof(
 }
 
 pub fn generate_enrollment_token() -> (String, String) {
-    let raw = format!(
-        "mnet_{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    );
+    let raw = format!("mnet_{}", random_secret_hex());
     let hash = sha256_hex(raw.as_bytes());
     (raw, hash)
 }
@@ -1081,6 +1079,25 @@ mod tests {
         }"#;
         let hb2: HeartbeatPayload = serde_json::from_str(modern_json).unwrap();
         assert_eq!(hb2.version.as_deref(), Some("0.1.0-beta"));
+    }
+
+    #[test]
+    fn random_secrets_carry_256_random_bits() {
+        let secrets: Vec<String> = (0..64).map(|_| random_secret_hex()).collect();
+        assert!(secrets.iter().all(|s| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        }));
+        // A UUIDv4 fixes the version nibble at index 12 and the variant bits at index 16:
+        // the former two-UUID secrets had only 244 random bits.
+        for index in [12, 16, 44, 48] {
+            let values: std::collections::HashSet<u8> =
+                secrets.iter().map(|s| s.as_bytes()[index]).collect();
+            assert!(values.len() > 4, "hex digit {index} is not random");
+        }
+        let (token, _) = generate_enrollment_token();
+        assert_eq!(token.len(), "mnet_".len() + 64);
     }
 
     #[test]

@@ -573,6 +573,7 @@ mod tests {
             wasm: String::new(),
             sha256: String::new(),
             signature: String::new(),
+            ml_dsa_signature: None,
         };
         query("INSERT INTO extensions(id,publisher_id,package_json,enabled,generation) VALUES(?,'storage-publisher',?,1,'one')").bind(id).bind(serde_json::to_string(&package).unwrap()).execute(store.pool()).await.unwrap();
         Context {

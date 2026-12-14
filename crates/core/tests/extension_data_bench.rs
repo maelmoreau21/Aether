@@ -40,6 +40,7 @@ async fn fixture(store: &IdentityStore) -> Context {
             wasm: base64::engine::general_purpose::STANDARD.encode(&module),
             sha256: String::new(),
             signature: String::new(),
+            ml_dsa_signature: None,
         })
         .unwrap();
         println!(

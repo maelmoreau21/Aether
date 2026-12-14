@@ -140,11 +140,17 @@ pub struct Package {
     pub publisher_id: String,
     pub wasm: String,
     pub sha256: String,
+    /// Ed25519 signature of [`Package::signing_bytes`].
     pub signature: String,
+    /// ML-DSA-65 signature (FIPS 204) of the same bytes. Present in hybrid
+    /// packages; required when the publisher is trusted with a hybrid key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ml_dsa_signature: Option<String>,
 }
 
 impl Package {
-    /// Exact signing input: compact serde JSON tuple, in this field order.
+    /// Exact signing input of both signatures: compact serde JSON tuple, in this
+    /// field order.
     pub fn signing_bytes(&self) -> Result<Vec<u8>, serde_json::Error> {
         serde_json::to_vec(&(
             "media-extension-package-v1",

@@ -52,6 +52,7 @@ fn create_package(key: &Ed25519KeyPair, id: &str, version: &str, wasm_bytes: Vec
         sha256: hex::encode(Sha256::digest(&wasm_bytes)),
         wasm: STANDARD.encode(&wasm_bytes),
         signature: String::new(),
+        ml_dsa_signature: None,
     };
     p.signature = STANDARD.encode(key.sign(&p.signing_bytes().unwrap()).as_ref());
     p

@@ -576,8 +576,14 @@ async fn descriptor_for_asset(
                 "assUrl": matches!(track.codec_name.as_deref(), Some("ass" | "ssa")).then(|| format!("/api/v1/assets/{asset_id}/prepared/subtitle-ass-{}",track.index)) }));
     }
     // Every other embedded audio track becomes selectable through fallback transcoding
-    // (video copied when the browser decodes it): direct play only reaches the default one.
-    if audio_transcoding && original_audio.len() > 1 {
+    // (video copied when the browser decodes it) or, for cinema codecs, through the client's
+    // own decoder: direct play only reaches the default one.
+    let client_decodable = |track: &media_node::probe::Track| {
+        media_node::packaging::client_decodable(track.codec_name.as_deref())
+    };
+    if original_audio.len() > 1
+        && (audio_transcoding || original_audio.iter().any(|track| client_decodable(track)))
+    {
         // The track a browser plays from the original (flagged default, else the first)
         // stays direct play: its source is the original itself, with a known language.
         let browser_default = original_audio
@@ -623,6 +629,9 @@ async fn descriptor_for_asset(
                 );
                 alias["tracks"] = json!([track]);
                 sources.push(alias);
+                continue;
+            }
+            if !audio_transcoding && !client_decodable(track) {
                 continue;
             }
             sources.push(json!({
@@ -847,6 +856,15 @@ async fn descriptor_for_asset(
             "video": video_transcoding,
             "toneMapping": encodes.0.tonemap,
             "maxKbps": encodes.0.max_kbps,
+        });
+    }
+    // Original packets for the client's own decoder: no server setting, nothing is encoded.
+    if let Some(duration) = total_dur
+        && original_audio.iter().any(|track| client_decodable(track))
+    {
+        desc["clientAudio"] = json!({
+            "url": format!("/api/v1/assets/{asset_id}/prepared/packets-"),
+            "durationSeconds": duration,
         });
     }
     if let Some(orig) = failover_from {

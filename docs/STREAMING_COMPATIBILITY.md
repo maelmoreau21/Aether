@@ -1,5 +1,36 @@
 # Compatibilité observée — P0 natif et limite de sélection audio
 
+## Audio de cinéma décodé par l’appareil — 17 décembre 2026
+
+Le serveur n’encode rien par défaut (`audioTranscodingEnabled` et `videoTranscodingEnabled`
+à `false`). E-AC-3, AC-3, DTS et TrueHD se lisent quand même partout où l’interface web
+tourne (navigateurs, application de bureau) : si le navigateur ne décode pas la piste choisie,
+l’appareil la décode lui-même. L’image reste en lecture directe.
+
+- Le descripteur annonce `clientAudio` (`url`, `durationSeconds`) dès qu’une piste de ces codecs
+  existe, et chaque piste intégrée de ces codecs devient sélectionnable, sans réglage serveur.
+- `prepared/packets-{index}-chunk-{n}` : copie des paquets d’origine par fenêtres de 10 s
+  (une seconde de marge de chaque côté, 32 Mio au plus) en MP4 fragmenté, instants de la source
+  décalés de +10 s. Mêmes droits, mêmes limites et même file que les fenêtres Opus.
+- `apps/web/src/lib/player/audio-decoder/` : un worker décode la fenêtre avec les décodeurs de
+  FFmpeg compilés en WebAssembly (`decoder.wasm`, reconstruit par `scripts/build-audio-decoder.sh`,
+  chargé à la première lecture concernée) et la rend en FLAC, de durée exacte, à l’élément audio
+  séparé déjà synchronisé (`decoded-audio.ts`). Stéréo ou tous les canaux selon le réglage de
+  lecture « canaux audio ».
+- Ce chemin passe avant l’encodage audio du serveur. Il demande WebAssembly SIMD et FLAC dans
+  Media Source Extensions ; sinon l’ancien comportement s’applique.
+
+Le « transcodage client » WebCodecs précédent est retiré : il n’envoyait jamais d’image ni de son
+au lecteur. Réduire la qualité vidéo demande toujours l’encodage vidéo du serveur : le faire sur
+l’appareil imposerait de recevoir d’abord l’original entier.
+
+Vérifié : décodage des quatre codecs en 5.1 comparé à FFmpeg sur 34 s, même instant à
+l’échantillon près et écart maximal de 7·10⁻⁵, jonctions comprises ; 10 s décodées en 40 à 170 ms
+sous Node ; paquets produits par FFmpeg 7.1 et 9.1. Chromium, avec la politique de sécurité du
+Core : lecture, jonction de fenêtres, saut, changement de piste, fin puis relecture. Non vérifié :
+l’application Windows elle-même, une vraie piste Atmos ou DTS-HD MA, Firefox, Safari et la charge
+d’un NAS sur un remux 4K.
+
 ## Transcodage de secours et confort de lecture — 9 novembre 2026
 
 La lecture directe reste la règle. Le transcodage n'intervient que dans ces cas, décidés

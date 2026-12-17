@@ -1,9 +1,4 @@
 import type { Media, Source } from './types';
-import {
-  canClientTranscode,
-  detectClientTranscodeCapabilities,
-  type ClientTranscodeCapabilities
-} from './client-transcode';
 
 /**
  * Fallback transcoding, decided in the browser from the descriptor's `transcode` offer.
@@ -69,8 +64,6 @@ export interface TranscodeOptions {
 
 export interface TranscodePlan {
   reason: TranscodeReason;
-  /** Where transcoding runs; defaults to `'server'`. `'client'` runs in the browser even if server transcoding is off. */
-  mode?: 'server' | 'client';
   video: number;
   audio?: number;
   subtitle?: number;
@@ -89,16 +82,13 @@ export interface Environment {
   /** HTMLMediaElement.canPlayType, for passthrough codecs. */
   canPlay: (mime: string) => string;
   hdrDisplay: boolean;
-  /** Browser-side WebCodecs transcoding capabilities when server transcoding is off. */
-  clientTranscode?: ClientTranscodeCapabilities;
 }
 
 export function browserEnvironment(video: HTMLVideoElement): Environment {
   return {
     mse: mime => typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported(mime),
     canPlay: mime => video.canPlayType?.(mime) ?? '',
-    hdrDisplay: typeof matchMedia === 'function' && (matchMedia('(dynamic-range: high)').matches || matchMedia('(video-dynamic-range: high)').matches),
-    clientTranscode: detectClientTranscodeCapabilities()
+    hdrDisplay: typeof matchMedia === 'function' && (matchMedia('(dynamic-range: high)').matches || matchMedia('(video-dynamic-range: high)').matches)
   };
 }
 
@@ -120,7 +110,7 @@ export function audioIndex(media: Media, source: Source): number | undefined {
   return (audios.find(track => track.disposition?.default === 1) ?? audios[0])?.index;
 }
 
-function audioTrack(media: Media, index: number | undefined) {
+export function audioTrack(media: Media, index: number | undefined) {
   if (index === undefined) return undefined;
   for (const source of media.sources) {
     const track = source.tracks?.find(item => item.codec_type === 'audio' && item.index === index);
@@ -160,7 +150,7 @@ export function transcodeReason(media: Media, source: Source, options: Transcode
   const offer = media.transcode;
   if (!offer) return undefined;
   if (options.burnSubtitle !== undefined) return 'subtitle';
-  if (source.transcodeOnly || unsupportedAudio) return 'audio';
+  if ((source.transcodeOnly || unsupportedAudio) && !source.clientAudio) return 'audio';
   if (typeof options.quality === 'number' && offer.height && options.quality < offer.height) return 'quality';
   const ceilings = [options.maxKbps, options.adaptiveKbps ?? 0].filter(value => value > 0);
   if (ceilings.length && offer.bitrateKbps && offer.bitrateKbps > Math.min(...ceilings)) return 'bitrate';
@@ -191,28 +181,21 @@ function videoCodecs(mime: string): string | undefined {
 export function planTranscode(media: Media, source: Source, reason: TranscodeReason, options: TranscodeOptions, environment: Environment): TranscodePlan | undefined {
   const offer = media.transcode;
   if (!offer || !(offer.durationSeconds > 0)) return undefined;
-  const audio = audioIndex(media, source);
+  // Audio decoded on this device plays beside the converted picture.
+  const audio = source.clientAudio ? undefined : audioIndex(media, source);
   const track = audioTrack(media, audio);
   let flags = 0;
   let audioCodec: string | undefined;
-  let needsClientAudio = false;
   if (audio !== undefined) {
     const codec = track?.codec_name;
     const passthrough = options.audioChannels === 'passthrough' && (codec === 'eac3' || codec === 'ac3')
       && Boolean(environment.canPlay(`audio/mp4; codecs="${codec === 'eac3' ? 'ec-3' : 'ac-3'}"`));
     if (passthrough && !options.serverAudio) { flags |= FLAG_COPY_AUDIO; audioCodec = codec === 'eac3' ? 'ec-3' : 'ac-3'; }
     else if (offer.audio === false) {
-      // Server audio encoding is off: copy if possible, otherwise transcode client-side if supported.
-      const copyCodec = codec ? COPY_AUDIO[codec] : undefined;
-      if (copyCodec) {
-        audioCodec = copyCodec;
-        flags |= FLAG_COPY_AUDIO;
-      } else if (canClientTranscode(environment.clientTranscode, false, true)) {
-        needsClientAudio = true;
-        audioCodec = 'mp4a.40.2';
-      } else {
-        return undefined;
-      }
+      // Server audio encoding is off: the original track is copied or not carried at all.
+      audioCodec = codec ? COPY_AUDIO[codec] : undefined;
+      if (!audioCodec) return undefined;
+      flags |= FLAG_COPY_AUDIO;
     } else {
       audioCodec = 'mp4a.40.2';
       if ((options.audioChannels === 'surround' || options.audioChannels === 'passthrough') && (track?.channels ?? 0) >= 6) flags |= FLAG_SURROUND;
@@ -228,16 +211,12 @@ export function planTranscode(media: Media, source: Source, reason: TranscodeRea
     && copyCodecs !== undefined && environment.mse(`video/mp4; codecs="${copyCodecs}${audioPart}"`);
   const target = rung(offer, options);
   const height = canCopy ? 0 : target.height;
-  const needsClientVideo = height !== 0 && offer.video === false;
-  if (needsClientVideo && !canClientTranscode(environment.clientTranscode, true, needsClientAudio)) {
-    return undefined;
-  }
-  const mode: 'server' | 'client' = needsClientVideo || needsClientAudio ? 'client' : 'server';
+  if (height !== 0 && offer.video === false) return undefined;
   if (height !== 0 && tonemap) flags |= FLAG_TONEMAP;
   const mime = `video/mp4; codecs="${canCopy ? copyCodecs : h264Codec(height)}${audioPart}"`;
   if (!environment.mse(mime)) return undefined;
   const plan = { video: offer.videoIndex, audio, subtitle: height === 0 ? undefined : options.burnSubtitle, height, kbps: target.kbps, flags };
-  return { ...plan, ...(mode === 'client' ? { mode } : {}), reason, mime, prefix: resourcePrefix(offer, plan) };
+  return { ...plan, reason, mime, prefix: resourcePrefix(offer, plan) };
 }
 
 /** One rung down, or `undefined` at the bottom of the ladder. */

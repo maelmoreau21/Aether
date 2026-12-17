@@ -21,6 +21,7 @@ function cinemaCodec(track:{codec_name?:string;profile?:string}):{codec:string;l
 }
 
 export function unsupportedAudio(source:Source, canPlay:(mime:string)=>string):string|undefined {
+  if (source.clientAudio) return;
   const tracks=source.tracks?.filter(track=>track.codec_type==='audio') ?? [];
   const selected=/^internal-(\d+)$/.exec(source.audioTrackId);
   const audios=selected ? tracks.filter(track=>track.index===Number(selected[1])) : tracks;

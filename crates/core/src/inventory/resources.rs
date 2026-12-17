@@ -261,7 +261,10 @@ pub async fn prepared(
                         && f64::from(chunk * media_node::packaging::AUDIO_CHUNK_SECONDS) < duration
                 })
             })
-    } else if let Some(Component::AudioChunk(index, chunk)) = Component::audio_chunk(component) {
+    } else if let Some(
+        selected @ (Component::AudioChunk(index, chunk) | Component::PacketChunk(index, chunk)),
+    ) = Component::audio_chunk(component).or_else(|| Component::packet_chunk(component))
+    {
         let duration = probe
             .format
             .get("duration")
@@ -273,7 +276,11 @@ pub async fn prepared(
             .find(|t| {
                 t.index == index
                     && t.codec_type.as_deref() == Some("audio")
-                    && t.codec_name.as_deref() == Some("opus")
+                    && if matches!(selected, Component::PacketChunk(..)) {
+                        media_node::packaging::client_decodable(t.codec_name.as_deref())
+                    } else {
+                        t.codec_name.as_deref() == Some("opus")
+                    }
             })
             .filter(|_| {
                 duration.is_some_and(|d| {
@@ -281,7 +288,7 @@ pub async fn prepared(
                         && f64::from(chunk * media_node::packaging::AUDIO_CHUNK_SECONDS) < d
                 })
             })
-            .map(|_| Component::AudioChunk(index, chunk))
+            .map(|_| selected)
     } else if component == "video"
         && probe.streams.iter().any(|t| {
             t.codec_type.as_deref() == Some("video") && t.codec_name.as_deref() == Some("av1")
@@ -391,7 +398,9 @@ pub async fn prepared(
             }
         };
     }
-    if let Component::Audio(index) | Component::AudioChunk(index, _) = selected
+    if let Component::Audio(index)
+    | Component::AudioChunk(index, _)
+    | Component::PacketChunk(index, _) = selected
         && let Some(track) = probe.streams.iter().find(|track| track.index == index)
     {
         eprintln!(

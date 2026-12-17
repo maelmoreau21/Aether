@@ -187,6 +187,8 @@ pub enum Component {
     Audio(u32),
     AudioChunk(u32, u32),
     OpusChunk(u32, u32),
+    /// Original AC-3/E-AC-3/DTS/TrueHD packets of one window, decoded by the client.
+    PacketChunk(u32, u32),
     Subtitle(u32),
     AssSubtitle(u32),
     /// Blu-ray PGS bitmaps copied as a `.sup` stream for the browser renderer.
@@ -197,7 +199,7 @@ impl Component {
         match self {
             Self::Video => "video/mp4",
             Self::Audio(_) => "audio/ogg",
-            Self::AudioChunk(_, _) | Self::OpusChunk(_, _) => "audio/mp4",
+            Self::AudioChunk(_, _) | Self::OpusChunk(_, _) | Self::PacketChunk(_, _) => "audio/mp4",
             Self::Subtitle(_) => "text/vtt; charset=utf-8",
             Self::AssSubtitle(_) => "text/plain; charset=utf-8",
             Self::PgsSubtitle(_) => "application/octet-stream",
@@ -206,7 +208,25 @@ impl Component {
 }
 
 pub const AUDIO_CHUNK_SECONDS: u32 = 10;
+/// Added to every packet time of a `PacketChunk`; the web client subtracts it.
+pub const PACKET_TIMELINE_OFFSET_SECONDS: u32 = 10;
+/// Cinema codecs the web client decodes itself (`audio-decoder/decoder.c`).
+pub fn client_decodable(codec: Option<&str>) -> bool {
+    matches!(codec, Some("ac3" | "eac3" | "dts" | "truehd"))
+}
 impl Component {
+    /// A short audio window, waited for and cached as such.
+    fn is_chunk(self) -> bool {
+        matches!(self, Self::AudioChunk(..) | Self::PacketChunk(..))
+    }
+
+    pub fn packet_chunk(raw: &str) -> Option<Self> {
+        match Self::audio_chunk(&format!("audio-{}", raw.strip_prefix("packets-")?))? {
+            Self::AudioChunk(index, chunk) => Some(Self::PacketChunk(index, chunk)),
+            _ => None,
+        }
+    }
+
     pub fn opus_chunk(raw: &str) -> Option<Self> {
         let (track, chunk) = raw.strip_prefix("opus-")?.split_once("-chunk-")?;
         if track.is_empty()
@@ -350,7 +370,7 @@ impl Preparations {
                     gate
                 }
             };
-            let wait_seconds = if matches!(component, Component::AudioChunk(..)) {
+            let wait_seconds = if component.is_chunk() {
                 limits.seconds.min(20) + 5
             } else {
                 limits.seconds + 5
@@ -370,7 +390,7 @@ impl Preparations {
         };
         let _worker = match self.worker.try_acquire() {
             Ok(permit) => permit,
-            Err(_) if matches!(component, Component::AudioChunk(..)) => {
+            Err(_) if component.is_chunk() => {
                 // Eight bounded waiters absorb cancelled seeks/prefetch and coalesce
                 // identical windows. Never hold the cache lock while waiting.
                 drop(cache);
@@ -431,6 +451,8 @@ impl Preparations {
             Component::AudioChunk(_, _) | Component::OpusChunk(_, _) => {
                 limits.audio.min(16 * 1024 * 1024)
             }
+            // Eleven seconds of lossless TrueHD or DTS-HD can exceed 16 MiB.
+            Component::PacketChunk(_, _) => limits.audio.min(32 * 1024 * 1024),
             Component::Subtitle(_) | Component::AssSubtitle(_) => 4 * 1024 * 1024,
             // Bitmaps: a feature film's PGS track usually weighs 1 to 40 MiB.
             Component::PgsSubtitle(_) => 96 * 1024 * 1024,
@@ -442,6 +464,14 @@ impl Preparations {
             // Seek in the original index, keeping one second of codec preroll.
             let start = (chunk * AUDIO_CHUNK_SECONDS).saturating_sub(1);
             command.args(["-ss", &start.to_string()]);
+        }
+        if let Component::PacketChunk(_, chunk) = component {
+            // Same preroll, on the source timeline: the client cuts decoded samples.
+            if chunk > 0 {
+                let start = chunk * AUDIO_CHUNK_SECONDS - 1;
+                command.args(["-ss", &start.to_string()]);
+            }
+            command.args(["-copyts", "-start_at_zero"]);
         }
         command.args([
             "-v",
@@ -509,6 +539,34 @@ impl Preparations {
                     "make_zero",
                     "-movflags",
                     "frag_keyframe+empty_moov+default_base_moof",
+                    "-frag_duration",
+                    "1000000",
+                    "-f",
+                    "mp4",
+                ]);
+            }
+            Component::PacketChunk(index, chunk) => {
+                command.args([
+                    "-map",
+                    &format!("0:{index}"),
+                    "-vn",
+                    "-sn",
+                    "-c:a",
+                    "copy",
+                    "-copypriorss",
+                    "0",
+                    "-to",
+                    &((chunk + 1) * AUDIO_CHUNK_SECONDS + 1).to_string(),
+                    // Codec priming can start before zero, which `tfdt` cannot carry.
+                    "-output_ts_offset",
+                    &PACKET_TIMELINE_OFFSET_SECONDS.to_string(),
+                    "-avoid_negative_ts",
+                    "disabled",
+                    // TrueHD in MP4 is still flagged experimental by FFmpeg.
+                    "-strict",
+                    "experimental",
+                    "-movflags",
+                    "frag_keyframe+delay_moov+default_base_moof+frag_discont",
                     "-frag_duration",
                     "1000000",
                     "-f",
@@ -613,7 +671,7 @@ impl Preparations {
             Ok::<_, io::Error>(size)
         };
         let (result, diagnostics) = tokio::time::timeout(
-            Duration::from_secs(if matches!(component, Component::AudioChunk(..)) {
+            Duration::from_secs(if component.is_chunk() {
                 limits.seconds.min(20)
             } else {
                 limits.seconds
@@ -644,7 +702,7 @@ impl Preparations {
                 directory: directory.clone(),
                 size,
                 used: Instant::now(),
-                chunk: matches!(component, Component::AudioChunk(..)),
+                chunk: component.is_chunk(),
             },
         );
         log.complete = true;
@@ -739,6 +797,72 @@ mod tests {
         );
         assert_eq!(cache.bytes, 0);
         assert!(cache.entries.is_empty());
+    }
+
+    #[test]
+    fn packet_chunks_accept_only_bounded_indices() {
+        assert!(matches!(
+            Component::packet_chunk("packets-2-chunk-13"),
+            Some(Component::PacketChunk(2, 13))
+        ));
+        for raw in [
+            "packets-2",
+            "packets--chunk-1",
+            "packets-2-chunk-8640",
+            "audio-2-chunk-1",
+        ] {
+            assert!(Component::packet_chunk(raw).is_none(), "{raw}");
+        }
+    }
+
+    #[tokio::test]
+    async fn cinema_audio_packets_keep_the_film_timeline() {
+        let temp = tempfile::tempdir().unwrap();
+        let film = temp.path().join("film.mkv");
+        let output = Command::new("ffmpeg")
+            .args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"])
+            .arg("sine=f=440:r=48000:d=25")
+            .args(["-c:a", "eac3", "-b:a", "192k"])
+            .arg(&film)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let source = OpenedFile::open_in_root(temp.path(), Path::new("film.mkv"))
+            .await
+            .unwrap();
+        let preparations = Preparations::default();
+        for (chunk, first, last) in [(0, 0.0, 11.0), (1, 9.0, 21.0), (2, 19.0, 25.0)] {
+            let prepared = preparations
+                .prepare(
+                    temp.path(),
+                    Path::new("film.mkv"),
+                    source.size(),
+                    source.modified_ns(),
+                    Component::PacketChunk(0, chunk),
+                )
+                .await
+                .unwrap();
+            let output = Command::new("ffprobe")
+                .args(["-v", "error", "-show_entries", "packet=pts_time"])
+                .args(["-of", "csv=p=0", "-"])
+                .stdin(Stdio::from(prepared.try_clone_std().unwrap()))
+                .output()
+                .await
+                .unwrap();
+            let times: Vec<f64> = String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .filter_map(|line| line.trim_end_matches(',').parse::<f64>().ok())
+                .map(|time| time - f64::from(PACKET_TIMELINE_OFFSET_SECONDS))
+                .collect();
+            assert!((times[0] - first).abs() < 0.05, "{chunk}: {}", times[0]);
+            let end = times[times.len() - 1];
+            assert!((end - last).abs() < 0.1, "{chunk}: {end}");
+        }
     }
 
     #[test]

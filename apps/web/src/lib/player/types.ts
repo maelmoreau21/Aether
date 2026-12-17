@@ -25,11 +25,13 @@ export interface Source {
   audioSegmentUrl?: string;
   audioSegmentMode?: 'absolute' | 'rebased';
   durationSeconds?: number;
+  /** Codec of the copied packets in `audioSegmentUrl`, decoded on this device (set by the player). */
+  clientAudio?: import('./audio-decoder/window').ClientCodec;
   videoStreamUrl?: string;
   videoMime?: string;
   label?: string;
   audioOffsetSeconds?: number;
-  /** Another embedded audio track, reachable only through fallback transcoding. */
+  /** Another embedded audio track, reachable only through the device's decoder or fallback transcoding. */
   transcodeOnly?: boolean;
 }
 export interface Subtitle {
@@ -76,6 +78,8 @@ export interface Media {
   requestedId?: string;
   sources: Source[];
   subtitles: Subtitle[];
+  /** Original cinema audio packets (`{url}{index}-chunk-{n}`) this client can decode itself. */
+  clientAudio?: { url: string; durationSeconds: number } | null;
   /** Fallback transcoding offered by the server for this file. */
   transcode?: import('./transcode').TranscodeOffer | null;
 }

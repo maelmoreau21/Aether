@@ -168,6 +168,99 @@ async fn embedded_subtitle_preferences_apply_locally_and_before_remote_relay() {
 }
 
 #[tokio::test]
+async fn cinema_audio_is_offered_to_the_client_decoder_without_server_transcoding() {
+    use axum::http::StatusCode;
+    let temp = tempfile::tempdir().unwrap();
+    let store = IdentityStore::open(&temp.path().join("client-audio.sqlite"))
+        .await
+        .unwrap();
+    query("INSERT INTO libraries(id,name,kind,node_id,root,enabled) VALUES('lib','Films','films','local','/movies',1)")
+        .execute(&store.pool).await.unwrap();
+    let file = ScannedFile {
+        relative_path: "film.mkv".into(),
+        size: 42,
+        modified_ns: "1".into(),
+        title: "Film".into(),
+        identity_key: "film".into(),
+        mime: "video/x-matroska".into(),
+        probe: serde_json::from_value(json!({"streams":[
+            {"index":0,"codec_type":"video","codec_name":"hevc"},
+            {"index":1,"codec_type":"audio","codec_name":"eac3","tags":{"language":"fre"},"disposition":{"default":1}},
+            {"index":2,"codec_type":"audio","codec_name":"truehd","tags":{"language":"eng"}},
+            {"index":3,"codec_type":"audio","codec_name":"aac","tags":{"language":"ger"}}
+        ],"format":{"duration":"25.0"}}))
+        .unwrap(),
+        ..Default::default()
+    };
+    let report = ScanReport {
+        files: vec![file],
+        complete: true,
+        ..Default::default()
+    };
+    ingest(&store, "lib", Path::new("/movies"), &report)
+        .await
+        .unwrap();
+    let asset: String = query_scalar("SELECT id FROM inventory_assets")
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+    let descriptor = descriptor(&store, &asset, "synthetic-session")
+        .await
+        .unwrap()
+        .unwrap();
+    // A fresh server encodes nothing, and the client still reaches its cinema tracks.
+    assert!(descriptor["transcode"].is_null());
+    assert_eq!(
+        descriptor["clientAudio"],
+        json!({"url": format!("/api/v1/assets/{asset}/prepared/packets-"), "durationSeconds": 25.0})
+    );
+    let tracks: Vec<_> = descriptor["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|source| {
+            (
+                source["audioTrackId"].as_str().unwrap(),
+                source["language"].as_str().unwrap(),
+                source["transcodeOnly"] == true,
+            )
+        })
+        .collect();
+    assert_eq!(
+        tracks,
+        [
+            ("internal-default", "und", false),
+            ("internal-1", "fr", false),
+            ("internal-2", "en", true),
+        ]
+    );
+    let preparations = std::sync::Arc::new(media_node::packaging::Preparations::default());
+    // Only inventoried cinema tracks, inside the film, are copied: never another codec.
+    for (component, refused) in [
+        ("packets-1-chunk-2", false),
+        ("packets-2-chunk-0", false),
+        ("packets-1-chunk-3", true),
+        ("packets-0-chunk-0", true),
+        ("packets-3-chunk-0", true),
+        ("packets-9-chunk-0", true),
+        ("audio-1-chunk-0", true),
+    ] {
+        let request = axum::extract::Request::builder()
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let status = prepared(&store, &preparations, &asset, component, request)
+            .await
+            .status();
+        // Accepted components fail later here: the synthetic library has no file.
+        assert_eq!(
+            status == StatusCode::UNPROCESSABLE_ENTITY,
+            refused,
+            "{component}: {status}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn fresh_schema_preserves_editorial_fields() {
     sqlx::any::install_default_drivers();
     let pool = sqlx::any::AnyPoolOptions::new()

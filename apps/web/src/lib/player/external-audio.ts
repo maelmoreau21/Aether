@@ -160,7 +160,7 @@ export class ExternalAudio {
     });
   }
   async load(url: string, activate = true, mime = 'audio/ogg; codecs="opus"', initialPosition?: number | Promise<number>) {
-    const format = mime.startsWith('audio/mp4') ? tr('segmented_mp4_opus') : 'Ogg/Opus';
+    const format = mime.includes('flac') ? 'FLAC' : mime.startsWith('audio/mp4') ? tr('segmented_mp4_opus') : 'Ogg/Opus';
     if (!this.audio.canPlayType(mime)) throw new Error(tr('this_browser_does_not_declare_support', { mime }));
     let cancelMetadata: (() => void) | undefined;
     let cancelPosition: (() => void) | undefined;

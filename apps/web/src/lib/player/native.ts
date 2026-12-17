@@ -3,7 +3,7 @@ import type { Media, Player, PlaybackState, Source } from './types';
 import { ExternalAudio } from './external-audio';
 import { SegmentedAudio } from './segmented-audio';
 import { ProgressiveVideo } from './progressive-video';
-import { ClientTranscoder } from './client-transcode';
+import { DecodedAudio, withClientAudio } from './decoded-audio';
 import { chooseSource } from './source-selection';
 import { AudioSelectionRetainedError } from './errors';
 import { unsupportedAudio } from './compatibility';
@@ -80,7 +80,7 @@ export class NativePlayer implements Player {
   private source?: Source;
   private externalAudio?: ExternalAudio;
   private pendingAudio?: ExternalAudio;
-  private progressiveVideo?: ProgressiveVideo | ClientTranscoder;
+  private progressiveVideo?: ProgressiveVideo;
   private subtitle: string | null = null;
   private subtitleRevision = 0;
   private subtitleAbort?: AbortController;
@@ -301,8 +301,9 @@ export class NativePlayer implements Player {
    * `forced`: a transcode chosen by the caller (`null` forces direct play); otherwise the
    * stream options and the source decide. Either way the whole stream is reloaded.
    */
-  private async replace(source: Source, position: number | Promise<number>, paused: boolean, forced?: TranscodePlan | null) {
+  private async replace(requested: Source, position: number | Promise<number>, paused: boolean, forced?: TranscodePlan | null) {
     if (this.busy || this.destroyed) throw new Error(tr('player_unavailable_during_the_source_change'));
+    const source = withClientAudio(this.media, requested, mime => this.video.canPlayType(mime));
     const unsupported=unsupportedAudio(source,mime=>this.video.canPlayType(mime));
     const media = this.media;
     const environment = browserEnvironment(this.video);
@@ -312,10 +313,10 @@ export class NativePlayer implements Player {
       console.info('[media playback]',{stage:'capability-rejected',reason:'unsupported-audio',track: /^internal-(default|\d+)$/.test(source.audioTrackId) ? source.audioTrackId : 'external'});
       throw new Error(unsupported);
     }
-    if (source.transcodeOnly && !plan) throw new Error(tr('this_track_needs_transcoding_unavailable'));
+    if (source.transcodeOnly && !source.clientAudio && !plan) throw new Error(tr('this_track_needs_transcoding_unavailable'));
     this.busy = true;
     const previous = this.source;
-    const segmented = Boolean(source.audioSegmentUrl && SegmentedAudio.supported());
+    const segmented = Boolean(source.audioSegmentUrl && (source.clientAudio || SegmentedAudio.supported()));
     const audioUrl = segmented ? source.audioSegmentUrl! : source.externalAudioUrl;
     const independentSwitch = previous?.url === source.url && Boolean(audioUrl) && forced === undefined && !plan && !this.transcoding;
     let pausedForReplacement = false;
@@ -323,8 +324,9 @@ export class NativePlayer implements Player {
     let replacementPauseRevision: number | undefined;
     const canTryProgressive = Boolean(source.videoStreamUrl && source.videoMime && Number.isFinite(source.durationSeconds) && source.durationSeconds! > 0 && ProgressiveVideo.supported(source.videoMime));
     if (audioUrl) assertSafeMediaUrl(audioUrl);
-    const createAudio = () => segmented
-      ? new SegmentedAudio(this.video, (source.audioOffsetSeconds ?? 0) + this.audioOffset, this.audioError, {mode: source.audioSegmentMode, duration: source.durationSeconds, trackId: source.audioTrackId})
+    const createAudio = () => source.clientAudio
+      ? new DecodedAudio(this.video, this.audioOffset, this.audioError, {duration: source.durationSeconds!, trackId: source.audioTrackId}, source.clientAudio, this.streamOptions.audioChannels === 'stereo')
+      : segmented ? new SegmentedAudio(this.video, (source.audioOffsetSeconds ?? 0) + this.audioOffset, this.audioError, {mode: source.audioSegmentMode, duration: source.durationSeconds, trackId: source.audioTrackId})
       : new ExternalAudio(this.video, (source.audioOffsetSeconds ?? 0) + this.audioOffset, this.audioError);
     // Keep the current presentation running while the replacement audio is
     // prepared. A cold Node preparation must not freeze an otherwise healthy
@@ -494,9 +496,9 @@ export class NativePlayer implements Player {
       // video's duration/index and retains its ordered initialization.
       let audioLoading: Promise<void> | undefined;
       // A transcode that carries the chosen track replaces the separate audio element.
-      const separateAudio = Boolean(source.externalAudioUrl) && plan?.audio === undefined;
+      const separateAudio = Boolean(source.externalAudioUrl || source.clientAudio) && plan?.audio === undefined;
       if (separateAudio && segmented && Number.isFinite(source.durationSeconds) && source.durationSeconds! > 0) {
-        const audio = new SegmentedAudio(this.video, (source.audioOffsetSeconds ?? 0) + this.audioOffset, this.audioError, {mode: source.audioSegmentMode, duration: source.durationSeconds, trackId: source.audioTrackId});
+        const audio = createAudio() as SegmentedAudio;
         this.externalAudio = audio;
         audioLoading = audio.preload(audioUrl!, position);
         void audioLoading.catch(() => {});
@@ -513,15 +515,13 @@ export class NativePlayer implements Player {
         const onStreamError = (message: string, kind?: PlaybackFailureKind) => {
           this.pause();this.externalAudio?.destroy();this.externalAudio=undefined;this.progressiveVideo?.destroy();this.progressiveVideo=undefined;this.source=undefined;this.transcoding=undefined;this.onError(message, kind);
         };
-        const stream = chosen.mode === 'client'
-          ? new ClientTranscoder(this.video, media, source, offer.durationSeconds, chosen.height, chosen.kbps, chosen.mime, onStreamError)
-          : new ProgressiveVideo(this.video, chosen.prefix, offer.durationSeconds, chosen.mime, onStreamError);
+        const stream = new ProgressiveVideo(this.video, chosen.prefix, offer.durationSeconds, chosen.mime, onStreamError);
         this.progressiveVideo = stream;
         try { await Promise.race([Promise.all([stream.load(position), loadCandidate(stream.url)]), stream.failure]); stream.activate(); }
         catch (error) { this.cancel?.(); stream.destroy(); if (this.progressiveVideo === stream) this.progressiveVideo = undefined; throw error; }
         this.transcoding = chosen;
         this.transcodeHeaders = stream.headers;
-        console.info('[media playback]', { stage: 'transcode', mode: chosen.mode ?? 'server', reason: chosen.reason, height: chosen.height, kbps: chosen.kbps, flags: chosen.flags, ...stream.headers });
+        console.info('[media playback]', { stage: 'transcode', reason: chosen.reason, height: chosen.height, kbps: chosen.kbps, flags: chosen.flags, ...stream.headers });
       };
       if (plan) await startTranscode(plan);
       else try {
@@ -772,8 +772,16 @@ export class NativePlayer implements Player {
         if (this.video.currentTime - startTime < 3) return;
         this.video.removeEventListener('timeupdate', checkAudio);
         if (decodedAudio(this.video)) return;
-        const failure = missingDecodedAudioFailure(source);
         console.info('[media playback]', { stage: 'audio-not-decoded', track: source?.audioTrackId });
+        // The browser claimed this codec without having its decoder: use this device's own.
+        const decoded = source && !this.transcoding ? withClientAudio(this.media, source, () => '', true) : source;
+        if (decoded && decoded !== source) {
+          void this.replace(decoded, this.video.currentTime, false).catch(error => {
+            if (!this.destroyed) this.onError(error instanceof Error ? error.message : String(error));
+          });
+          return;
+        }
+        const failure = missingDecodedAudioFailure(source);
         this.pause();
         this.progressiveVideo?.destroy(); this.progressiveVideo = undefined;
         this.source = undefined;

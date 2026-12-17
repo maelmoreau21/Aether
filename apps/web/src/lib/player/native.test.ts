@@ -85,6 +85,26 @@ describe('native source replacement', () => {
     ready();await loading;expect(video.currentTime).toBe(6);
     player.destroy();preload.mockRestore();supported.mockRestore();objectUrl.mockRestore();revoke.mockRestore();
   });
+  it('plays an MKV with E-AC-3 the browser refuses by decoding its packets, with no server transcoding', async()=>{
+    const {video,player}=setup();
+    Object.assign(video,{canPlayType:()=>''});
+    const terminate=vi.fn();
+    vi.stubGlobal('MediaSource',class {static isTypeSupported=(mime:string)=>mime.includes('flac');});
+    vi.stubGlobal('Worker',class {terminate=terminate;postMessage=vi.fn();});
+    const objectUrl=vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:test');
+    const revoke=vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
+    const preload=vi.spyOn(SegmentedAudio.prototype,'preload').mockResolvedValue(undefined);
+    const tracks=[{index:0,codec_type:'video',codec_name:'h264'},{index:1,codec_type:'audio',codec_name:'eac3'}];
+    const film={...media,transcode:null,sources:[{id:'film',audioTrackId:'internal-default',language:'und',mime:'video/x-matroska',url:'/film.mkv',tracks}]};
+    Object.assign(video,{videoWidth:1920,videoHeight:1080});
+    await expect(player.load(film)).rejects.toThrow('E-AC-3');
+    await player.load({...film,clientAudio:{url:'/prepared/packets-',durationSeconds:12}});
+    expect(video.src).toBe('/film.mkv');
+    expect(preload).toHaveBeenCalledWith('/prepared/packets-1-chunk-',0);
+    expect(player.playbackInfo().method).toBe('separate_audio');
+    player.destroy();expect(terminate).toHaveBeenCalledOnce();
+    preload.mockRestore();objectUrl.mockRestore();revoke.mockRestore();
+  });
   it('does not pause a reused video when the destroyed player times out on an unresolved play promise', async()=>{
     vi.useFakeTimers();const {video,player}=setup();await player.load(media);
     const play=vi.spyOn(video,'play').mockImplementationOnce(()=>new Promise<void>(()=>{}));

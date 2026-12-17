@@ -407,6 +407,12 @@ Un MP4 AV1 expose `prepareVideo: false`, `url` vers le contenu original avec
 son index Range, `audioSegmentUrl` comme préfixe des fenêtres, et conserve
 `externalAudioUrl` pour le repli Ogg si MSE Opus n'est pas disponible.
 
+`packets-{index}-chunk-{n}` copie de la même façon une fenêtre AC-3, E-AC-3, DTS ou
+TrueHD pour le décodeur du client (préfixe dans `clientAudio.url` du descripteur) : instants de
+la source décalés de +10 s, 32 Mio au plus, aucun réglage d’encodage requis. Une fenêtre après la
+fin de la piste ne contient aucun fragment. Voir
+[STREAMING_COMPATIBILITY.md](STREAMING_COMPATIBILITY.md).
+
 Indices validés dans le probe inventorié, jamais un chemin. 200/206/416 selon
 Range, 401 anonyme, 403 sans droits, 422 piste absente/incompatible, 503 en cas
 FFmpeg absent, préparation occupée/expirée ou saturation du cache. Les Nodes

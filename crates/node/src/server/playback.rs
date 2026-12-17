@@ -174,7 +174,9 @@ pub(super) async fn prepare_asset(
             Err(error) => packet_stream_error(&error),
         };
     }
-    let selected = if let Some(chunk) = Component::audio_chunk(component) {
+    let selected = if let Some(chunk) =
+        Component::audio_chunk(component).or_else(|| Component::packet_chunk(component))
+    {
         Some(chunk)
     } else if component == "video" {
         Some(Component::Video)

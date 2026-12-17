@@ -6,9 +6,12 @@ const SECONDS = 10;
 export interface AudioTimeline { duration?: number; position?: number; mode?: 'absolute' | 'rebased'; trackId?: string }
 
 // The original MP4 supplies the video index. Only short packet-copy audio
-// windows enter MSE; no WebAudio graph, decoding, channel conversion or encoder.
+// windows enter MSE; no WebAudio graph, decoding, channel conversion or encoder
+// (DecodedAudio converts the windows of codecs the browser lacks).
 export class SegmentedAudio extends ExternalAudio {
   static supported() { return typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported(MIME); }
+  protected readonly mime: string = MIME;
+  protected readonly maxBytes: number = 16 * 1024 * 1024;
   private mediaSource = new MediaSource();
   private buffer?: SourceBuffer;
   private objectUrl = URL.createObjectURL(this.mediaSource);
@@ -33,6 +36,8 @@ export class SegmentedAudio extends ExternalAudio {
   constructor(private element: HTMLVideoElement, offset: number, private reportError: (message: string) => void, private timeline?: AudioTimeline) {
     super(element, offset, reportError); this.offsetSeconds = offset;
   }
+  /** Turns a received window into what the SourceBuffer takes: by default, the packets as they are. */
+  protected convert?(bytes: ArrayBuffer, start: number, length: number, signal: AbortSignal): Promise<ArrayBuffer>;
   private position() { return !this.activated && this.timeline?.position !== undefined ? this.timeline.position : this.element.currentTime; }
   private duration() { return this.timeline?.duration ?? this.element.duration; }
   async preload(prefix: string, position: number | Promise<number>) {
@@ -53,7 +58,7 @@ export class SegmentedAudio extends ExternalAudio {
       this.rejectOpen = reject;
       this.opened = () => {
         try {
-          this.buffer = this.mediaSource.addSourceBuffer(MIME);
+          this.buffer = this.mediaSource.addSourceBuffer(this.mime);
           this.mediaSource.duration = this.duration();
           // A replacement track loads while the previous presentation advances.
           // Keep following its current window even before audio metadata/seek
@@ -68,7 +73,7 @@ export class SegmentedAudio extends ExternalAudio {
     });
     // Set src before waiting for sourceopen. The audio metadata wait completes
     // only once the first bounded window has arrived.
-    const mediaLoad = super.load(this.objectUrl, false, MIME, this.timeline?.position);
+    const mediaLoad = super.load(this.objectUrl, false, this.mime, this.timeline?.position);
     try {
       await Promise.race([Promise.all([mediaLoad, (async()=>{await opened;await this.fill(true);})()]), failed]);
       if (this.closed) throw new Error(tr('player_closed'));
@@ -146,12 +151,14 @@ export class SegmentedAudio extends ExternalAudio {
       const needsFollowingWindow = remaining <= (onlyCurrent ? .5 : 8);
       for (const chunk of needsFollowingWindow ? [current, current + 1] : [current]) {
         if (this.closed || epoch !== this.seekEpoch) return;
+        // No window starts after the end; the last one must not pass for it below.
+        if (chunk * SECONDS >= this.duration()) continue;
         const retained=()=>{
           const ranges=this.buffer!.buffered;
           return Array.from({length:ranges.length},(_,i)=>i).some(i=>ranges.start(i)<=chunk*SECONDS+.05 && ranges.end(i)>=Math.min(this.duration(),(chunk+1)*SECONDS)-.05);
         };
         if(retained())this.loaded.add(chunk);else this.loaded.delete(chunk);
-        if (chunk * SECONDS >= this.duration() || this.loaded.has(chunk) || this.closed) continue;
+        if (this.loaded.has(chunk) || this.closed) continue;
         const controller = new AbortController(); this.controller = controller;
         const timeout = setTimeout(()=>controller.abort(), 20000);
         const started=performance.now();
@@ -161,15 +168,16 @@ export class SegmentedAudio extends ExternalAudio {
           if (!response.ok) throw new Error(`Préparation audio segment ${chunk} : HTTP ${response.status} (${response.headers.get('x-media-preparation-error') ?? 'source indisponible'}).`);
           const length = response.headers.get('content-length');
           const size = length === null ? undefined : Number(length);
-          if (size !== undefined && (!Number.isFinite(size) || size <= 0 || size > 16*1024*1024)) throw new Error(tr('invalid_audio_segment_size'));
+          if (size !== undefined && (!Number.isFinite(size) || size <= 0 || size > this.maxBytes)) throw new Error(tr('invalid_audio_segment_size'));
           const reader=response.body?.getReader();if(!reader)throw new Error(tr('empty_audio_segment'));
           const parts:Uint8Array[]=[];let total=0;
           try {
             while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;
-              if(total>16*1024*1024){await reader.cancel();throw new Error(tr('audio_segment_too_large'));}parts.push(value);}
+              if(total>this.maxBytes){await reader.cancel();throw new Error(tr('audio_segment_too_large'));}parts.push(value);}
           } finally {reader.releaseLock();}
           if(total===0 || (size!==undefined && total!==size))throw new Error(tr('audio_segment_truncated'));
-          const data=new Uint8Array(total);let cursor=0;for(const part of parts){data.set(part,cursor);cursor+=part.byteLength;}bytes=data.buffer;
+          const data=new Uint8Array(total);let cursor=0;for(const part of parts){data.set(part,cursor);cursor+=part.byteLength;}
+          bytes=this.convert ? await this.convert(data.buffer,chunk*SECONDS,SECONDS,controller.signal) : data.buffer;
           console.info('[media audio]', {stage:'segment-ready',chunk,bytes:total,elapsedMs:Math.round(performance.now()-started)});
         } catch (error) {
           if(this.closed || epoch!==this.seekEpoch)return;

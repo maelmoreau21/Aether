@@ -161,6 +161,7 @@ pub async fn relay_from_remote_node(
             || media_node::hls::request(value).is_some()
             || media_node::packaging::Component::opus_chunk(value).is_some()
             || media_node::packaging::Component::audio_chunk(value).is_some()
+            || media_node::packaging::Component::packet_chunk(value).is_some()
     });
     let head_wait = if progressive {
         // Bounded windows and live pipes must not inherit the hour-long budget

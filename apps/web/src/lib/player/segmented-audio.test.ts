@@ -156,6 +156,14 @@ describe('segmented audio seek cancellation',()=>{
     expect(fetcher.mock.calls.map(call=>call[0])).toEqual(['/chunks/5','/chunks/0']);
     expect(appendBuffer).toHaveBeenCalledTimes(2);
   });
+  it('never counts a window after the end of the film, whose removal would fail on replay',async()=>{
+    const {audio}=harness();
+    const state=audio as unknown as {element:{currentTime:number;duration:number};mediaSource:{endOfStream:()=>void};buffer:{buffered:unknown};loaded:Set<number>};
+    state.element={currentTime:33,duration:35};state.mediaSource.endOfStream=vi.fn();
+    state.buffer.buffered={length:1,start:()=>30,end:()=>35};
+    await audio.fill();
+    expect([...state.loaded]).toEqual([3]);
+  });
   it('keeps preparation away from startup and requests the next window eight seconds before the boundary',async()=>{
     const {audio}=harness();
     const fetcher=vi.fn().mockImplementation(()=>Promise.resolve(new Response(new Uint8Array([1,2,3]))));vi.stubGlobal('fetch',fetcher);

@@ -25,8 +25,9 @@ serveur sans nouvelle installation. Aucun navigateur n'est embarqué.
 - Hors ligne : si le serveur déjà ouvert ne répond pas, la page locale propose
   « Mes téléchargements hors ligne », qui ouvre la page des téléchargements du
   web (conservée, avec les médias chiffrés, par le moteur web).
-- Lecture : le lecteur du web. Le Core lit en direct ce que le moteur sait
-  décoder et transcode le reste, comme dans un navigateur.
+- Lecture : le lecteur du web. L'image est lue en direct ; l'audio que le moteur
+  ne décode pas (E-AC-3, AC-3, DTS, TrueHD) est décodé sur l'ordinateur, sans
+  transcodage sur le serveur.
 - Plein écran : celui du lecteur passe la fenêtre en plein écran ; `F11` le
   bascule à tout moment.
 - Changer de serveur : `Ctrl + Maj + S`.

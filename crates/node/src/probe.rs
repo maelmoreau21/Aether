@@ -38,6 +38,8 @@ pub enum ProbeError {
     TooLarge,
     #[error("invalid or unsupported media (ffprobe rejected input)")]
     Rejected,
+    #[error("the file holds no data (only zeros): the video is lost, download it again")]
+    Blank,
     #[error("invalid probe JSON: {0}")]
     Json(#[from] serde_json::Error),
 }
@@ -96,6 +98,14 @@ pub async fn probe_file(mut file: std::fs::File) -> Result<Probe, ProbeError> {
     })
     .await
     .map_err(|_| ProbeError::Timeout)?;
+    if matches!(outcome, Err(ProbeError::Rejected))
+        && let Ok(native_file) = native_file.try_clone()
+        && tokio::task::spawn_blocking(move || is_blank(native_file))
+            .await
+            .is_ok_and(|blank| blank)
+    {
+        return Err(ProbeError::Blank);
+    }
     outcome?;
     let mut result: Probe = serde_json::from_slice(&bytes)?;
     // The public diagnostic API must never disclose a local absolute path.
@@ -126,6 +136,26 @@ pub async fn probe_file(mut file: std::fs::File) -> Result<Probe, ProbeError> {
             .insert("native_opus_tracks_v1".into(), serde_json::json!(ids));
     }
     Ok(result)
+}
+
+/// Whether samples spread over the whole file (both ends included) hold nothing but zeros: what an
+/// interrupted download or a failed copy leaves in a preallocated file of the right size.
+fn is_blank(mut file: std::fs::File) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    const SAMPLES: u64 = 16;
+    let mut sample = [0u8; 4096];
+    let Ok(size) = file.metadata().map(|m| m.len()) else {
+        return false;
+    };
+    let last = size.saturating_sub(sample.len() as u64);
+    size > 0
+        && (0..=SAMPLES).all(|i| {
+            file.seek(SeekFrom::Start(
+                last / SAMPLES * i + last % SAMPLES * i / SAMPLES,
+            ))
+            .and_then(|_| file.read(&mut sample))
+            .is_ok_and(|read| sample[..read].iter().all(|byte| *byte == 0))
+        })
 }
 
 #[derive(serde::Deserialize)]
@@ -293,6 +323,18 @@ mod tests {
         let restored_probe = probe_opened(&opened).await.unwrap();
         assert_eq!(restored_probe.streams.len(), 3);
         assert_eq!(restored_probe.streams[0].codec_name.as_deref(), Some("av1"));
+    }
+
+    #[tokio::test]
+    async fn a_file_of_zeros_is_told_apart_from_an_unsupported_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("lost.mkv");
+        std::fs::write(&path, vec![0u8; 300_000]).unwrap();
+        assert!(matches!(probe(&path).await, Err(ProbeError::Blank)));
+        let mut tail = vec![0u8; 300_000];
+        tail[299_999] = 1;
+        std::fs::write(&path, tail).unwrap();
+        assert!(matches!(probe(&path).await, Err(ProbeError::Rejected)));
     }
 
     #[tokio::test]

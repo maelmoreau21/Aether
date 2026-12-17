@@ -495,6 +495,7 @@ pub(super) async fn run_remote_scan_task(
                 .scan_library_streaming(
                     &canonical_root,
                     &req.kind,
+                    None,
                     &scan_cache,
                     &image_cache,
                     &cancel,

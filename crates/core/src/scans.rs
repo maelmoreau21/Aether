@@ -50,7 +50,8 @@ pub struct ScanJobs {
     pub(crate) local_resources: std::sync::OnceLock<media_node::resources::Sampler>,
     pub(crate) engine_tick: tokio::sync::Mutex<()>,
     pub(crate) scheduler_tick: tokio::sync::Mutex<()>,
-    cancel: Arc<AtomicBool>,
+    pub(crate) watch: crate::library_watch::LibraryWatch,
+    pub(crate) cancel: Arc<AtomicBool>,
     /// Set when shutdown begins: the readiness probe answers 503 so load balancers stop routing.
     draining: AtomicBool,
     pub(crate) slots: Arc<Semaphore>,
@@ -66,6 +67,7 @@ impl Default for ScanJobs {
             local_resources: std::sync::OnceLock::new(),
             engine_tick: tokio::sync::Mutex::new(()),
             scheduler_tick: tokio::sync::Mutex::new(()),
+            watch: Default::default(),
             cancel: Arc::new(AtomicBool::new(false)),
             draining: AtomicBool::new(false),
             slots: Arc::new(Semaphore::new(2)),
@@ -530,6 +532,12 @@ pub(crate) async fn execute_leased(
     )
     .await
 }
+pub(crate) fn excluded_patterns(raw: &str) -> Vec<String> {
+    raw.split(&[',', ';', '\n', '\r'][..])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
 async fn enqueue_one(
     auth: &AuthState,
     root: PathBuf,
@@ -562,11 +570,7 @@ async fn enqueue_one(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let (root, kind, node_id, excluded_patterns_raw) = library.ok_or(StatusCode::BAD_REQUEST)?;
-    let excluded_patterns: Vec<String> = excluded_patterns_raw
-        .split(&[',', ';', '\n', '\r'][..])
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect();
+    let excluded_patterns = excluded_patterns(&excluded_patterns_raw);
     if node_id == "local" {
         crate::local_mounts::validate(std::path::Path::new(&root), &state.root)
             .await
@@ -678,8 +682,14 @@ async fn enqueue_one(
                 crate::database::query("UPDATE scan_jobs SET status='running' WHERE library_id=? AND EXISTS(SELECT 1 FROM active_scan_runs r WHERE r.library_id=scan_jobs.library_id AND r.scan_id=?)").bind(&job_id).bind(&scan_id).execute(&store.pool).await?;
             }
             let root = crate::local_mounts::validate(std::path::Path::new(&root), &allowed_root).await?;
+            // What this scan covers, taken before reading anything: a file that changes meanwhile
+            // stays pending. Only a monitoring poll of films or series is limited to the folders
+            // that changed; every other scan reads the whole library.
+            let seen = runner_jobs.watch.begin(&job_id, is_monitor && kind != "music");
+            let scope = seen.as_ref().and_then(|seen| seen.scope.as_ref());
             if kind == "music" {
                 let count = crate::music::scan_fenced(&store, &job_id, &root, &cancel, Some(&scan_id)).await?;
+                runner_jobs.watch.finish(&job_id, seen, media_contracts::protocol::unix_now());
                 inventory::fence::report(
                     &store,
                     inventory::ScanAttempt { library_id: &job_id, node_id: "local", scan_id: &scan_id },
@@ -712,6 +722,7 @@ async fn enqueue_one(
             let report = node::LocalNode.scan_library_streaming(
                 &root,
                 &kind,
+                scope,
                 &cache,
                 &images,
                 &cancel,
@@ -743,20 +754,24 @@ async fn enqueue_one(
             // re-verifies attempt, lease and owner, and serializes the library across Cores.
             let _effects = crate::task_engine::EFFECT_GATE.lock().await;
             let attempt = inventory::ScanAttempt { library_id: &job_id, node_id: "local", scan_id: &scan_id };
-            if inventory::publish_fenced_scan(&store, attempt, &root, report.complete).await?
+            if inventory::publish_fenced_scan(&store, attempt, &root, report.complete && scope.is_none()).await?
                 == inventory::Publication::Fenced
             {
                 return Err("Tentative de scan expirée".into());
             }
             let conflicts = inventory::editorial_warnings(&store, &job_id).await?;
-            let total_errors = (report.errors_count as i64) + (conflicts.len() as i64);
-            let total_warnings = report.warnings_count as i64;
+            // Editorial conflicts concern identifiers, not unreadable files.
+            let total_errors = report.errors_count as i64;
+            let total_warnings = (report.warnings_count as i64) + (conflicts.len() as i64);
             let errors: Vec<String> = report.errors.iter().chain(report.warnings.iter()).map(|issue| format!("{}: {}", issue.relative_path, issue.message)).chain(conflicts).take(100).collect();
 
             // Purge staging tables to strictly bound SQLite storage growth
             let _ = inventory::clean_staging(&store, &scan_id).await;
 
-            let should_report = if is_monitor {
+            // A limited scan only counted a few folders: the totals of the last whole scan stand.
+            let should_report = if scope.is_some() {
+                false
+            } else if is_monitor {
                 let prev: Option<(String, i64)> = crate::database::query_as(
                     "SELECT status, discovered FROM scan_jobs WHERE library_id=?",
                 )
@@ -770,6 +785,9 @@ async fn enqueue_one(
             } else {
                 true
             };
+            if !report.interrupted {
+                runner_jobs.watch.finish(&job_id, seen, media_contracts::protocol::unix_now());
+            }
             if should_report {
                 let errors_json = serde_json::to_string(&errors)?;
                 inventory::fence::report(

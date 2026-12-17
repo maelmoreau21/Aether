@@ -90,6 +90,38 @@ pub async fn scan_streaming<F, Fut>(
     cancel: &AtomicBool,
     batch_size: usize,
     excluded_patterns: &[String],
+    on_batch: F,
+) -> io::Result<ScanReport>
+where
+    F: FnMut(InventoryBatch) -> Fut,
+    Fut: std::future::Future<Output = Result<(), io::Error>>,
+{
+    scan_streaming_in(
+        root,
+        kind,
+        None,
+        cache,
+        image_cache,
+        cancel,
+        batch_size,
+        excluded_patterns,
+        on_batch,
+    )
+    .await
+}
+
+/// [`scan_streaming`] limited to the top-level entries of `scope` (`None`: the whole library).
+/// The caller must publish a limited scan as partial: the rest of the library was not read.
+#[allow(clippy::too_many_arguments)]
+pub async fn scan_streaming_in<F, Fut>(
+    root: &Path,
+    kind: &str,
+    scope: Option<&Scope>,
+    cache: &HashMap<String, CachedFile>,
+    image_cache: &HashMap<String, crate::images::LocalImage>,
+    cancel: &AtomicBool,
+    batch_size: usize,
+    excluded_patterns: &[String],
     mut on_batch: F,
 ) -> io::Result<ScanReport>
 where
@@ -166,6 +198,9 @@ where
         let relative_path = relative.to_string_lossy().replace('\\', "/");
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
+        if stack.len() == 1 && scope.is_some_and(|scope| !scope.contains(&top_level_key(&name))) {
+            continue;
+        }
         if is_excluded(&relative_path, &name_str, excluded_patterns) {
             continue;
         }
@@ -610,7 +645,7 @@ where
                     &mut report,
                     &mut current_batch_warnings,
                     ScanIssue {
-                        relative_path: relative.to_string_lossy().into_owned(),
+                        relative_path: directory.to_string_lossy().replace('\\', "/"),
                         message,
                     },
                 );
@@ -619,8 +654,10 @@ where
         let stem = relative.file_stem().unwrap_or_default().to_string_lossy();
         let thumb = format!("{stem}-thumb");
         if exact_artwork
+            && let Some(folder) = folder_videos
             && let (Some(image), _) =
-                crate::images::discover_named(&root, parent, image_cache, &[&thumb]).await
+                crate::images::discover_named_in(&root, parent, image_cache, &[&thumb], folder)
+                    .await
         {
             scanned_file.artwork.insert("thumb".into(), image);
         }

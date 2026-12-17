@@ -12,6 +12,14 @@ options suivantes déclenchent désormais un traitement :
   pas un abonnement aux événements natifs du système de fichiers. La charge et
   le nombre de bibliothèques peuvent augmenter le délai. Les dossiers distants
   sont parcourus par leur Node ; les originaux restent en lecture seule.
+  Depuis le 17 décembre 2026, les bibliothèques du Node local ne sont plus
+  relues à chaque passage : le Core liste les dossiers environ toutes les
+  minutes (noms, tailles et dates, sans ouvrir de fichier) et ne lance un scan
+  que si quelque chose a changé (`crates/core/src/library_watch.rs`). Un ajout
+  ou une modification ne relit que le dossier concerné ; un fichier en cours de
+  copie attend deux listages identiques ; une suppression ou un déplacement
+  demande un scan complet. Un scan complet a aussi lieu au démarrage et une fois
+  par jour. Les Nodes distants gardent le scan périodique.
 - `onlineRefreshIntervalDays` : balayage durable des fournisseurs autorisés,
   immédiatement après activation puis tous les 30/60/90 jours depuis le dernier
   balayage. Le curseur et les tâches survivent au redémarrage. Les résultats

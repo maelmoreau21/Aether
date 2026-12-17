@@ -25,7 +25,8 @@ pub(super) async fn artwork_cached(
     if memo.len() >= 1024 {
         memo.clear();
     }
-    memo.insert(key, found.clone());
+    // The image is shared by every episode: its problem is reported once, not once per file.
+    memo.insert(key, (found.0.clone(), None));
     found
 }
 

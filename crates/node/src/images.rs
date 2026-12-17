@@ -66,7 +66,7 @@ pub(crate) fn decode_image(
     if expected != mime {
         return Err(invalid("poster extension does not match image content"));
     }
-    let image = crate::image_encoding::decode(bytes, mime)
+    let image = crate::image_encoding::decode_local_artwork(bytes, mime)
         .map_err(|_| invalid("invalid image or colour profile"))?;
     Ok((mime, image))
 }
@@ -356,6 +356,17 @@ pub async fn discover_named(
     let Ok(videos) = FolderVideos::load(root, series_dir).await else {
         return (None, None);
     };
+    discover_named_in(root, series_dir, cache, names, &videos).await
+}
+
+/// [`discover_named`] in a directory whose listing is already known.
+pub(crate) async fn discover_named_in(
+    root: &Path,
+    series_dir: &Path,
+    cache: &std::collections::HashMap<String, LocalImage>,
+    names: &[&str],
+    videos: &FolderVideos,
+) -> (Option<LocalImage>, Option<String>) {
     for (name_index, name) in names.iter().enumerate() {
         for (format_index, extension) in ["jpg", "jpeg", "png", "webp"].iter().enumerate() {
             let file_name = format!("{name}.{extension}");
@@ -419,7 +430,7 @@ pub async fn discover_named(
             .await;
             return match result {
                 Ok(image) => (Some(image), None),
-                Err(error) => (None, Some(error.to_string())),
+                Err(error) => (None, Some(format!("{file_name}: {error}"))),
             };
         }
     }

@@ -72,6 +72,45 @@ fn tagged_srgb_is_normalized_and_malformed_icc_is_refused() {
     }
 }
 #[test]
+fn oversized_logos_are_reduced_with_their_transparency_and_stay_bounded() {
+    let png = |image: DynamicImage| {
+        let mut bytes = Cursor::new(Vec::new());
+        image.write_to(&mut bytes, ImageFormat::Png).unwrap();
+        bytes.into_inner()
+    };
+    // Left half opaque orange, right half fully transparent green.
+    let logo = png(DynamicImage::ImageRgba8(image::RgbaImage::from_fn(
+        9001,
+        301,
+        |x, _| {
+            image::Rgba(if x < 4500 {
+                [250, 120, 10, 255]
+            } else {
+                [0, 255, 0, 0]
+            })
+        },
+    )));
+    assert!(decode(&logo, "image/png").is_err(), "strict elsewhere");
+    let reduced = decode_local_artwork(&logo, "image/png").unwrap();
+    assert_eq!(reduced.dimensions(), (3001, 101));
+    let reduced = reduced.to_rgba8();
+    assert_eq!(reduced.get_pixel(10, 100).0, [250, 120, 10, 255]);
+    assert_eq!(reduced.get_pixel(3000, 50).0[3], 0);
+    // An opaque source stays opaque, and its colour is kept.
+    let opaque = png(DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+        5000,
+        20,
+        image::Rgb([9, 90, 200]),
+    )));
+    let opaque = decode_local_artwork(&opaque, "image/png").unwrap();
+    assert!(!opaque.color().has_alpha());
+    assert_eq!(opaque.to_rgb8().get_pixel(2499, 9).0, [9, 90, 200]);
+    // Truncated or absurdly wide files are still refused.
+    assert!(decode_local_artwork(&logo[..logo.len() / 2], "image/png").is_err());
+    let absurd = png(DynamicImage::ImageLuma8(image::GrayImage::new(20_000, 1)));
+    assert!(decode_local_artwork(&absurd, "image/png").is_err());
+}
+#[test]
 fn exif_orientation_is_applied_before_dimensions_and_metadata_are_removed() {
     let source = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
         12,

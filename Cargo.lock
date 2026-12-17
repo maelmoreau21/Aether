@@ -2447,6 +2447,7 @@ dependencies = [
  "image",
  "lcms2",
  "media-contracts",
+ "png",
  "quick-xml",
  "rcgen",
  "rustix",

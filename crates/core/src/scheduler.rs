@@ -162,6 +162,7 @@ pub struct Scheduler(
     tokio::task::JoinHandle<()>,
     tokio::task::JoinHandle<()>,
     tokio::task::JoinHandle<()>,
+    tokio::task::JoinHandle<()>,
 );
 impl Drop for Scheduler {
     fn drop(&mut self) {
@@ -171,6 +172,7 @@ impl Drop for Scheduler {
         self.3.abort();
         self.4.abort();
         self.5.abort();
+        self.6.abort();
     }
 }
 impl Scheduler {
@@ -316,6 +318,11 @@ impl Scheduler {
                 tokio::select! { _ = tokio::time::sleep(delay) => {}, _ = crate::task_engine::WAKE.notified() => {} }
             }
         });
+        let watcher = tokio::spawn(crate::library_watch::run(
+            auth.clone(),
+            root.clone(),
+            jobs.clone(),
+        ));
         Self(
             tokio::spawn(async move {
                 // "At server startup" triggers fire once per process start.
@@ -357,6 +364,7 @@ impl Scheduler {
             applications,
             artwork,
             heartbeat,
+            watcher,
         )
     }
 }
@@ -410,7 +418,7 @@ pub async fn run_due(
     if jobs.is_cancelled() {
         return Ok(());
     }
-    run_library_automation(auth, timestamp).await?;
+    run_library_automation(auth, jobs, timestamp).await?;
     // Every scheduled task (scans, maintenance, backup) fires from its triggers here.
     let fired = crate::task_scheduler::fire_due(auth, timestamp).await?;
     run_metadata_refresh(auth, timestamp).await?;
@@ -453,9 +461,14 @@ const MONITOR_FAILURE_BACKOFF: i64 = 1800;
 
 /// Monitoring polls through the Node scan queue, so Core never traverses remote roots.
 /// One admission per pass, low priority and at most once a minute per library, never while
-/// another scan of the library is pending, and not again soon after a failed poll.
-async fn run_library_automation(auth: &AuthState, timestamp: i64) -> Result<(), sqlx::Error> {
-    let watch: Option<String> = crate::database::query_scalar(
+/// another scan of the library is pending, and not again soon after a failed poll. A library of
+/// the local Node is only polled when its watcher saw a change (see `library_watch`).
+async fn run_library_automation(
+    auth: &AuthState,
+    jobs: &ScanJobs,
+    timestamp: i64,
+) -> Result<(), sqlx::Error> {
+    let candidates: Vec<String> = crate::database::query_scalar(
         "SELECT l.id \
             FROM libraries l \
             JOIN media_nodes n ON n.id=l.node_id \
@@ -474,17 +487,33 @@ async fn run_library_automation(auth: &AuthState, timestamp: i64) -> Result<(), 
             OR a.library_id=l.id \
             OR a.library_id IN (SELECT library_id FROM library_folders WHERE parent_id=l.id))) \
             ORDER BY COALESCE((SELECT MAX(COALESCE(t.finished_at,t.updated_at,t.created_at)) FROM durable_tasks t \
-            WHERE t.library_id=l.id AND t.owner='library-monitor'),0),l.id \
-            LIMIT 1",
+            WHERE t.library_id=l.id AND t.owner='library-monitor'),0),l.id",
     )
     .bind(timestamp - 60)
     .bind(timestamp - MONITOR_FAILURE_BACKOFF)
-    .fetch_optional(&auth.store.pool)
+    .fetch_all(&auth.store.pool)
     .await?;
-    if let Some(library) = watch {
+    let mut due = Vec::new();
+    for library in candidates {
+        // The folders of one library may live on different Nodes.
+        let local: Vec<String> = crate::database::query_scalar(
+            "SELECT id FROM libraries WHERE node_id='local' AND (id=? OR id IN \
+                (SELECT library_id FROM library_folders WHERE parent_id=? AND active=1))",
+        )
+        .bind(&library)
+        .bind(&library)
+        .fetch_all(&auth.store.pool)
+        .await?;
+        due = scopes(auth, &library).await?;
+        due.retain(|scope| !local.contains(scope) || jobs.watch.needs_scan(scope, timestamp));
+        if !due.is_empty() {
+            break;
+        }
+    }
+    if !due.is_empty() {
         queue_scopes_with(
             auth,
-            &library,
+            due,
             &format!("monitor:{}", timestamp / 60),
             timestamp,
             "library-monitor",
@@ -553,16 +582,11 @@ async fn queue_scopes(
     key: &str,
     timestamp: i64,
 ) -> Result<(), sqlx::Error> {
-    queue_scopes_with(auth, library, key, timestamp, "scheduler", 100).await
+    let scopes = scopes(auth, library).await?;
+    queue_scopes_with(auth, scopes, key, timestamp, "scheduler", 100).await
 }
-async fn queue_scopes_with(
-    auth: &AuthState,
-    library: &str,
-    key: &str,
-    timestamp: i64,
-    owner: &str,
-    priority: i64,
-) -> Result<(), sqlx::Error> {
+/// The physical folders of a library, then the library itself.
+async fn scopes(auth: &AuthState, library: &str) -> Result<Vec<String>, sqlx::Error> {
     let mut scopes: Vec<String> = crate::database::query_scalar(
         "SELECT library_id FROM library_folders WHERE parent_id=? AND active=1 ORDER BY library_id",
     )
@@ -570,6 +594,16 @@ async fn queue_scopes_with(
     .fetch_all(&auth.store.pool)
     .await?;
     scopes.push(library.to_owned());
+    Ok(scopes)
+}
+async fn queue_scopes_with(
+    auth: &AuthState,
+    scopes: Vec<String>,
+    key: &str,
+    timestamp: i64,
+    owner: &str,
+    priority: i64,
+) -> Result<(), sqlx::Error> {
     for scope in scopes {
         crate::task_engine::enqueue(
             &auth.store,

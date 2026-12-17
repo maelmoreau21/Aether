@@ -669,8 +669,9 @@ pub(super) async fn receive_scan_complete(
             probed: comp.finished.probed as i64,
             reused: comp.finished.reused as i64,
             errors_json: &errors_json,
-            errors_count: staged_errors_count + (conflicts.len() as i64),
-            warnings_count: staged_warnings_count,
+            // Editorial conflicts concern identifiers, not unreadable files.
+            errors_count: staged_errors_count,
+            warnings_count: staged_warnings_count + (conflicts.len() as i64),
         },
     )
     .await;

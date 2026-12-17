@@ -72,6 +72,107 @@ pub fn reusable_webp(bytes: &[u8], lossless: bool) -> bool {
     pixels == 1 && (!lossless || is_lossless)
 }
 
+/// Largest side and decoded size of an image kept in memory.
+const MAX_SIDE: u32 = 4096;
+const MAX_DECODED: u64 = 32 * 1024 * 1024;
+/// Ceilings of an oversized PNG, which is never held whole in memory.
+const MAX_PNG_SIDE: u32 = 16_384;
+const MAX_PNG_PIXELS: u64 = 100_000_000;
+
+type IccProfile = Vec<u8>;
+
+/// Reduce a PNG too large for [`decode`] (title logos are often 4300 to 12000 pixels wide) while
+/// reading it row by row, so memory stays bounded by one row and the reduced image. Every row is
+/// read, so a truncated file is still refused. `None` when the PNG is not oversized.
+fn reduce_oversized_png(
+    bytes: &[u8],
+) -> Result<Option<(DynamicImage, Option<IccProfile>)>, ImportError> {
+    let invalid = ImportError::Invalid;
+    let limits = png::Limits {
+        bytes: MAX_DECODED as usize,
+    };
+    let mut decoder = png::Decoder::new_with_limits(Cursor::new(bytes), limits);
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().map_err(|_| invalid)?;
+    let (width, height, interlaced) = {
+        let info = reader.info();
+        (info.width, info.height, info.interlaced)
+    };
+    if width <= MAX_SIDE && height <= MAX_SIDE {
+        return Ok(None);
+    }
+    if interlaced
+        || width > MAX_PNG_SIDE
+        || height > MAX_PNG_SIDE
+        || u64::from(width) * u64::from(height) > MAX_PNG_PIXELS
+    {
+        return Err(invalid);
+    }
+    let profile = reader.info().icc_profile.as_ref().map(|p| p.to_vec());
+    let channels = reader.output_color_type().0.samples();
+    let mut factor = width.max(height).div_ceil(MAX_SIDE);
+    while u64::from(width.div_ceil(factor)) * u64::from(height.div_ceil(factor)) * 4 > MAX_DECODED {
+        factor += 1;
+    }
+    let (out_width, out_height) = (width.div_ceil(factor), height.div_ceil(factor));
+    let mut output = Vec::with_capacity(out_width as usize * out_height as usize * 4);
+    // Per output pixel: colours weighted by alpha, alpha, number of source pixels.
+    let mut cells = vec![[0u64; 5]; out_width as usize];
+    for y in 0..height {
+        let row = reader.next_row().map_err(|_| invalid)?.ok_or(invalid)?;
+        for (x, pixel) in row.data().chunks_exact(channels).enumerate() {
+            let (r, g, b, a) = match *pixel {
+                [l] => (l, l, l, 255),
+                [l, a] => (l, l, l, a),
+                [r, g, b] => (r, g, b, 255),
+                [r, g, b, a] => (r, g, b, a),
+                _ => return Err(invalid),
+            };
+            let cell = cells.get_mut(x / factor as usize).ok_or(invalid)?;
+            let alpha = u64::from(a);
+            for (sum, colour) in cell.iter_mut().zip([r, g, b]) {
+                *sum += u64::from(colour) * alpha;
+            }
+            cell[3] += alpha;
+            cell[4] += 1;
+        }
+        if (y + 1) % factor == 0 || y + 1 == height {
+            for [r, g, b, alpha, count] in &mut cells {
+                let weight = (*alpha).max(1);
+                output.extend([
+                    (*r / weight) as u8,
+                    (*g / weight) as u8,
+                    (*b / weight) as u8,
+                    (*alpha / (*count).max(1)) as u8,
+                ]);
+                (*r, *g, *b, *alpha, *count) = (0, 0, 0, 0, 0);
+            }
+        }
+    }
+    let image = image::RgbaImage::from_raw(out_width, out_height, output).ok_or(invalid)?;
+    let image = DynamicImage::ImageRgba8(image);
+    let image = if matches!(channels, 1 | 3) {
+        DynamicImage::ImageRgb8(image.into_rgb8())
+    } else {
+        image
+    };
+    Ok(Some((image, profile)))
+}
+
+/// [`decode`] for artwork found next to the media: an oversized PNG is reduced instead of refused.
+/// Uploads and downloads keep the strict limits.
+pub(crate) fn decode_local_artwork(
+    bytes: &[u8],
+    content: &str,
+) -> Result<DynamicImage, ImportError> {
+    if content == "image/png"
+        && let Some((image, profile)) = reduce_oversized_png(bytes)?
+    {
+        return to_srgb(image, profile);
+    }
+    decode(bytes, content)
+}
+
 pub fn decode(bytes: &[u8], content: &str) -> Result<DynamicImage, ImportError> {
     let invalid = ImportError::Invalid;
     let mut reader = ImageReader::new(Cursor::new(bytes))
@@ -87,18 +188,26 @@ pub fn decode(bytes: &[u8], content: &str) -> Result<DynamicImage, ImportError> 
         return Err(ImportError::Unsupported);
     }
     let mut limits = Limits::default();
-    limits.max_image_width = Some(4096);
-    limits.max_image_height = Some(4096);
-    limits.max_alloc = Some(32 * 1024 * 1024);
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(MAX_DECODED);
     reader.limits(limits);
     let mut decoder = reader.into_decoder().map_err(|_| invalid)?;
-    if decoder.total_bytes() > 32 * 1024 * 1024 {
+    if decoder.total_bytes() > MAX_DECODED {
         return Err(invalid);
     }
     let orientation = decoder.orientation().map_err(|_| invalid)?;
     let profile = decoder.icc_profile().map_err(|_| invalid)?;
     let mut decoded = DynamicImage::from_decoder(decoder).map_err(|_| invalid)?;
     decoded.apply_orientation(orientation);
+    to_srgb(decoded, profile)
+}
+
+fn to_srgb(
+    mut decoded: DynamicImage,
+    profile: Option<IccProfile>,
+) -> Result<DynamicImage, ImportError> {
+    let invalid = ImportError::Invalid;
     if let Some(profile) = profile {
         if profile.len() > 1024 * 1024 {
             return Err(invalid);

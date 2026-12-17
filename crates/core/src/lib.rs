@@ -55,6 +55,7 @@ pub mod inventory;
 pub mod libraries;
 pub mod library_media_tasks;
 pub mod library_options;
+mod library_watch;
 mod local_mounts;
 pub mod media;
 pub mod metadata_locale;

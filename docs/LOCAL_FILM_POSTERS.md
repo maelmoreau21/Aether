@@ -78,6 +78,10 @@ un tampon compressé et une image décodée bornés ; ce n’est pas une garanti
 RSS globale. Les demandes attendent le permis : pas de quota agrégé ou de preuve
 sous forte charge. GET et HEAD revalident le fichier, coût CPU assumé ici.
 
+Exception PNG (17 décembre 2026) : un PNG non entrelacé dépassant4096 pixels,
+cas fréquent des logos de titre, est réduit ligne par ligne pendant la lecture
+au lieu d'être refusé, jusqu'à16384 pixels par dimension et100 millions de pixels.
+
 ### Représentations réduites — 21 octobre 2026
 
 La même route accepte `width=320`, `640` ou `1280`, exclusivement. Les cartes

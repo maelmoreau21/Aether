@@ -21,7 +21,7 @@ const baselineCommit = execFileSync('git', ['rev-parse', '--verify', `${baseline
 // revisions if another agent saves a source file between browser contexts.
 const playerRef = process.env.MEDIA_PERFORMANCE_PLAYER_REF;
 const playerCommit = playerRef ? execFileSync('git', ['rev-parse', '--verify', `${playerRef}^{commit}`], {cwd: root, encoding: 'utf8'}).trim() : null;
-const playerModules = ['startup-buffer', 'errors', 'compatibility', 'source-selection', 'external-audio', 'segmented-audio', 'mp4-timeline', 'mp4-fragments', 'encoded-video-buffer', 'progressive-video', 'diagnostics', 'startup-timeline', 'client-transcode', 'transcode', 'audio-enhancement', 'native'];
+const playerModules = ['startup-buffer', 'errors', 'compatibility', 'source-selection', 'external-audio', 'segmented-audio', 'mp4-timeline', 'mp4-fragments', 'encoded-video-buffer', 'progressive-video', 'diagnostics', 'startup-timeline', 'transcode', 'audio-decoder/mp4', 'audio-decoder/window', 'decoded-audio', 'audio-enhancement', 'native'];
 const playerSources = Object.fromEntries(playerModules.map(name => [name,
   playerCommit || (baseline && name === 'native')
     ? execFileSync('git', ['show', `${playerCommit || baselineCommit}:apps/web/src/lib/player/${name}.ts`], {cwd: root, encoding: 'utf8'})
@@ -124,14 +124,16 @@ function compile(name) {
   const hash = createHash('sha256').update(source).digest('hex');
   if (report.playerModuleSha256[name] && report.playerModuleSha256[name] !== hash) throw new Error(`Player module changed during benchmark: ${name}`);
   report.playerModuleSha256[name] = hash;
-  return ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
+  return ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText
+    // Only locates the decoding worker, which these browser-playable tracks never start.
+    .replaceAll('import.meta.url', 'document.baseURI');
 }
 async function instrument(page, strategy) {
   // The production player imports the i18n catalogue; the harness only needs stable keys, not the catalogue.
-  await page.addScriptTag({ content: "window['/i18n']={tr:(key,params)=>params?key+JSON.stringify(params):key};" });
+  await page.addScriptTag({ content: "window.i18n={tr:(key,params)=>params?key+JSON.stringify(params):key};" });
   for (const name of playerModules) {
     // Name and code go in as arguments, never spliced into a script's text.
-    await page.evaluate(({ name, code }) => { window[name] = {}; new Function('exports', 'require', code)(window[name], other => window[other.slice(2)]); }, { name, code: compile(name) });
+    await page.evaluate(({ name, code }) => { window[name] = {}; new Function('exports', 'require', code)(window[name], other => window[new URL(other, 'http://player/' + name).pathname.slice(1)]); }, { name, code: compile(name) });
   }
   await page.evaluate(({ probe, container, strategy, englishHz, seekTargets }) => {
     const video = document.querySelector('video'), ctx = new AudioContext(), attached = new WeakMap();

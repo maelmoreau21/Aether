@@ -62,7 +62,9 @@ const server = http.createServer(async (req,res) => {
 });
 function compile(name) {
   return ts.transpileModule(fs.readFileSync(path.join(root,'apps/web/src/lib/player',name+'.ts'),'utf8'),
-    {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+    {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText
+    // Only locates the decoding worker, which these browser-playable tracks never start.
+    .replaceAll('import.meta.url','document.baseURI');
 }
 (async()=>{
   try {
@@ -93,10 +95,10 @@ function compile(name) {
     await page.goto(origin);
     // native.ts imports every one of these modules: keep them before it, in dependency order.
     // The production player imports the i18n catalogue; the harness only needs stable keys.
-    await page.addScriptTag({content:"window['/i18n']={tr:(key,params)=>params?key+JSON.stringify(params):key};"});
-    for(const name of ['startup-buffer','errors','compatibility','source-selection','external-audio','segmented-audio','mp4-timeline','mp4-fragments','encoded-video-buffer','progressive-video','diagnostics','startup-timeline','client-transcode','transcode','audio-enhancement','native']) {
+    await page.addScriptTag({content:"window.i18n={tr:(key,params)=>params?key+JSON.stringify(params):key};"});
+    for(const name of ['startup-buffer','errors','compatibility','source-selection','external-audio','segmented-audio','mp4-timeline','mp4-fragments','encoded-video-buffer','progressive-video','diagnostics','startup-timeline','transcode','audio-decoder/mp4','audio-decoder/window','decoded-audio','audio-enhancement','native']) {
       // Name and code go in as arguments, never spliced into a script's text.
-      await page.evaluate(({name,code})=>{window[name]={};new Function('exports','require',code)(window[name],other=>window[other.slice(2)]);},{name,code:compile(name)});
+      await page.evaluate(({name,code})=>{window[name]={};new Function('exports','require',code)(window[name],other=>window[new URL(other,'http://player/'+name).pathname.slice(1)]);},{name,code:compile(name)});
     }
     await page.evaluate(({probe,videoContainer,originalContainer})=>{
       window.errors=[];window.videoLoads=0;

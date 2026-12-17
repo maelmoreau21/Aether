@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from '../ui/Icon.svelte';
-  import { audioLabel, videoLabel, videoResolutionBadge, containerLabel } from './track-labels';
+  import { audioOptionParts, videoLabel, videoResolutionBadge, containerLabel } from './track-labels';
   import { audioChoices } from './available-audio';
   import { SPEEDS, aspectRatioLabel, nextAspectRatio, speedOptionLabel, speedSettingLabel } from './controls-format';
   import { focusMenuItem, menuItems, nextMenuIndex } from './menu-navigation';
@@ -110,9 +110,11 @@
       {/each}
     </div>
     {#if menu === 'audio'}
-      <div role="group" aria-label={$t('audio_languages')}>
+      <div class="option-list" role="group" aria-label={$t('audio_languages')}>
         {#each selectableAudio as item (item.id)}
+          {@const parts = audioOptionParts(item)}
           <button
+            class="audio-option"
             data-audio-id={item.audioTrackId}
             role="menuitemradio"
             tabindex={item.audioTrackId === audio ? 0 : -1}
@@ -120,25 +122,37 @@
             disabled={busy}
             onclick={() => choose(() => onAudio(item.audioTrackId))}
           >
-            <span>{audioLabel(item)}</span>
+            <span class="audio-option-main">
+              <span class="audio-option-title">{parts.title}</span>
+              {#if parts.subtitle || parts.badges.length}
+                <span class="audio-option-meta">
+                  {#if parts.subtitle}<span class="audio-option-subtitle">{parts.subtitle}</span>{/if}
+                  {#each parts.badges as badge (badge)}
+                    <span class="audio-badge">{badge}</span>
+                  {/each}
+                </span>
+              {/if}
+            </span>
             {#if item.audioTrackId === audio}
-              <Icon name="check" size={18} />
+              <span class="audio-check" aria-hidden="true"><Icon name="check" size={16} /></span>
             {/if}
           </button>
         {/each}
       </div>
-      <label class="offset-control">{$t('audio_offset')}
-        <span class="offset-stepper">
-          <button type="button" tabindex="-1" aria-label={$t('offset_earlier')} disabled={busy || !source?.externalAudioUrl} onclick={() => onAudioOffset?.(nudge(audioOffset, -0.1))}>−</button>
-          <input aria-label={$t('audio_offset_seconds')} type="number" min="-30" max="30" step="0.05" value={audioOffset} disabled={busy || !source?.externalAudioUrl} oninput={(e) => { const v = e.currentTarget.valueAsNumber; if (Number.isFinite(v)) onAudioOffset?.(v); }} onchange={(e) => { const v = e.currentTarget.valueAsNumber; if (Number.isFinite(v)) onAudioOffset?.(v); }} />
-          <button type="button" tabindex="-1" aria-label={$t('offset_later')} disabled={busy || !source?.externalAudioUrl} onclick={() => onAudioOffset?.(nudge(audioOffset, 0.1))}>+</button>
-          {#if audioOffset !== 0}
-            <button type="button" class="offset-reset" tabindex="-1" disabled={busy || !source?.externalAudioUrl} onclick={() => onAudioOffset?.(0)}>{$t('reset')}</button>
-          {/if}
-        </span>
-      </label>
-      {#if !source?.externalAudioUrl}<p class="menu-note">{$t('audio_offset_separate_tracks_only')}</p>{/if}
-      <p class="menu-note">{$t('positive_delays')}</p>
+      {#if source?.externalAudioUrl || audioOffset !== 0}
+        <div class="menu-separator" role="separator"></div>
+        <label class="offset-control">{$t('audio_offset')}
+          <span class="offset-stepper">
+            <button type="button" tabindex="-1" aria-label={$t('offset_earlier')} disabled={busy || !source?.externalAudioUrl} onclick={() => onAudioOffset?.(nudge(audioOffset, -0.1))}>−</button>
+            <input aria-label={$t('audio_offset_seconds')} type="number" min="-30" max="30" step="0.05" value={audioOffset} disabled={busy || !source?.externalAudioUrl} oninput={(e) => { const v = e.currentTarget.valueAsNumber; if (Number.isFinite(v)) onAudioOffset?.(v); }} onchange={(e) => { const v = e.currentTarget.valueAsNumber; if (Number.isFinite(v)) onAudioOffset?.(v); }} />
+            <button type="button" tabindex="-1" aria-label={$t('offset_later')} disabled={busy || !source?.externalAudioUrl} onclick={() => onAudioOffset?.(nudge(audioOffset, 0.1))}>+</button>
+            {#if audioOffset !== 0}
+              <button type="button" class="offset-reset" tabindex="-1" disabled={busy || !source?.externalAudioUrl} onclick={() => onAudioOffset?.(0)}>{$t('reset')}</button>
+            {/if}
+          </span>
+        </label>
+        <p class="menu-note">{$t('positive_delays')}</p>
+      {/if}
     {:else if menu === 'subtitles'}
       <div role="group" aria-label={$t('subtitle_tracks')}>
         <button
@@ -457,9 +471,76 @@
   .floating-menu button[role='menuitemradio']:hover:not(:disabled) { background: rgb(255 255 255 / 0.07); }
 
   .floating-menu button[aria-checked='true'] {
-    background: var(--pn-2);
+    background: color-mix(in srgb, var(--ac) 16%, var(--pn-2));
     color: #fff;
-    box-shadow: inset 3px 0 0 var(--ac);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ac) 48%, transparent);
+  }
+
+  .option-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .floating-menu button.audio-option {
+    min-height: 52px;
+    padding: 10px 14px;
+    background: rgb(255 255 255 / 0.03);
+  }
+
+  .floating-menu button.audio-option[aria-checked='true'] {
+    background: color-mix(in srgb, var(--ac) 18%, var(--pn-2));
+  }
+
+  .audio-option-main {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .audio-option-title {
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+
+  .audio-option-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--mu);
+  }
+
+  .audio-option-subtitle {
+    margin-right: 2px;
+  }
+
+  .audio-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: rgb(255 255 255 / 0.08);
+    color: var(--tx);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+  }
+
+  .audio-check {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    background: var(--ac);
+    color: var(--btn-tx, #0b0d14);
   }
 
   .floating-menu small {

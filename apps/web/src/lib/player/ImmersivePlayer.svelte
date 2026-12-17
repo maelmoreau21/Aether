@@ -503,7 +503,10 @@
           syncClient.getComputedPartyPosition());
         syncClient.setReady(true);
         syncClient.setBuffering(false, engine.state().position);
-      } else if (!restore || !restore.paused) await engine.play();
+      } else if (!restore || !restore.paused) {
+        if (error || engine.playbackInfo?.().method === 'unknown') return;
+        await engine.play();
+      }
     } catch (e) { if (current === generation) fail(e instanceof Error ? e.message : String(e), failureKindOf(e)); }
     finally { if (current === generation) { busy = false; sync(); wake(); } }
   }
@@ -746,11 +749,15 @@
       else syncClient.pause(playback.position);
       return;
     }
+    if ((error || engine?.playbackInfo?.().method === 'unknown') && active && !busy) {
+      void prepare(active, { ...playback, paused: false });
+      return;
+    }
     void action(async player => { if (player.state().paused) await player.play(); else player.pause(); });
   }
   function volume(value: number) { engine?.setVolume(value); if (value > 0) previousVolume = value; sync(); wake(); }
   function mute() { volume(playback.volume === 0 ? previousVolume || 1 : 0); }
-  function seek(value: number, kind: EventKind = 'seek') {
+  function seek(value: number, kind: EventKind = 'seek', reveal = true) {
     if (syncClient && !syncClient.canControl) {
       notice = $t('controls_reserved_for_the_organiser');
       wake();
@@ -760,7 +767,7 @@
       syncClient.seek(value);
       return;
     }
-    if (!busy) { measuredSeek(value, kind); sync(); wake(); }
+    if (!busy) { measuredSeek(value, kind); sync(); if (reveal) wake(); }
   }
   function selectAudio(id: string) {
     const current = generation;
@@ -871,10 +878,12 @@
   function keyboard(event: KeyboardEvent) {
     if (!opened) return;
     const tv = tvActive();
-    // On a TV every key comes from the remote: the controls hide again on their own.
-    keyboardPinned = !tv; wake();
-    const remoteKey = tvKey(event);
     const target = event.target instanceof HTMLElement ? event.target : null;
+    const quietSeek = (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+      && !target?.closest('.player-controls, [role="menu"], input, select, textarea');
+    // On a TV every key comes from the remote: the controls hide again on their own.
+    if (!quietSeek) { keyboardPinned = !tv; wake(); }
+    const remoteKey = tvKey(event);
     const editing = Boolean(target?.closest('input:not([type="range"]), textarea'));
     if (remoteKey === 'back' || (tv && event.key === 'Backspace' && !editing)) {
       event.preventDefault();
@@ -896,8 +905,8 @@
     if (isControlKey) {
       event.preventDefault();
       if (key === ' ' || key === 'k') togglePlayback();
-      else if (event.key === 'ArrowLeft' || key === 'j') seek(Math.max(0, playback.position - skipBackSeconds));
-      else if (event.key === 'ArrowRight' || key === 'l') seek(Math.min(playback.duration, playback.position + skipForwardSeconds));
+      else if (event.key === 'ArrowLeft' || key === 'j') seek(Math.max(0, playback.position - skipBackSeconds), 'seek', !quietSeek);
+      else if (event.key === 'ArrowRight' || key === 'l') seek(Math.min(playback.duration, playback.position + skipForwardSeconds), 'seek', !quietSeek);
       else if (event.key === 'ArrowUp') volume(Math.min(1, playback.volume + .05));
       else if (event.key === 'ArrowDown') volume(Math.max(0, playback.volume - .05));
       else if (key === 'm') mute();
@@ -915,7 +924,7 @@
     collector?.stop(true); collector = undefined; collectorWork = '';
     sync(); if (engine) progressTracker?.save(engine.state(), true, true);
     if (sleepTimer.kind === 'end') { sleepTimer = SLEEP_OFF; notice = $t('sleep_timer_paused_playback'); return; }
-    if (repeat && active && engine && !syncClient) { collect(active); engine.seek(0); void engine.play().catch(cause => fail(String(cause))); return; }
+    if (repeat && active && engine && !syncClient && !error && engine.playbackInfo?.().method !== 'unknown') { collect(active); engine.seek(0); void engine.play().catch(cause => fail(String(cause))); return; }
     if (!syncClient && autoplayNext && onNext) onNext();
   }
   $effect(() => {
@@ -946,7 +955,10 @@
 <dialog id="player" bind:this={dialog} class="immersive-dialog" data-tv-nav="self" aria-label={$t('immersive_player')} oncancel={cancel} onclose={close}>
   <!-- The media shell owns focus and shortcuts; the controls do not know the playback implementation. -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div class="player-shell" class:inactive={!visible && !paused} bind:this={surface} role="document" tabindex="-1" onkeydowncapture={() => { keyboardPinned = !tvActive(); wake(); }} onkeydown={keyboard}
+  <div class="player-shell" class:inactive={!visible && !paused} bind:this={surface} role="document" tabindex="-1" onkeydowncapture={(event) => {
+    if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !(event.target instanceof HTMLElement && event.target.closest('.player-controls, [role="menu"], input, select, textarea'))) return;
+    keyboardPinned = !tvActive(); wake();
+  }} onkeydown={keyboard}
     onpointermove={pointerMoved} onpointerdown={() => { keyboardPinned = false; surface?.focus(); }}>
     <video
       bind:this={video}

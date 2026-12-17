@@ -126,6 +126,13 @@
 
   const remainingTime = $derived(Math.max(0, (playback.duration || 0) - (playback.position || 0)));
 
+  const activeAudioSource = $derived(selectableAudio.find(item => item.audioTrackId === audio));
+  const activeAudioCode = $derived.by(() => {
+    const lang = activeAudioSource?.language?.trim().toLowerCase();
+    if (!lang || lang === 'und') return '';
+    return lang.slice(0, 2).toUpperCase();
+  });
+
   let now = $state(Date.now());
   $effect(() => {
     const timer = setInterval(() => { now = Date.now(); }, 5000);
@@ -326,6 +333,7 @@
       </button>
       {#if selectableAudio.length > 1}
       <button
+        class="audio-trigger"
         data-menu="audio"
         aria-label={$t('audio')}
         aria-haspopup="menu"
@@ -334,7 +342,8 @@
         onclick={() => toggleMenu('audio')}
         disabled={busy}
       >
-        <Icon name="globe" size={20} />
+        <Icon name="globe" size={19} />
+        {#if activeAudioCode}<span class="audio-lang-code">{activeAudioCode}</span>{/if}
       </button>
       {/if}
       <div class="volume-group">
@@ -466,6 +475,18 @@
     min-width: var(--pc-btn);
     min-height: var(--pc-btn);
     padding: 0;
+  }
+
+  .right-controls > button.audio-trigger {
+    width: auto;
+    padding: 0 12px;
+    gap: 6px;
+  }
+
+  .audio-lang-code {
+    font-size: 11.5px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
   }
 
   .control-btn :global(svg) { stroke-width: 2; }

@@ -16,6 +16,31 @@ export function audioLabel(source: Source) {
   return [languageLabel(source.language), track?.tags?.title, track?.codec_name?.toUpperCase(), channels, source.externalAudioUrl && !source.prepare ? tr('track_external') : source.label].filter(Boolean).join(' · ');
 }
 
+export interface AudioOptionParts {
+  title: string;
+  subtitle?: string;
+  badges: string[];
+}
+
+export function audioOptionParts(source: Source): AudioOptionParts {
+  if (source.audioTrackId === 'internal-default' && (source.tracks?.filter(track => track.codec_type === 'audio').length ?? 0) > 1) {
+    return { title: tr('original_track_chosen_by_the_browser'), badges: [] };
+  }
+  const rawLang = languageLabel(source.language);
+  const title = rawLang ? rawLang.charAt(0).toUpperCase() + rawLang.slice(1) : rawLang;
+  const track = source.tracks?.find(track => track.codec_type === 'audio');
+  const rawTitle = track?.tags?.title?.trim();
+  const subtitle = rawTitle && rawTitle.toLowerCase() !== rawLang.toLowerCase() ? rawTitle : undefined;
+  const codec = track?.codec_name?.trim().toUpperCase();
+  const channels = audioChannelBadge(track);
+  const external = source.externalAudioUrl && !source.prepare ? tr('track_external') : undefined;
+  return {
+    title,
+    subtitle,
+    badges: [codec, channels, external].filter((v): v is string => Boolean(v))
+  };
+}
+
 export function videoLabel(track: CodecTrack) {
   return [track.codec_name?.toUpperCase(), track.width && track.height ? `${track.width} × ${track.height}` : '', track.pix_fmt?.includes('10') ? '10 bits' : ''].filter(Boolean).join(' · ') || tr('player_information_unavailable');
 }

@@ -1,5 +1,8 @@
 use aether_core::{
-    admin_users, api_keys, auth::{self, AuthState}, groups, identity::IdentityStore,
+    admin_users, api_keys,
+    auth::{self, AuthState},
+    groups,
+    identity::IdentityStore,
     libraries, local_security_with_store, mcp, playlists, product,
 };
 use axum::{
@@ -33,7 +36,9 @@ async fn setup() -> (
         .bootstrap("admin", Zeroizing::new(PASSWORD.to_owned()))
         .await
         .unwrap();
-    let auth = AuthState::new(store.clone(), ORIGIN.to_owned()).await.unwrap();
+    let auth = AuthState::new(store.clone(), ORIGIN.to_owned())
+        .await
+        .unwrap();
 
     let login = auth::router(auth.clone())
         .oneshot(
@@ -60,13 +65,12 @@ async fn setup() -> (
         .next()
         .unwrap()
         .to_owned();
-    let csrf = serde_json::from_slice::<Value>(
-        &login.into_body().collect().await.unwrap().to_bytes(),
-    )
-    .unwrap()["csrfToken"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let csrf =
+        serde_json::from_slice::<Value>(&login.into_body().collect().await.unwrap().to_bytes())
+            .unwrap()["csrfToken"]
+            .as_str()
+            .unwrap()
+            .to_owned();
 
     let mcp_dispatch: Arc<OnceLock<Router>> = Arc::new(OnceLock::new());
     let app = local_security_with_store(
@@ -94,7 +98,10 @@ async fn setup() -> (
     )
     .await;
     assert_eq!(created_user.status(), StatusCode::CREATED);
-    let user = body_json(created_user).await["id"].as_str().unwrap().to_owned();
+    let user = body_json(created_user).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     (dir, store, app, cookie, csrf, user)
 }
 
@@ -126,7 +133,10 @@ async fn req(
         builder = builder.header("content-type", "application/json");
         Body::from(payload.to_string())
     };
-    app.clone().oneshot(builder.body(body).unwrap()).await.unwrap()
+    app.clone()
+        .oneshot(builder.body(body).unwrap())
+        .await
+        .unwrap()
 }
 
 async fn body_json(resp: axum::response::Response) -> Value {
@@ -220,7 +230,9 @@ async fn mcp_code_mode_search_execute_and_scope_enforcement() {
     assert_eq!(search_js.status(), StatusCode::OK);
     let search_json = body_json(search_js).await;
     assert_eq!(search_json["result"]["isError"], false);
-    let search_text = search_json["result"]["content"][0]["text"].as_str().unwrap();
+    let search_text = search_json["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
     assert!(search_text.contains("/api/v1/libraries"));
 
     // 4. `execute` calling `aether.get('/api/v1/auth/me')` + `console.log`.
@@ -246,9 +258,15 @@ async fn mcp_code_mode_search_execute_and_scope_enforcement() {
     .await;
     assert_eq!(exec_ok.status(), StatusCode::OK);
     let exec_json = body_json(exec_ok).await;
-    assert_eq!(exec_json["result"]["isError"], false, "exec_json={exec_json}");
+    assert_eq!(
+        exec_json["result"]["isError"], false,
+        "exec_json={exec_json}"
+    );
     let exec_text = exec_json["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(exec_text.contains("\"login\": \"reader\""), "exec_text={exec_text}");
+    assert!(
+        exec_text.contains("\"login\": \"reader\""),
+        "exec_text={exec_text}"
+    );
     assert!(exec_text.contains("user=reader"), "exec_text={exec_text}");
 
     // 5. `api:read` key cannot perform mutating `POST` inside `execute` (gets 403).
@@ -274,7 +292,9 @@ async fn mcp_code_mode_search_execute_and_scope_enforcement() {
     .await;
     assert_eq!(exec_write_denied.status(), StatusCode::OK);
     let denied_json = body_json(exec_write_denied).await;
-    let denied_text = denied_json["result"]["content"][0]["text"].as_str().unwrap();
+    let denied_text = denied_json["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
     assert!(denied_text.contains("\"status\": 403"));
 
     // 6. Infinite loop in sandbox is stopped by runtime limits.
@@ -393,7 +413,10 @@ async fn mcp_code_mode_search_execute_and_scope_enforcement() {
     .await;
     assert_eq!(exec_write.status(), StatusCode::OK);
     let write_json = body_json(exec_write).await;
-    assert_eq!(write_json["result"]["isError"], false, "write_json={write_json}");
+    assert_eq!(
+        write_json["result"]["isError"], false,
+        "write_json={write_json}"
+    );
     let write_text = write_json["result"]["content"][0]["text"].as_str().unwrap();
     let parsed: Value = serde_json::from_str(write_text).unwrap();
     assert_eq!(parsed["createdStatus"], 200);

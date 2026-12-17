@@ -40,10 +40,17 @@ pub struct McpState {
 pub fn router(auth: AuthState, api_router: Arc<OnceLock<Router>>) -> Router {
     let state = McpState { auth, api_router };
     Router::new()
-        .route("/mcp", post(handle_mcp).get(method_not_allowed).delete(delete_session))
+        .route(
+            "/mcp",
+            post(handle_mcp)
+                .get(method_not_allowed)
+                .delete(delete_session),
+        )
         .route(
             "/api/v1/mcp",
-            post(handle_mcp).get(method_not_allowed).delete(delete_session),
+            post(handle_mcp)
+                .get(method_not_allowed)
+                .delete(delete_session),
         )
         .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
@@ -189,7 +196,11 @@ async fn handle_mcp(
             let Some(name) = req.params.get("name").and_then(|v| v.as_str()) else {
                 return Ok(rpc_err(id, -32602, "Missing tool name"));
             };
-            let args = req.params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let args = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             match name {
                 "search" => Ok(rpc_ok(id, run_search(&args))),
                 "execute" => {
@@ -224,10 +235,7 @@ async fn handle_mcp(
                             id,
                             tool_error(&format!("Sandbox task failed: {join_err}")),
                         )),
-                        Err(_) => Ok(rpc_ok(
-                            id,
-                            tool_error("Execution timed out after 10s"),
-                        )),
+                        Err(_) => Ok(rpc_ok(id, tool_error("Execution timed out after 10s"))),
                     }
                 }
                 _ => Ok(rpc_err(id, -32601, &format!("Unknown tool: {name}"))),
@@ -271,9 +279,7 @@ fn run_search(args: &Value) -> Value {
                 .as_array()
                 .map(|arr| {
                     arr.iter()
-                        .filter(|ep| {
-                            ep.to_string().to_ascii_lowercase().contains(&q)
-                        })
+                        .filter(|ep| ep.to_string().to_ascii_lowercase().contains(&q))
                         .cloned()
                         .collect()
                 })
@@ -318,9 +324,13 @@ fn eval_js_snippet(context: &mut Context, code: &str) -> Result<JsValue, String>
     let wrapped;
     let source_str = if trimmed.starts_with("async ") && !trimmed.contains('\n') {
         // e.g. `async () => { ... }`
-        wrapped = format!("(async function() {{\n\"use strict\";\nreturn await ({trimmed})();\n}})()");
+        wrapped =
+            format!("(async function() {{\n\"use strict\";\nreturn await ({trimmed})();\n}})()");
         wrapped.as_str()
-    } else if trimmed.contains("return ") || trimmed.contains("return;") || trimmed.contains("await ") {
+    } else if trimmed.contains("return ")
+        || trimmed.contains("return;")
+        || trimmed.contains("await ")
+    {
         wrapped = format!("(async function() {{\n\"use strict\";\n{trimmed}\n}})()");
         wrapped.as_str()
     } else {

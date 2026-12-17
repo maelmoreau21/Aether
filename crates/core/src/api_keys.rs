@@ -39,7 +39,9 @@ pub(crate) fn parse_scopes(raw: &str) -> Vec<&str> {
 pub(crate) fn has_scope(raw: &str, needed: &str) -> bool {
     let scopes = parse_scopes(raw);
     match needed {
-        SCOPE_API_READ => scopes.iter().any(|&s| s == SCOPE_API_READ || s == SCOPE_API_WRITE),
+        SCOPE_API_READ => scopes
+            .iter()
+            .any(|&s| s == SCOPE_API_READ || s == SCOPE_API_WRITE),
         SCOPE_CATALOG_READ => scopes
             .iter()
             .any(|&s| s == SCOPE_CATALOG_READ || s == SCOPE_API_READ || s == SCOPE_API_WRITE),

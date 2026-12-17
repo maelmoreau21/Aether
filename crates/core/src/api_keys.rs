@@ -45,7 +45,7 @@ pub(crate) fn has_scope(raw: &str, needed: &str) -> bool {
         SCOPE_CATALOG_READ => scopes
             .iter()
             .any(|&s| s == SCOPE_CATALOG_READ || s == SCOPE_API_READ || s == SCOPE_API_WRITE),
-        other => scopes.iter().any(|&s| s == other),
+        other => scopes.contains(&other),
     }
 }
 
@@ -95,13 +95,15 @@ struct Input {
     #[serde(default)]
     scopes: Option<Vec<String>>,
 }
+type ApiKeyListRow = (String, String, String, i64, i64, Option<i64>, String);
+
 async fn list(
     State(auth): State<AuthState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
     administrator(&auth, &headers, false).await?;
     let mut tx = auth.store.pool.begin().await.map_err(database)?;
-    let rows: Vec<(String, String, String, i64, i64, Option<i64>, String)> = query_as(
+    let rows: Vec<ApiKeyListRow> = query_as(
         "SELECT id,name,user_id,created_at,expires_at,revoked_at,scope FROM api_keys ORDER BY created_at DESC,id",
     )
     .fetch_all(&mut *tx)

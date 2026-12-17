@@ -59,7 +59,8 @@ class RepoInvariantTests(unittest.TestCase):
         self.assertEqual(len(errors), 1)
 
     def test_private_key_header_rejected(self) -> None:
-        self.write("crates/core/src/leak.rs", 'const K: &str = "-----BEGIN PRIVATE KEY-----";\n')
+        pem_header = "-----BEGIN " + "PRIVATE KEY-----"
+        self.write("crates/core/src/leak.rs", f'const K: &str = "{pem_header}";\n')
         errors = check_no_private_keys(self.root)
         self.assertEqual(len(errors), 1)
 

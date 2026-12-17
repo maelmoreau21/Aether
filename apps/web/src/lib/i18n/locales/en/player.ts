@@ -426,7 +426,6 @@ export const player: Readonly<Record<keyof typeof source, string>> = {
   subtitle_image_format: '{value} · image',
   offset_earlier: 'Earlier by 0.1 s',
   offset_later: 'Later by 0.1 s',
-  audio_offset_separate_tracks_only: 'Audio delay applies to separate audio tracks; an embedded track follows the picture.',
   audio_enhancement: 'Audio enhancement',
   night_mode: 'Night mode',
   volume_levelling: 'Volume levelling',

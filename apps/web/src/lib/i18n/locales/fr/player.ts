@@ -424,7 +424,6 @@ export const player = {
   subtitle_image_format: '{value} · image',
   offset_earlier: 'Avancer de 0,1 s',
   offset_later: 'Retarder de 0,1 s',
-  audio_offset_separate_tracks_only: 'Le décalage audio s’applique aux pistes audio séparées ; une piste intégrée suit l’image.',
   audio_enhancement: 'Amélioration audio',
   night_mode: 'Mode nuit',
   volume_levelling: 'Normalisation du volume',

@@ -42,6 +42,7 @@ fn package(key: &Ed25519KeyPair, wasm: Vec<u8>) -> Package {
         sha256: hex::encode(Sha256::digest(&wasm)),
         wasm: STANDARD.encode(wasm),
         signature: String::new(),
+        ml_dsa_signature: None,
     };
     p.signature = STANDARD.encode(key.sign(&p.signing_bytes().unwrap()).as_ref());
     p
@@ -2842,4 +2843,159 @@ async fn private_extension_update_migrates_atomically_and_rollback_restores_snap
         .0,
         StatusCode::CONFLICT
     );
+}
+
+/// Roadmap 1.5: a publisher adds ML-DSA-65 to its Ed25519 key. The extension
+/// moves to the hybrid pin with its private data, can no longer be updated with
+/// Ed25519 alone, and can still be rolled back.
+#[tokio::test]
+async fn publisher_turns_hybrid_keeping_private_data_and_rollback() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = IdentityStore::open(&temp.path().join("hybrid.sqlite"))
+        .await
+        .unwrap();
+    publisher_turns_hybrid(store).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an empty, disposable PostgreSQL 19 database and MEDIA_TEST_POSTGRES_URL"]
+async fn publisher_turns_hybrid_on_postgresql() {
+    let url = Zeroizing::new(std::env::var("MEDIA_TEST_POSTGRES_URL").unwrap());
+    publisher_turns_hybrid(IdentityStore::open_postgres(&url).await.unwrap()).await;
+}
+
+async fn publisher_turns_hybrid(store: IdentityStore) {
+    use aether_core::database::{query, query_as, query_scalar};
+    use aws_lc_rs::signature::{KeyPair as _, ML_DSA_65_SIGNING, PqdsaKeyPair};
+    store
+        .bootstrap(
+            "hybrid-admin",
+            Zeroizing::new("synthetic hybrid password".into()),
+        )
+        .await
+        .unwrap();
+    let auth = AuthState::new(store.clone(), "http://127.0.0.1:3000".into())
+        .await
+        .unwrap();
+    let app = extensions::router(auth.clone()).merge(auth::router(auth));
+    let (_, login, cookie) = call(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        "",
+        "",
+        json!({"login":"hybrid-admin","password":"synthetic hybrid password"}),
+    )
+    .await;
+    let csrf = login["csrfToken"].as_str().unwrap();
+
+    let signing = key();
+    let ml_dsa = PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap();
+    let ed_public = STANDARD.encode(signing.public_key().as_ref());
+    let hybrid_public =
+        STANDARD.encode([signing.public_key().as_ref(), ml_dsa.public_key().as_ref()].concat());
+    let healthy = r#"{"apiVersion":1,"result":{"healthy":true}}"#;
+    let data = healthy
+        .bytes()
+        .map(|byte| format!("\\{byte:02x}"))
+        .collect::<String>();
+    let wasm = wat::parse_str(format!(r#"(module (memory (export "memory") 1 256) (data (i32.const 4096) "{data}") (func (export "media_alloc") (param i32) (result i32) i32.const 1024) (func (export "media_run") (param i32 i32) (result i64) i64.const {}))"#, (4096u64 << 32) | healthy.len() as u64)).unwrap();
+    let release = |version: &str, from: Option<&str>| {
+        let mut package = package(&signing, wasm.clone());
+        package.manifest.version = version.into();
+        package.manifest.permissions = vec!["metadata.read".into(), "storage.private".into()];
+        package.manifest.storage_migration =
+            from.map(|from| media_extension_sdk::StorageMigration {
+                from_version: from.into(),
+                key_renames: vec![],
+            });
+        package.signature =
+            STANDARD.encode(signing.sign(&package.signing_bytes().unwrap()).as_ref());
+        package
+    };
+    let hybrid = |mut package: Package| {
+        let mut signature = vec![0; ML_DSA_65_SIGNING.signature_len()];
+        ml_dsa
+            .sign(&package.signing_bytes().unwrap(), &mut signature)
+            .unwrap();
+        package.ml_dsa_signature = Some(STANDARD.encode(signature));
+        package
+    };
+
+    // Both signatures must verify under a hybrid key; the classical key alone
+    // still accepts either form during the transition.
+    let signed = hybrid(release("0.2.0", Some("0.1.0")));
+    let hybrid_key = STANDARD.decode(&hybrid_public).unwrap();
+    assert!(extensions::validate_package(&signed, &hybrid_key).is_ok());
+    assert!(extensions::validate_package(&signed, signing.public_key().as_ref()).is_ok());
+    assert_eq!(
+        extensions::validate_package(&release("0.2.0", None), &hybrid_key),
+        Err("invalid_signature")
+    );
+    let mut forged = signed.clone();
+    forged.ml_dsa_signature = hybrid(release("0.9.0", None)).ml_dsa_signature;
+    assert_eq!(
+        extensions::validate_package(&forged, &hybrid_key),
+        Err("invalid_signature")
+    );
+
+    let mut input = serde_json::to_value(release("0.1.0", None)).unwrap();
+    input["publicKey"] = json!(ed_public);
+    let (status, response, _) = call(
+        &app,
+        "POST",
+        "/api/v1/admin/extensions",
+        &cookie,
+        csrf,
+        input,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{response}");
+    query("INSERT INTO extension_data_namespaces(extension_id,publisher_id,publisher_key,entries,bytes) SELECT e.id,e.publisher_id,p.public_key,1,5 FROM extensions e JOIN extension_publishers p ON p.id=e.publisher_id WHERE e.id='test.metadata'").execute(store.pool()).await.unwrap();
+    query("INSERT INTO extension_data(extension_id,scope,scope_id,key,value,version,durability,value_bytes,sha256) VALUES('test.metadata','global','','state','value','initial-version','durable',5,'hash')").execute(store.pool()).await.unwrap();
+
+    // What the Core checks before any access to private data: the data is
+    // pinned to the identity that now holds the extension.
+    let pin = || async {
+        let row: (String, i64) = query_as("SELECT p.public_key,(SELECT COUNT(*) FROM extension_data_namespaces n WHERE n.extension_id=e.id AND n.publisher_id=e.publisher_id AND n.publisher_key=p.public_key) FROM extensions e JOIN extension_publishers p ON p.id=e.publisher_id WHERE e.id='test.metadata'")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+        row
+    };
+    let upgrade = "/api/v1/admin/extensions/test.metadata/upgrade";
+    let mut input = serde_json::to_value(&signed).unwrap();
+    input["publicKey"] = json!(hybrid_public);
+    let (status, response, _) = call(&app, "POST", upgrade, &cookie, csrf, input).await;
+    assert_eq!(status, StatusCode::CREATED, "{response}");
+    assert_eq!(pin().await, (hybrid_public.clone(), 1));
+
+    for (public_key, expected) in [
+        (Some(&ed_public), "publisher_key_mismatch"),
+        (None, "invalid_signature"),
+    ] {
+        let mut input = serde_json::to_value(release("0.3.0", Some("0.2.0"))).unwrap();
+        if let Some(public_key) = public_key {
+            input["publicKey"] = json!(public_key);
+        }
+        let (_, response, _) = call(&app, "POST", upgrade, &cookie, csrf, input).await;
+        assert_eq!(response["error"], expected);
+    }
+
+    let (status, response, _) = call(
+        &app,
+        "POST",
+        "/api/v1/admin/extensions/test.metadata/rollback",
+        &cookie,
+        csrf,
+        json!({"expectedSha256":signed.sha256,"expectedVersion":"0.2.0","confirmDataRestore":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(pin().await, (hybrid_public.clone(), 1));
+    let value: String = query_scalar("SELECT value FROM extension_data WHERE key='state'")
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(value, "value");
 }

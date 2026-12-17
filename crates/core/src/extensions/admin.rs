@@ -80,7 +80,7 @@ pub(super) async fn trust(
     if !identifier(&input.id)
         || STANDARD
             .decode(&input.public_key)
-            .map_or(true, |k| k.len() != 32)
+            .map_or(true, |k| !super::package::is_publisher_key(&k))
     {
         return Err(err(StatusCode::BAD_REQUEST, "invalid_publisher"));
     }

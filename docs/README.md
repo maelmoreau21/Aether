@@ -1,6 +1,6 @@
 # Index de la documentation Aether
 
-Point d'entrée thématique de `docs/`. Les documents datés peuvent décrire un état ancien ; le code et les tests réellement exécutés déterminent le comportement actuel. Voir [`AGENTS.md`](../AGENTS.md) et le [workflow des agents](AI_WORKFLOW.md).
+Point d'entrée thématique de `docs/`. Les documents datés peuvent décrire un état ancien ; le code et les tests réellement exécutés déterminent le comportement actuel. Voir [`AGENTS.md`](../AGENTS.md).
 
 ## Références et contexte (chemins stables)
 
@@ -8,7 +8,6 @@ Point d'entrée thématique de `docs/`. Les documents datés peuvent décrire un
 | --- | --- |
 | [`../AGENTS.md`](../AGENTS.md) | Invariants et méthode de contribution des agents ; pas de mission par défaut |
 | [`ROADMAP.md`](ROADMAP.md) | Feuille de route vers une version aboutie (6 décembre 2026), dont la cryptographie post-quantique |
-| [`../ARCHITECTURE.md`](../ARCHITECTURE.md) | Composants et frontières |
 | [`archive/MEMORY_2026-11-03.md`](archive/MEMORY_2026-11-03.md) | Archive historique des décisions |
 | [`archive/SPECIFICATION.md`](archive/SPECIFICATION.md) | Périmètre historique du premier démonstrateur P0/P1 |
 | [`MEDIA_FORMATS.md`](MEDIA_FORMATS.md) | Modèle des pistes et formats |
@@ -23,15 +22,12 @@ Point d'entrée thématique de `docs/`. Les documents datés peuvent décrire un
 - [`../README.md`](../README.md) : présentation, installation rapide, fonctionnalités.
 - [`INSTALLATION_LOCALE.md`](INSTALLATION_LOCALE.md) : installer Aether sur un PC Windows.
 - [`LOCAL_ADMIN.md`](LOCAL_ADMIN.md) : SQLite et premier administrateur local.
-- [`AI_WORKFLOW.md`](AI_WORKFLOW.md) : méthode de contribution (périmètre, worktrees, validation, clôture).
 - [`PRODUCT_FEATURES.md`](PRODUCT_FEATURES.md) : fonctions produit livrées. [`archive/PRODUCT_BACKLOG_2026_10_20.md`](archive/PRODUCT_BACKLOG_2026_10_20.md) : demandes historiques du 20 octobre 2026, closes depuis.
 - [`../CONTRIBUTING.md`](../CONTRIBUTING.md) et [`../CODE_OF_CONDUCT.md`](../CODE_OF_CONDUCT.md) : contribution et conduite.
 
 ## Architecture
 
-- [`../ARCHITECTURE.md`](../ARCHITECTURE.md) : vue d'ensemble Core / Node / Web.
-- [`archive/ARCHITECTURE_ROADMAP.md`](archive/ARCHITECTURE_ROADMAP.md) : audit Rust daté d'octobre 2026, historique ; état du découpage livré dans `BACKEND_MODULES.md`.
-- [`BACKEND_MODULES.md`](BACKEND_MODULES.md) : modules internes du backend.
+- [`archive/ARCHITECTURE_ROADMAP.md`](archive/ARCHITECTURE_ROADMAP.md) : audit Rust daté d'octobre 2026, historique.
 - [`DISTRIBUTED_TASKS.md`](DISTRIBUTED_TASKS.md), [`SCHEDULED_TASKS.md`](SCHEDULED_TASKS.md), [`AUTOMATION.md`](AUTOMATION.md) : moteur de tâches, planification, automatisation événementielle.
 - [`MULTI_NODE_RELIABILITY.md`](MULTI_NODE_RELIABILITY.md) : un Core, plusieurs Media Nodes — audit, correctifs, mesures avant/après, limites.
 - [`MULTI_CORE.md`](MULTI_CORE.md), [`MULTI_CORE_READINESS.md`](MULTI_CORE_READINESS.md) et [`MULTI_CORE_ROADMAP.md`](MULTI_CORE_ROADMAP.md) : préparation de plusieurs Core (expérimental) et feuille de route.

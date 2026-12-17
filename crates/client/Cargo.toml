@@ -7,13 +7,13 @@ description = "Aether client core shared by the native applications (mobile, TV,
 publish = false
 
 [dependencies]
-# Bring-your-own rustls (ring + Mozilla roots): builds for Android and iOS
-# without CMake (aws-lc) or the JNI set-up of the platform verifier.
+# Bring-your-own rustls (aws-lc-rs + Mozilla roots): hybrid X25519MLKEM768
+# first, without the JNI set-up of the platform verifier.
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 webpki-roots = "1"
 # Already built for rustls: the verifier of a single sign-on (random + SHA-256).
-ring = "0.17"
+aws-lc-rs = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -22,6 +22,7 @@ url = "2.5"
 [dev-dependencies]
 axum = "0.8.9"
 aether-core = { path = "../core" }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem", "crypto"] }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time"] }
 zeroize = "1"

@@ -18,6 +18,7 @@ async fn fixture(store: &IdentityStore) -> Context {
         wasm: String::new(),
         sha256: String::new(),
         signature: String::new(),
+        ml_dsa_signature: None,
     };
     query("INSERT INTO extensions(id,publisher_id,package_json,enabled,generation) VALUES('lifecycle-extension','lifecycle-publisher',?,1,'gen') ON CONFLICT DO NOTHING").bind(serde_json::to_string(&package).unwrap()).execute(store.pool()).await.unwrap();
     Context {

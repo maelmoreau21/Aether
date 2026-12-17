@@ -55,6 +55,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err("pairing secret must be at least 24 random bytes encoded as hex".into());
     }
+    // Secrets of 24 to 31 bytes stay accepted so paired Nodes keep starting after an
+    // upgrade; new ones should be 32 bytes (docs/ROADMAP.md, step 1.1).
+    if bootstrap_token.as_ref().is_some_and(|s| s.len() < 64) {
+        eprintln!(
+            "warning: the pairing secret is shorter than 32 bytes (64 hex characters); \
+             generate a new one with `openssl rand -hex 32`"
+        );
+    }
     let configured_node_id = std::env::var("MEDIA_NODE_ID")
         .ok()
         .filter(|s| !s.trim().is_empty())

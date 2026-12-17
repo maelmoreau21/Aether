@@ -83,8 +83,8 @@ dependencies {
     // UniFFI's Kotlin bindings call the Rust library through JNA.
     implementation("net.java.dev.jna:jna:5.19.1@aar")
     // Posters: memory and disk cache, downsampling; versioned URLs are cached for good.
-    implementation("io.coil-kt.coil3:coil-compose:3.6.3")
-    implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
+    implementation("io.coil-kt.coil3:coil-compose:3.7.0")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
     // Poster loading and the remote-control socket share OkHttp.
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     // Daily device-token refresh, even when the app is not opened.

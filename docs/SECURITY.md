@@ -182,7 +182,7 @@ L'initialisation d'une instance neuve peut s'effectuer de deux manières exclusi
 1. **CLI interactive locale (`media-bootstrap`)** : accès direct au terminal et au système de fichiers, sans passer par HTTP.
 2. **API Web (`POST /api/v1/auth/bootstrap`) protégée par jeton secret** :
    - Exige la fourniture d'un **secret d'installation à usage unique** (`bootstrap_token`).
-   - Ce jeton est configuré via `MEDIA_BOOTSTRAP_TOKEN` ou généré aléatoirement au démarrage (aléa cryptographique 128 bits), affiché dans les journaux console du conteneur et écrit dans `<data_dir>/.bootstrap_token` (droits `0o600`).
+   - Ce jeton est configuré via `MEDIA_BOOTSTRAP_TOKEN` ou généré aléatoirement au démarrage (aléa cryptographique 256 bits), affiché dans les journaux console du conteneur et écrit dans `<data_dir>/.bootstrap_token` (droits `0o600`).
    - L'endpoint vérifie l'Origine HTTP, applique une limitation de débit stricte et compare le jeton en **temps constant**.
    - Dès la création du premier administrateur, le jeton est détruit en mémoire, le fichier `.bootstrap_token` est supprimé du disque et la route est **définitivement verrouillée** (`403 Forbidden`).
    - **Option de verrouillage total HTTP** : la variable `MEDIA_DISABLE_HTTP_BOOTSTRAP=true` désactive intégralement la route HTTP de bootstrap, imposant l'usage exclusif de la CLI `media-bootstrap`.
@@ -209,6 +209,13 @@ vaut absence) ; ces racines sont lues à la première connexion HTTPS, un change
 de CA demande donc un redémarrage du Node ou du Core. Le protocole Node, ses signatures et ses
 en-têtes sont inchangés.
 
+Depuis le 14 décembre 2026 (roadmap 1.2), les appels HTTPS sortants du Core et les
+appels à l'API faits par `crates/client` (applications) utilisent eux aussi
+aws-lc-rs et proposent `X25519MLKEM768` en premier, avec repli classique ; l'hybride
+n'est effectif que si l'autre extrémité le propose. Les autres connexions des
+applications (lecteur vidéo, images, WebSocket de télécommande) passent par la pile
+TLS de la plateforme, qu'Aether ne contrôle pas.
+
 Le MAC de contrôle lie désormais les octets des réponses JSON. Le relais lie ses
 métadonnées par signature et ses octets par TLS sur les liens non fiables. Ne pas
 confondre cela avec un MAC de contenu indépendant du transport sur un bridge HTTP.
@@ -221,6 +228,62 @@ anciens rapports synthétiques conservés ont été expurgés sans changer les
 observations de lecture ; aucune nouvelle preuve n'est déduite de ces anciens
 rapports. L'amorçage ne peut plus reconstituer une identité déjà appairée.
 
+## Cryptographie post-quantique
+
+État au 14 décembre 2026. La menace visée aujourd'hui est « enregistrer maintenant,
+déchiffrer plus tard » sur les échanges ; la falsification de signatures ne devient
+possible qu'avec un ordinateur quantique en service. La règle est l'hybride : la
+partie classique n'est jamais retirée. Inventaire détaillé et travaux restants :
+[ROADMAP.md](ROADMAP.md), phase 1.
+
+### Ce qu'Aether garantit
+
+- **Node ↔ Core, dans les deux sens** : `X25519MLKEM768` proposé en premier sur les
+  connexions HTTPS, prouvé par test. Le HTTP interne autorisé (loopback ou réseau
+  déclaré fiable) n'est pas chiffré du tout.
+- **Appels HTTPS sortants du Core et appels API des applications** (`crates/client`) :
+  même préférence, prouvée par test. Elle n'a d'effet que si l'autre extrémité la
+  propose.
+- **Secrets symétriques** : jetons de session, clés d'API, secrets Node et clés de
+  sauvegarde générés sur 256 bits ; sauvegardes en HKDF-SHA256 + ChaCha20-Poly1305,
+  preuves en HMAC-SHA256, mots de passe en Argon2id. Les codes courts saisis à la
+  main restent limités en débit et à usage unique.
+- **Extensions** : signature hybride Ed25519 + ML-DSA-65 acceptée et exigée pour
+  toute extension passée à une clé hybride (voir
+  [EXTENSIONS_API.md](EXTENSIONS_API.md)). Les paquets Ed25519 seuls restent
+  acceptés pendant la transition, et le catalogue publié en est encore là.
+
+### Ce qui dépend de tiers
+
+| Liaison ou preuve | Qui décide | Aujourd'hui |
+| --- | --- | --- |
+| Navigateur → Aether | Navigateur et proxy inverse | Hybride seulement si le proxy le propose (Go récent ou OpenSSL ≥ 3.5) ; guide et contrôle dans l'administration : étape 1.6 |
+| Certificats TLS | Autorités de certification | ECDSA/RSA ; aucun certificat post-quantique dans la PKI web |
+| Core → PostgreSQL, Core → SMTP | Serveur distant | rustls + aws-lc-rs côté Aether ; négociation hybride non testée |
+| Lecteur vidéo, images et WebSocket des applications | Pile TLS de la plateforme | Non contrôlé par Aether |
+| Connexion par fournisseur OIDC | Fournisseur | Jetons RS256/384/512 ou ES256 |
+| Passkeys | Authentificateur et navigateur | ES256, Ed25519 ou RS256 |
+| TOTP | Applications d'authentification | HMAC-SHA1 (RFC 6238), sûr en pratique |
+| Signature des applications distribuées | Plateformes (Android, Apple, Windows) | Algorithmes imposés, non post-quantiques |
+
+La confiance initiale dans une clé d'éditeur d'extension vient d'un catalogue
+téléchargé en HTTPS, donc authentifié par un certificat classique. La clé hybride
+protège les mises à jour des extensions déjà installées, pas cette première
+installation face à un attaquant capable de forger un certificat.
+
+### Proxy inverse devant Aether (TLS hybride navigateur)
+
+Pour protéger la liaison `Navigateur → Aether` contre la récolte de trafic (« *Harvest Now, Decrypt Later* »),
+le proxy inverse frontal doit activer TLS 1.3 avec l'échange de clés hybride `X25519MLKEM768` :
+
+- **Caddy** (compilé avec Go ≥ 1.24) : `X25519MLKEM768` est activé par défaut en TLS 1.3.
+- **Nginx / Traefik** : utiliser une build liée à **OpenSSL ≥ 3.5** (ou Go ≥ 1.24 pour Traefik) et
+  configurer les courbes TLS 1.3 pour préférer `X25519MLKEM768` (ex. `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;` sous Nginx).
+- **Synology DSM** : vérifier la version d'OpenSSL embarquée ; si le proxy DSM ne propose pas encore
+  `X25519MLKEM768`, placer Caddy ou Traefik devant l'instance pour exposer Internet.
+- **Vérification rapide** : `openssl s_client -connect votre-domaine:443 -tls1_3 -groups X25519MLKEM768`
+  doit afficher `Server Temp Key: X25519MLKEM768`.
+
 ## Durcissement opérationnel & Alignement OWASP ASVS 5.0.0 (Niveau 2)
 
 Aether applique les exigences du standard **OWASP ASVS 5.0.0 Niveau 2** pour les applications manipulant des médias et des données sensibles :
@@ -231,7 +294,7 @@ Aether applique les exigences du standard **OWASP ASVS 5.0.0 Niveau 2** pour les
    - Protection contre le déni de service (DoS) : les attaques par force brute ou bourrage d'identifiants provenant d'une IP malveillante ne bloquent aucun utilisateur légitime naviguant depuis une autre adresse.
    - Nettoyage opportuniste et mémoire bornée des anciennes fenêtres d'étranglement.
 2. **V3 — Gestion des Sessions** :
-   - Jetons de session de 256 bits d'aléa système (`ring::rand::SystemRandom`).
+   - Jetons de session de 256 bits d'aléa système (générateur du système d'exploitation, via `getrandom`).
    - Secrets de session jamais persistés en clair en base (uniquement hash SHA-256).
    - Cookies `HttpOnly`, `SameSite=Strict`, et `Secure` inconditionnel en HTTPS.
    - Expiration absolue (12 h) et expiration d'inactivité (30 min) validées à chaque requête.

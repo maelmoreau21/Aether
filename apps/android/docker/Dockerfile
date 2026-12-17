@@ -1,19 +1,19 @@
-# Build image for the Android application: JDK 21, Android SDK 37 + NDK,
+# Build image for the Android application: JDK 25, Android SDK 37 + NDK,
 # Gradle, and Rust with the Android targets of the shared client core.
 #   docker build -t aether-android apps/android/docker
 #   (building it accepts the Android SDK licence, see `sdkmanager --licenses`)
 FROM rust:slim-trixie
 
-ARG CMDLINE_TOOLS=16111833
+ARG CMDLINE_TOOLS=17093898
 ARG NDK_VERSION=30.0.16248370
-ARG GRADLE_VERSION=9.9.3
+ARG GRADLE_VERSION=9.9.4
 ENV ANDROID_HOME=/opt/android-sdk \
     ANDROID_NDK_HOME=/opt/android-sdk/ndk/30.0.16248370 \
     GRADLE_USER_HOME=/gradle-cache
 ENV PATH=$PATH:/opt/android-sdk/cmdline-tools/latest/bin:/opt/gradle/bin
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openjdk-21-jdk-headless unzip curl ca-certificates \
+ && apt-get install -y --no-install-recommends openjdk-25-jdk-headless unzip curl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
 RUN mkdir -p $ANDROID_HOME/cmdline-tools \
@@ -31,7 +31,7 @@ RUN curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/grad
 
 RUN rustup target add aarch64-linux-android x86_64-linux-android
 
-# The NDK's clang links the Rust library and compiles `ring`'s C/assembly.
+# The NDK's clang links the Rust library and compiles aws-lc's C/assembly.
 ENV CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang \
     CC_aarch64_linux_android=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang \
     AR_aarch64_linux_android=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar \

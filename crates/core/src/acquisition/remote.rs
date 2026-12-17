@@ -48,7 +48,10 @@ pub async fn search(server: &Server, kind: &str, q: &str) -> Result<Vec<Value>, 
         let values = result["recordings"]
             .as_array()
             .ok_or_else(|| err(StatusCode::BAD_GATEWAY, "invalid_remote_response"))?;
-        return Ok(values.iter().filter_map(|v|Some(json!({"kind":"track","title":v["title"].as_str()?,"externalId":v["id"].as_str()?,"externalProvider":"musicbrainz","serverId":server.id,"artist":v["artist-credit"][0]["name"],"album":v["releases"][0]["title"],"year":v["first-release-date"].as_str().and_then(|d|d.get(..4)).and_then(|y|y.parse::<i64>().ok()),"acquisitionSupported":false}))).collect());
+        return Ok(values.iter().filter_map(|v|{
+            let runtime = v["length"].as_u64().filter(|ms| *ms > 0).map(|ms| (ms / 60_000).max(1) as i64);
+            Some(json!({"kind":"track","title":v["title"].as_str()?,"externalId":v["id"].as_str()?,"externalProvider":"musicbrainz","serverId":server.id,"artist":v["artist-credit"][0]["name"],"album":v["releases"][0]["title"],"year":v["first-release-date"].as_str().and_then(|d|d.get(..4)).and_then(|y|y.parse::<i64>().ok()),"runtime":runtime,"acquisitionSupported":true}))
+        }).collect());
     }
     let results = server
         .call(
@@ -70,6 +73,104 @@ pub async fn search(server: &Server, kind: &str, q: &str) -> Result<Vec<Value>, 
         })
         .collect())
 }
+/// Lists an artist's albums from Lidarr (when already tracked) or MusicBrainz release-groups.
+pub async fn artist_albums(server: &Server, external_id: &str) -> Result<Vec<Value>, Error> {
+    if uuid::Uuid::parse_str(external_id).is_err() {
+        return Err(err(StatusCode::UNPROCESSABLE_ENTITY, "invalid_external_id"));
+    }
+    let existing = server
+        .call(
+            "GET",
+            "artist",
+            &[("foreignArtistId", external_id.into())],
+            None,
+        )
+        .await
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .and_then(|arr| {
+            arr.into_iter()
+                .find(|a| a["foreignArtistId"].as_str() == Some(external_id))
+        })
+        .and_then(|a| a["id"].as_i64().filter(|id| *id > 0));
+    let mut items: Vec<Value> = if let Some(lidarr_id) = existing {
+        let albums = server
+            .call("GET", "album", &[("artistId", lidarr_id.to_string())], None)
+            .await?;
+        array(&albums)?
+            .iter()
+            .filter_map(|a| {
+                let id = a["foreignAlbumId"]
+                    .as_str()
+                    .filter(|s| uuid::Uuid::parse_str(s).is_ok())?;
+                let title = a["title"].as_str().filter(|s| !s.trim().is_empty())?;
+                let year = a["releaseDate"]
+                    .as_str()
+                    .and_then(|d| d.get(..4)?.parse::<i64>().ok())
+                    .filter(|y| (1800..=3000).contains(y));
+                let album_type = a["albumType"].as_str().unwrap_or("Album");
+                Some(json!({
+                    "id": id,
+                    "title": title,
+                    "year": year,
+                    "albumType": album_type,
+                    "onServer": true,
+                    "monitored": a["monitored"].as_bool().unwrap_or(false),
+                }))
+            })
+            .collect()
+    } else {
+        let connection = transport::configure("https://musicbrainz.org/", "").await?;
+        let result = transport::request(
+            &connection,
+            "GET",
+            "ws/2/release-group",
+            &[
+                ("artist", external_id.into()),
+                ("fmt", "json".into()),
+                ("limit", "100".into()),
+            ],
+            None,
+        )
+        .await?;
+        let groups = result["release-groups"]
+            .as_array()
+            .ok_or_else(|| err(StatusCode::BAD_GATEWAY, "invalid_remote_response"))?;
+        groups
+            .iter()
+            .filter_map(|rg| {
+                let id = rg["id"]
+                    .as_str()
+                    .filter(|s| uuid::Uuid::parse_str(s).is_ok())?;
+                let title = rg["title"].as_str().filter(|s| !s.trim().is_empty())?;
+                let year = rg["first-release-date"]
+                    .as_str()
+                    .and_then(|d| d.get(..4)?.parse::<i64>().ok())
+                    .filter(|y| (1800..=3000).contains(y));
+                let album_type = rg["primary-type"].as_str().unwrap_or("Album");
+                Some(json!({
+                    "id": id,
+                    "title": title,
+                    "year": year,
+                    "albumType": album_type,
+                    "onServer": false,
+                    "monitored": false,
+                }))
+            })
+            .collect()
+    };
+    items.sort_by(|a, b| {
+        let ya = a["year"].as_i64().unwrap_or(0);
+        let yb = b["year"].as_i64().unwrap_or(0);
+        yb.cmp(&ya).then_with(|| {
+            a["title"]
+                .as_str()
+                .unwrap_or("")
+                .cmp(b["title"].as_str().unwrap_or(""))
+        })
+    });
+    Ok(items)
+}
 /// A poster path that can only name an image file on a fixed artwork host.
 pub fn valid_poster_path(path: &str) -> bool {
     path.len() <= 200
@@ -90,11 +191,21 @@ pub fn valid_poster_path(path: &str) -> bool {
 /// fixed providers (TMDB for films, TheTVDB for series).
 pub(super) fn poster_source(v: &Value) -> Option<(&'static str, String)> {
     let address = v["remotePoster"].as_str().or_else(|| {
-        let poster = v["images"].as_array()?.iter().find(|image| {
-            image["coverType"]
-                .as_str()
-                .is_some_and(|c| c.eq_ignore_ascii_case("poster"))
-        })?;
+        let images = v["images"].as_array()?;
+        let poster = images
+            .iter()
+            .find(|image| {
+                image["coverType"].as_str().is_some_and(|c| {
+                    c.eq_ignore_ascii_case("poster") || c.eq_ignore_ascii_case("cover")
+                })
+            })
+            .or_else(|| {
+                images.iter().find(|image| {
+                    image["coverType"]
+                        .as_str()
+                        .is_some_and(|c| c.eq_ignore_ascii_case("fanart"))
+                })
+            })?;
         poster["remoteUrl"]
             .as_str()
             .or_else(|| poster["url"].as_str())
@@ -112,6 +223,7 @@ pub(super) fn poster_source(v: &Value) -> Option<(&'static str, String)> {
             let path = url.path().strip_prefix("/banners").unwrap_or(url.path());
             ("tvdb", path.to_owned())
         }
+        "assets.fanart.tv" => ("fanart", url.path().to_owned()),
         _ => return None,
     };
     valid_poster_path(&found.1).then_some(found)
@@ -147,7 +259,7 @@ fn describe(result: &mut Value, v: &Value, kind: &str) {
     result["runtime"] = json!(v["runtime"].as_i64().filter(|m| (1..=2000).contains(m)));
     // A positive id means the item is already tracked by this server.
     result["onServer"] = json!(v["id"].as_i64().is_some_and(|id| id > 0));
-    if matches!(kind, "film" | "series")
+    if matches!(kind, "film" | "series" | "artist" | "album")
         && let Some((source, path)) = poster_source(v)
     {
         result["poster"] = json!({"src":source,"path":path});

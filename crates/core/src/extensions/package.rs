@@ -1,9 +1,32 @@
 use super::*;
+use aws_lc_rs::signature::{ML_DSA_65, UnparsedPublicKey as MlDsaPublicKey};
 use base64::engine::general_purpose::STANDARD;
 use media_extension_sdk::{API_VERSION, MAX_MODULE, Package};
 use ring::signature::{ED25519, UnparsedPublicKey};
 use sha2::{Digest, Sha256};
 
+const ED25519_KEY: usize = 32;
+pub(super) const ML_DSA_KEY: usize = 1952;
+const HYBRID_KEY: usize = ED25519_KEY + ML_DSA_KEY;
+
+/// A publisher key is an Ed25519 key, alone or followed by an ML-DSA-65 key.
+pub(super) fn is_publisher_key(key: &[u8]) -> bool {
+    matches!(key.len(), ED25519_KEY | HYBRID_KEY)
+}
+
+/// Whether `new` is the hybrid form of the Ed25519 key `trusted`: a publisher
+/// adding its post-quantum key, which the trusted classical key vouches for.
+pub(super) fn strengthens(trusted: &[u8], new: &[u8]) -> bool {
+    trusted.len() == ED25519_KEY && new.len() == HYBRID_KEY && new.starts_with(trusted)
+}
+
+/// The Ed25519 half of a publisher key.
+pub(super) fn classical_key(key: &[u8]) -> &[u8] {
+    &key[..key.len().min(ED25519_KEY)]
+}
+
+/// With a hybrid key both signatures must verify; with an Ed25519 key only the
+/// classical one is checked.
 pub fn validate_package(package: &Package, public_key: &[u8]) -> Result<(), &'static str> {
     let m = &package.manifest;
     if m.api_version != API_VERSION {
@@ -80,7 +103,22 @@ pub fn validate_package(package: &Package, public_key: &[u8]) -> Result<(), &'st
         .decode(&package.signature)
         .map_err(|_| "invalid_signature")?;
     let signed = package.signing_bytes().map_err(|_| "invalid_manifest")?;
-    UnparsedPublicKey::new(&ED25519, public_key)
+    if !is_publisher_key(public_key) {
+        return Err("invalid_signature");
+    }
+    UnparsedPublicKey::new(&ED25519, classical_key(public_key))
+        .verify(&signed, &signature)
+        .map_err(|_| "invalid_signature")?;
+    let ml_dsa_key = &public_key[ED25519_KEY..];
+    if ml_dsa_key.is_empty() {
+        return Ok(());
+    }
+    let signature = package
+        .ml_dsa_signature
+        .as_deref()
+        .and_then(|signature| STANDARD.decode(signature).ok())
+        .ok_or("invalid_signature")?;
+    MlDsaPublicKey::new(&ML_DSA_65, ml_dsa_key)
         .verify(&signed, &signature)
         .map_err(|_| "invalid_signature")
 }

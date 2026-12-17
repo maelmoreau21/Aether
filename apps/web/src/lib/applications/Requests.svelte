@@ -3,9 +3,9 @@
   import { resolve } from '$app/paths';
   import { session } from '../auth/session';
   import {
-    applicationRequest, dateLabel, errorMessage, features, groupCount, kindLabels, loadFeatures, parseSelection,
+    applicationRequest, dateLabel, errorMessage, features, groupCount, kindLabels, loadArtistAlbums, loadFeatures, parseSelection,
     rejectReasonLabels, rejectReasons, requestGroups, requestPayload, requestStep, requestSteps, seasonRanges,
-    statusLabels, statusTone, workHref, loadMyPolicy, posterUrl, type DestinationServer, type MediaRequest, type RequestGroup, type RequestKind, type RequestSelection,
+    statusLabels, statusTone, workHref, loadMyPolicy, posterUrl, type ArtistAlbum, type DestinationServer, type MediaRequest, type RequestGroup, type RequestKind, type RequestSelection,
     type SearchResult, type MyPolicy
   } from './api';
   import './applications.css';
@@ -36,6 +36,9 @@
   let seasonsText = $state('');
   let episodesText = $state('');
   let monitorFuture = $state(false);
+  let artistAlbums = $state<ArtistAlbum[]>([]);
+  let loadingAlbums = $state(false);
+  let chosenAlbumIds = $state<string[]>([]);
   let selectedServerId = $state('');
   let selectedQualityProfileId = $state<number>(0);
 
@@ -171,6 +174,7 @@
   });
 
   let searchController: AbortController | undefined;
+  let albumsController: AbortController | undefined;
   function cancelSearch() {
     searchController?.abort();
     searchController = undefined;
@@ -180,9 +184,15 @@
     if (kind === value) return;
     cancelSearch();
     kind = value; serverId = ''; results = []; searched = false; searchErrors = [];
+    if (query.trim().length >= 2 && canSearch) {
+      void runSearch();
+    }
   }
   async function search(event: SubmitEvent) {
     event.preventDefault();
+    await runSearch();
+  }
+  async function runSearch() {
     if (query.trim().length < 2) return;
     searchController?.abort();
     const current = new AbortController();
@@ -209,8 +219,26 @@
     if (currentGrant?.quota && currentGrant.quota.remaining <= 0) return $t('rq_quota_depleted');
     return '';
   }
+  async function fetchArtistAlbums(externalId: string, destId: string) {
+    albumsController?.abort();
+    const current = new AbortController();
+    albumsController = current;
+    loadingAlbums = true;
+    artistAlbums = [];
+    try {
+      const loaded = await loadArtistAlbums(externalId, destId || undefined, current.signal);
+      if (!current.signal.aborted && selected?.externalId === externalId) {
+        artistAlbums = loaded;
+      }
+    } catch {
+      if (!current.signal.aborted) artistAlbums = [];
+    } finally {
+      if (albumsController === current) loadingAlbums = false;
+    }
+  }
   async function choose(result: SearchResult) {
     selected = result; seriesScope = 'all'; chosenSeasons = []; seasonsText = ''; episodesText = '';
+    chosenAlbumIds = []; artistAlbums = []; loadingAlbums = false;
     monitorFuture = result.kind === 'artist'; message = '';
     const list = destinationsFor(result.kind);
     const id = result.serverId || serverId;
@@ -219,18 +247,28 @@
     selectedQualityProfileId = dest?.qualityProfileId ?? 0;
     await tick();
     dialog?.showModal();
+    if (result.kind === 'artist') {
+      void fetchArtistAlbums(result.externalId, selectedServerId);
+    }
   }
   function onDestinationChange() {
     const dest = selectedDestination;
     selectedQualityProfileId = dest?.qualityProfileId ?? 0;
+    if (selected?.kind === 'artist') {
+      chosenAlbumIds = [];
+      void fetchArtistAlbums(selected.externalId, selectedServerId);
+    }
   }
-  function closeDialog() { if (dialog?.open) dialog.close(); }
+  function closeDialog() { albumsController?.abort(); if (dialog?.open) dialog.close(); }
   function selection(): RequestSelection {
     const defaultProfile = selectedDestination?.qualityProfileId ?? 0;
     const qualityProfileId = canCustomize && selectedQualityProfileId > 0 && selectedQualityProfileId !== defaultProfile
       ? selectedQualityProfileId
       : undefined;
-    if (selected?.kind !== 'series') return { monitorFuture: selected?.kind === 'artist' ? monitorFuture : false, qualityProfileId };
+    if (selected?.kind === 'artist') {
+      return { albumIds: chosenAlbumIds, monitorFuture, qualityProfileId };
+    }
+    if (selected?.kind !== 'series') return { monitorFuture: false, qualityProfileId };
     if (seriesScope === 'all') return { seasons: [], episodes: [], monitorFuture, qualityProfileId };
     const typed = parseSelection(selected.seasons?.length ? '' : seasonsText, episodesText);
     const seasons = [...new Set([...chosenSeasons, ...typed.seasons])].sort((a, b) => a - b);
@@ -242,7 +280,7 @@
   });
   const canSubmit = $derived.by(() => {
     if (!selected || busy) return false;
-    if (selected.kind === 'artist') return monitorFuture;
+    if (selected.kind === 'artist') return chosenAlbumIds.length > 0 || monitorFuture;
     if (selected.kind === 'series' && seriesScope === 'pick') return chosenSeasons.length > 0 || seasonsText.trim() !== '' || episodesText.trim() !== '';
     return true;
   });
@@ -406,7 +444,7 @@
           </span>
         </div>
       {/if}
-      {#if kind === 'track'}<p class="muted small">{$t('request_failed_lidarr')}</p>{/if}
+      {#if kind === 'track'}<p class="muted small">{$t('rq_track_single_hint')} {$t('request_failed_lidarr')}</p>{/if}
       {#if kind === 'artist'}<p class="muted small">{$t('artist_album_note')}</p>{/if}
       {#each searchErrors as failure, itemIndex (itemIndex)}<p class="feedback error">{failure}</p>{/each}
 
@@ -424,7 +462,7 @@
                 {#if result.summary}<p class="summary">{result.summary}</p>{/if}
                 <div class="badges">
                   {#if result.inLibrary}
-                    {@const href = workHref(result.kind, result.inLibrary.workId)}
+                    {@const href = workHref(result.kind, result.inLibrary.workId, result.inLibrary.libraryId)}
                     {#if href}<a class="badge tone-ok" href={resolve(href)}>{$t('rq_in_library')}</a>{:else}<span class="badge tone-ok">{$t('rq_in_library')}</span>{/if}
                   {/if}
                   {#if result.request}<span class="badge tone-{statusTone(result.request.status)}">{result.request.mine ? $t('rq_requested_by_you') : $t('rq_already_requested')} · {statusLabels[result.request.status] ?? result.request.status}</span>{/if}
@@ -656,8 +694,32 @@
         <label class="check"><input type="checkbox" bind:checked={monitorFuture} />{$t('monitor_future_episodes')}</label>
       {/if}
       {#if selected.kind === 'artist'}
+        <fieldset class="stack">
+          <legend>{$t('rq_artist_albums_legend')}</legend>
+          {#if loadingAlbums}
+            <p class="muted small" role="status">{$t('rq_loading_albums')}</p>
+          {:else if artistAlbums.length}
+            <div class="row">
+              <button type="button" onclick={() => chosenAlbumIds = artistAlbums.filter(a => !a.inLibrary).map(a => a.id)}>{$t('rq_select_all')}</button>
+              <button type="button" onclick={() => chosenAlbumIds = []}>{$t('rq_select_none')}</button>
+            </div>
+            <div class="album-picker-list">
+              {#each artistAlbums as alb (alb.id)}
+                <label class="album-picker-item">
+                  <input type="checkbox" value={alb.id} bind:group={chosenAlbumIds} />
+                  <span class="album-picker-title">{alb.title}</span>
+                  <span class="muted small">
+                    {#if alb.year}{alb.year}{/if}{#if alb.albumType} · {alb.albumType}{/if}
+                  </span>
+                  {#if alb.inLibrary}<span class="badge tone-ok">{$t('rq_in_library')}</span>{:else if alb.monitored}<span class="badge">{$t('rq_monitored_badge')}</span>{/if}
+                </label>
+              {/each}
+            </div>
+          {:else}
+            <p class="muted small">{$t('rq_no_albums_found')}</p>
+          {/if}
+        </fieldset>
         <label class="check"><input type="checkbox" bind:checked={monitorFuture} />{$t('monitor_artist_releases')}</label>
-        <p class="muted small">{$t('artist_album_note')}</p>
       {/if}
       {#if summary}<p class="scope-summary">{summary}</p>{/if}
       <footer class="row end">
@@ -704,5 +766,32 @@
     border-radius: 999px;
     background: var(--accent, #5ea2ff);
     transition: width 0.3s ease;
+  }
+  .album-picker-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 220px;
+    overflow-y: auto;
+    padding: 4px 2px;
+  }
+  .album-picker-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: var(--r-xs, 6px);
+    background: rgba(255, 255, 255, 0.03);
+    cursor: pointer;
+  }
+  .album-picker-item:hover {
+    background: rgba(255, 255, 255, 0.07);
+  }
+  .album-picker-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>

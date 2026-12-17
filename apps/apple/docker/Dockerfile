@@ -1,7 +1,6 @@
-# Linux image that compiles the Rust core for the Apple targets (static
-# libraries only: linking the apps needs Xcode, see the macOS workflow).
+# Linux image that builds the Rust core and its Swift bindings; the Apple
+# targets themselves need the Apple SDKs, see the macOS workflow.
 FROM rust:slim-trixie
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends clang llvm pkg-config \
+    && apt-get install -y --no-install-recommends pkg-config \
     && rm -rf /var/lib/apt/lists/*
-RUN rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-tvos aarch64-apple-tvos-sim

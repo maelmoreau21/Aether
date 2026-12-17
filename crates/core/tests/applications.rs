@@ -115,6 +115,7 @@ fn signed_package(cap: &str) -> (Package, String) {
         wasm: STANDARD.encode(&wasm),
         sha256: hex::encode(Sha256::digest(&wasm)),
         signature: String::new(),
+        ml_dsa_signature: None,
     };
     package.signature = STANDARD.encode(key.sign(&package.signing_bytes().unwrap()).as_ref());
     (package, STANDARD.encode(key.public_key().as_ref()))

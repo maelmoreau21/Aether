@@ -17,16 +17,9 @@ ACTIVE_DOCS = (
     "README.md",
     "AGENTS.md",
     "docs/README.md",
-    "docs/AI_WORKFLOW.md",
 )
 # Markdown links (including image links); an optional <...> supports encoded spaces.
 LINK = re.compile(r"\]\((?:<([^>]+)>|([^\s)]+))")
-# Halo instructions also reference plain-text paths rather than Markdown links.
-HALO_PATH = re.compile(r"(?<![\w.-])(?:docs|apps|\.claude|\.cursor|\.ai)/[\w./-]+")
-HALO_DOCS = (
-    ".claude/skills/aether-halo/SKILL.md",
-    ".cursor/rules/aether-halo.mdc",
-)
 FENCE = re.compile(r"(?ms)^\s*(" + chr(96) * 3 + r"|~~~).*?^\s*\1[^\n]*(?:\n|$)")
 
 
@@ -61,15 +54,6 @@ def check_file(root: Path, relative: str) -> list[str]:
             continue
         if resolved is not None and not resolved.exists():
             errors.append(f"{relative}: missing local link {ref}")
-    if relative in HALO_DOCS:
-        # .agents is an optional, Git-ignored local folder, not a required input.
-        for match in HALO_PATH.finditer(content):
-            ref = match.group().rstrip(".,:;")
-            if ref.startswith(".agents/"):
-                continue
-            resolved = root / ref
-            if not resolved.exists():
-                errors.append(f"{relative}: missing Halo reference {ref}")
     return sorted(set(errors))
 
 

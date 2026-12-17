@@ -25,6 +25,7 @@ pub(super) async fn fixture() -> (
         wasm: String::new(),
         sha256: String::new(),
         signature: String::new(),
+        ml_dsa_signature: None,
     };
     query("INSERT INTO extension_publishers(id,public_key,active) VALUES('test','synthetic',1)")
         .execute(store.pool())
@@ -945,6 +946,11 @@ fn a_lookup_poster_is_reduced_to_a_fixed_provider_and_a_plain_path() {
         remote::poster_source(&tvdb_alt),
         Some(("tvdb", "/posters/12345.JPG".into()))
     );
+    let fanart_cover = json!({"images":[{"coverType":"cover","remoteUrl":"https://assets.fanart.tv/fanart/music/abc/albumcover/cover.jpg"}]});
+    assert_eq!(
+        remote::poster_source(&fanart_cover),
+        Some(("fanart", "/fanart/music/abc/albumcover/cover.jpg".into()))
+    );
     for url in [
         "https://evil.example/t/p/original/a.jpg",
         "https://image.tmdb.org.evil.example/t/p/original/a.jpg",
@@ -1351,4 +1357,107 @@ async fn authorization_picks_authorized_destination_and_enforces_advanced_and_au
     let (_, other_list) = request(&app, "GET", "/api/v1/requests", other, "", Value::Null).await;
     assert_eq!(other_list["requests"], json!([]));
     assert_eq!(other_list["counts"], json!({}));
+}
+
+#[tokio::test]
+async fn artist_albums_and_music_library_annotation_work_with_lidarr() {
+    let (_dir, store, app, sessions) = fixture().await;
+    let (admin, _) = &sessions[0];
+    let artist_mbid = "11111111-1111-1111-1111-111111111111";
+    let album_1 = "22222222-2222-2222-2222-222222222222";
+    let album_2 = "33333333-3333-3333-3333-333333333333";
+    let lidarr = remote_tests::mock(
+        "lidarr",
+        vec![
+            (
+                "GET /api/v1/artist/lookup",
+                vec![(
+                    StatusCode::OK,
+                    json!([{
+                        "artistName": "Daft Punk",
+                        "foreignArtistId": artist_mbid,
+                        "artistType": "Group",
+                        "images": [{"coverType":"poster","remoteUrl":"https://assets.fanart.tv/fanart/music/daft/artistthumb/1.jpg"}]
+                    }]),
+                )],
+            ),
+            (
+                "GET /api/v1/artist",
+                vec![(
+                    StatusCode::OK,
+                    json!([{
+                        "id": 42,
+                        "artistName": "Daft Punk",
+                        "foreignArtistId": artist_mbid
+                    }]),
+                )],
+            ),
+            (
+                "GET /api/v1/album",
+                vec![(
+                    StatusCode::OK,
+                    json!([
+                        {"id": 101, "foreignAlbumId": album_1, "title": "Discovery", "releaseDate": "2001-03-12T00:00:00Z", "albumType": "Album", "monitored": true},
+                        {"id": 102, "foreignAlbumId": album_2, "title": "Homework", "releaseDate": "1997-01-20T00:00:00Z", "albumType": "Album", "monitored": false}
+                    ]),
+                )],
+            ),
+        ],
+    )
+    .await;
+    query("INSERT INTO libraries(id,name,kind,root,node_id,enabled,excluded_patterns) VALUES('music-lib','Music','music','/music','local',1,'')")
+        .execute(store.pool())
+        .await
+        .unwrap();
+    query("INSERT INTO library_permissions(user_id,library_id) VALUES('owner','music-lib')")
+        .execute(store.pool())
+        .await
+        .unwrap();
+    query("INSERT INTO acquisition_servers(id,name,kind,base_url,api_key,allowed_ips_json,library_id,root_folder,quality_profile_id,metadata_profile_id,is_default,enabled,generation) VALUES('lidarr-a','Lidarr','lidarr',?,'key','[\"127.0.0.1\"]','music-lib','/music',1,1,1,1,'gen-1')")
+        .bind(&lidarr.server.base_url)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    query("INSERT INTO music_tracks(id,library_id,root_snapshot,relative_path,size,modified_ns,title,artist,album,album_artist,codec,mime,scan_id,available) VALUES('trk-1','music-lib','/music','Daft Punk/Discovery/01.flac',1000,'1','One More Time','Daft Punk','Discovery','Daft Punk','flac','audio/flac','scan-1',1)")
+        .execute(store.pool())
+        .await
+        .unwrap();
+
+    let (status, search_body) = request(
+        &app,
+        "GET",
+        "/api/v1/requests/search?kind=artist&q=daft",
+        admin,
+        "",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{search_body}");
+    assert_eq!(search_body["results"][0]["title"], "Daft Punk");
+    assert_eq!(
+        search_body["results"][0]["inLibrary"]["libraryId"],
+        "music-lib"
+    );
+    assert_eq!(search_body["results"][0]["poster"]["src"], "fanart");
+
+    let (status, albums_body) = request(
+        &app,
+        "GET",
+        &format!("/api/v1/requests/artist-albums?externalId={artist_mbid}"),
+        admin,
+        "",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{albums_body}");
+    let albums = albums_body["albums"].as_array().unwrap();
+    assert_eq!(albums.len(), 2);
+    assert_eq!(albums[0]["title"], "Discovery");
+    assert_eq!(albums[0]["year"], 2001);
+    assert_eq!(albums[0]["inLibrary"], true);
+    assert_eq!(albums[0]["onServer"], true);
+    assert_eq!(albums[0]["monitored"], true);
+    assert_eq!(albums[1]["title"], "Homework");
+    assert_eq!(albums[1]["inLibrary"], false);
+    assert_eq!(albums[1]["monitored"], false);
 }

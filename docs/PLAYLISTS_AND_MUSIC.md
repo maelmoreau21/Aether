@@ -1,8 +1,7 @@
 # Playlists, musique et installation des extensions
 
 > Refonte du 17 décembre 2026 : la musique s'ouvre sur les albums, chaque titre mène
-> à son artiste et à son album, lecteur plein écran avec paroles et file. Contrats
-> HTTP inchangés. Elle remplace le [jalon du 29 octobre](archive/ux/UX_MUSIC_2026_10_29.md).
+> à son artiste et à son album, lecteur plein écran avec paroles et file. Elle remplace le [jalon du 29 octobre](archive/ux/UX_MUSIC_2026_10_29.md).
 > Parcours navigateur : `npm run test:music-ui` (API synthétique).
 
 ## Utilisation
@@ -13,9 +12,10 @@ leur parcours existant ; « Lire les titres musicaux » lance les morceaux dans 
 lecteur global. L'enchaînement automatique d'une liste mêlant vidéo et musique
 n'est pas fourni.
 
-**Playlists automatiques.** Par défaut, les films et les séries marqués d'un cœur
-sont rassemblés dans deux playlists en lecture seule, « Films favoris » et « Séries
-favorites » (`auto-favorites-film`, `auto-favorites-series`). Elles sont calculées à
+**Playlists automatiques.** Par défaut, les films, les séries et les morceaux marqués d'un
+cœur sont rassemblés dans trois playlists en lecture seule, « Films favoris », « Séries
+favorites » et « Titres favoris » (`auto-favorites-film`, `auto-favorites-series`,
+`auto-favorites-music`). Elles sont calculées à
 chaque consultation, propres au compte, et n'accordent aucun accès : les droits de
 bibliothèque et le contrôle parental s'appliquent comme dans le catalogue. Chaque
 compte peut les désactiver dans **Paramètres → Affichage → Playlists automatiques**
@@ -32,8 +32,10 @@ anonyme. Le partage ne donne jamais accès à une bibliothèque interdite. Les
 destinataires consultent sans modifier. Désactiver une politique retire l'accès
 correspondant sans supprimer les listes du propriétaire.
 
-La page **Musique** s'ouvre sur les albums ; artistes et morceaux sont les deux autres
-vues. La vue, l'album, l'artiste, la recherche et la bibliothèque sont dans l'adresse :
+La page **Musique** s'ouvre sur les albums ; artistes, morceaux et favoris sont les autres
+vues. Albums, artistes et morceaux arrivent dans un ordre tiré au hasard à chaque visite,
+conservé au défilement et au retour arrière. Les favoris sont classés du plus récent au
+plus ancien. La vue, l'album, l'artiste, la recherche et la bibliothèque sont dans l'adresse :
 « Précédent » retrouve la liste et sa position. Les listes se chargent au défilement.
 
 Le lecteur musical reste actif pendant la navigation : file des titres suivants
@@ -44,6 +46,18 @@ retour. La file en mémoire contient au maximum 500 titres ; elle est effacée �
 déconnexion et n'est pas une sauvegarde persistante.
 La vidéo et la musique ne sont pas lancées simultanément intentionnellement.
 Le décodage reste natif, sans transcodage serveur ni conversion des canaux.
+
+**Photos des artistes.** Dans l'ordre : l'image choisie par un administrateur, puis
+`artist.jpg` ou `folder.jpg` dans le dossier de l'artiste, puis celle trouvée par une
+extension déclarant `artists.images` (Deezer). La recherche se fait en arrière-plan quand
+un artiste est affiché ; sans photo, ses initiales remplacent l'image. La pochette d'un
+album n'est jamais utilisée comme portrait.
+
+**Corriger les informations.** Un administrateur modifie un morceau (menu •••), un album
+ou un artiste (crayon de leur page) : titre, artiste, album, numéros, pochette, photo.
+Les corrections vivent dans la base d'Aether : les fichiers audio ne sont jamais écrits,
+un nouveau scan les conserve et « Rétablir » rend les informations des fichiers. Renommer
+un artiste vaut pour tous ses albums et ses participations (« X feat. Y »).
 
 Les paroles proviennent du scan : métadonnées intégrées reconnues, ou fichier
 UTF-8 `.lrc` puis `.txt` portant le même nom que le morceau. Limite : 32 Kio.
@@ -68,7 +82,13 @@ jeton CSRF. Les routes historiques `/api/v1/lists` restent compatibles.
 | `PUT /api/v1/playlists/{id}/settings` | `name`, `visibility` (`private/shared/public`), `userIds` (maximum 50) |
 | `PUT/DELETE /api/v1/playlists/{id}/music/{track}` | Ajout/retrait propriétaire avec contrôle de bibliothèque |
 | `PUT /api/v1/playlists/{id}/order` | Réordonnancement transactionnel, identifiants typés, doublons refusés |
-| `GET /api/v1/music/tracks/{id}` | Métadonnées autorisées du morceau |
+| `GET /api/v1/music`, `/albums`, `/artists` | `library`, `q`, `album`, `artist`, `limit`, `offset` ; `seed` (64 caractères) tire un ordre aléatoire stable d'une page à l'autre ; `favorite=true` pour les morceaux aimés ; `/artists` indique `imageUrl` et `picturesPending` tant que des photos sont recherchées |
+| `GET /api/v1/music/tracks/{id}` | Métadonnées autorisées du morceau, `favorite`, `edited` |
+| `PUT/DELETE /api/v1/music/tracks/{id}/favorite` | Cœur du compte courant, `204` |
+| `GET /api/v1/music/artists/image?name=…` | Photo d'un artiste visible par le compte |
+| `PUT /api/v1/admin/music/metadata` | `selection` (`{track}`, `{album, artist, library?}` ou `{artist, library?}`) et `changes` (`title`, `artist`, `album`, `albumArtist`, `trackNumber`, `discNumber`) ou `reset: true` ; retourne `{updated}` ; administrateur |
+| `PUT /api/v1/admin/music/cover?track=…` ou `?album=…&artist=…` | Pochette PNG, JPEG ou WebP, 12 Mo au plus ; administrateur |
+| `PUT/DELETE /api/v1/admin/music/artists/image?name=…` | Photo choisie ; `DELETE` revient à la photo automatique, puis la masque ; administrateur |
 | `GET /api/v1/music/tracks/{id}/lyrics` | `text` et `source` (`library/unavailable`), mêmes autorisations |
 
 Une playlist contient au maximum 1 000 éléments. Les autorisations des médias et

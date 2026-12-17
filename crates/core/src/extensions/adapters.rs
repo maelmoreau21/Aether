@@ -172,6 +172,21 @@ pub(super) fn validate_result(operation: &str, result: Value) -> Result<Value, E
             let _: StructuredMetadata =
                 serde_json::from_value(result.clone()).map_err(|_| invalid())?;
         }
+        "artists.images" => {
+            let items = result.as_array().ok_or_else(invalid)?;
+            if items.len() > 64
+                || items.iter().any(|item| {
+                    item["artist"].as_str().is_none_or(|v| v.len() > 512)
+                        || item["imageUrl"].as_str().is_none_or(|v| {
+                            !v.starts_with("https://")
+                                || v.len() > 2048
+                                || v.chars().any(char::is_control)
+                        })
+                })
+            {
+                return Err(invalid());
+            }
+        }
         "lyrics.get" => {
             let lyrics: Lyrics = serde_json::from_value(result.clone()).map_err(|_| invalid())?;
             if lyrics.track_name.trim().is_empty()

@@ -52,6 +52,16 @@ const matches = (track, p) => {
   return (!p.get('album') || track.album === p.get('album')) && (!p.get('artist') || owner === p.get('artist'))
     && (!q || `${track.title} ${track.artist} ${track.album} ${track.albumArtist}`.toLowerCase().includes(q));
 };
+/** Same drawing for the same seed, among the first twelve albums: the long tail stays in order. */
+function drawn(list, seed) {
+  if (!seed) return list;
+  const rank = track => { const a = Number(/^t(\d+)/.exec(track.id)[1]); return a >= 12 ? 1e9 + a : [...`${seed}${a}`].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % 99991, 7); };
+  return [...list].sort((a, b) => rank(a) - rank(b));
+}
+const portrait = name => `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="400" height="400" fill="hsl(${(name.length * 53) % 360} 35% 45%)"/><circle cx="200" cy="150" r="75" fill="#f1d3b8"/><path d="M60 400a140 140 0 0 1 280 0Z" fill="#2b2f3d"/></svg>`;
+const loved = new Set();
+const writes = [];
+let artistLists = 0;
 function group(list, key, make) {
   const groups = new Map();
   for (const track of list) { const k = key(track); groups.set(k, [...(groups.get(k) ?? []), track]); }
@@ -68,6 +78,18 @@ async function api(route) {
     const limit = Number(p.get('limit') ?? 100);
     return { items: items.slice(offset, offset + limit), total: items.length, offset, limit };
   };
+  if (route.request().method() !== 'GET' && path.includes('/music')) {
+    const body = route.request().headers()['content-type'] === 'application/json' ? route.request().postDataJSON() : null;
+    writes.push({ method: route.request().method(), path: path + url.search, body });
+    const id = path.split('/').at(-2);
+    if (path.endsWith('/favorite')) { if (route.request().method() === 'PUT') loved.add(id); else loved.delete(id); }
+    if (path.endsWith('/metadata')) for (const track of tracks) {
+      const { selection, changes } = body;
+      if (selection.track ? track.id === selection.track : track.albumArtist === selection.artist && (!selection.album || track.album === selection.album)) Object.assign(track, changes, { edited: true });
+    }
+    return route.fulfill({ status: path.endsWith('/metadata') ? 200 : 204, json: path.endsWith('/metadata') ? { updated: 1 } : undefined });
+  }
+  if (path === '/api/v1/music/artists/image') return route.fulfill({ contentType: 'image/svg+xml', body: portrait(p.get('name')) });
   if (path.endsWith('/content')) {
     const start = Number(/bytes=(\d+)-/.exec(route.request().headers().range ?? '')?.[1] ?? 0);
     return route.fulfill({ status: 206, contentType: 'audio/wav', body: wav.subarray(start), headers: { 'accept-ranges': 'bytes', 'content-range': `bytes ${start}-${wav.length - 1}/${wav.length}` } });
@@ -78,12 +100,17 @@ async function api(route) {
   else if (path.endsWith('/preferences')) json = { locale: 'fr', theme: globalThis.theme ?? 'dark' };
   else if (path.endsWith('/server')) json = { serverName: 'Aether', welcomeMessage: '' };
   else if (/\/admin\/(tasks\/(schedules|system)|artwork\/jobs)$/.test(path)) json = [];
-  else if (path === '/api/v1/libraries') json = { libraries: [{ id: 'films', name: 'Films', kind: 'films' }, { id: 'music', name: 'Musique', kind: 'music' }] };
+  else if (path === '/api/v1/libraries') json = { libraries: [{ id: 'films', name: 'Films', kind: 'films' }, { id: 'music', name: 'Musique Flac', kind: 'music' }] };
   else if (path === '/api/v1/lists') json = { lists: [{ id: 'mix', name: 'Ma sélection', owned: true, visibility: 'private' }] };
   else if (path.endsWith('/lyrics')) json = path.includes('/t3-') ? { text: '', source: 'unavailable' } : { text: lyrics, source: 'library' };
-  else if (path === '/api/v1/music') json = paged(tracks.filter(track => matches(track, p)));
-  else if (path === '/api/v1/music/albums') json = paged(group(tracks.filter(track => matches(track, p)), t => `${t.albumArtist}\0${t.album}`, g => ({ album: g[0].album, albumArtist: g[0].albumArtist, trackCount: g.length, totalDuration: 60 * g.length, coverUrl: g[0].coverUrl })));
-  else if (path === '/api/v1/music/artists') json = paged(group(tracks.filter(track => matches(track, p)), t => t.albumArtist, g => ({ artist: g[0].albumArtist, albumCount: new Set(g.map(t => t.album)).size, trackCount: g.length, coverUrl: g[0].coverUrl })));
+  else if (path === '/api/v1/music') json = paged(drawn(tracks.filter(track => matches(track, p) && (!p.get('favorite') || loved.has(track.id))), p.get('seed')).map(track => ({ ...track, favorite: loved.has(track.id) })));
+  else if (/\/music\/tracks\/[^/]+$/.test(path)) { const track = tracks.find(track => path.endsWith(`/${track.id}`)); json = { ...track, favorite: loved.has(track.id) }; }
+  else if (path === '/api/v1/music/albums') json = paged(group(drawn(tracks.filter(track => matches(track, p)), p.get('seed')), t => `${t.albumArtist}\0${t.album}`, g => ({ album: g[0].album, albumArtist: g[0].albumArtist, trackCount: g.length, totalDuration: 60 * g.length, coverUrl: g[0].coverUrl })));
+  else if (path === '/api/v1/music/artists') {
+    // The first answer comes before the server has found any picture.
+    const searching = artistLists++ === 0;
+    json = { ...paged(group(drawn(tracks.filter(track => matches(track, p)), p.get('seed')), t => t.albumArtist, g => ({ artist: g[0].albumArtist, albumCount: new Set(g.map(t => t.album)).size, trackCount: g.length, imageUrl: searching || g[0].albumArtist.startsWith('Zéphyr') ? null : `/api/v1/music/artists/image?name=${encodeURIComponent(g[0].albumArtist)}&v=1` }))), picturesPending: searching };
+  }
   return route.fulfill({ json });
 }
 
@@ -127,7 +154,11 @@ try {
     await page.getByRole('link', { name: 'Ouvrir l’album Aube claire', exact: true }).waitFor();
     assert.equal(await page.getByRole('link', { name: 'Albums', exact: true }).getAttribute('aria-current'), 'page');
     assert.equal(await page.locator('.covers li').count(), 100);
+    await heading('Musique').waitFor();
     await fits(); await shot('albums');
+    // Every visit draws another order; the long tail of this mock stays in place.
+    const names = () => page.locator('.covers .name').evaluateAll(links => links.slice(0, 12).map(link => link.textContent));
+    const firstOrder = await names();
     await page.mouse.wheel(0, 20_000);
     await page.waitForFunction(() => document.querySelectorAll('.covers li').length === 122);
     const last = page.getByRole('link', { name: 'Ouvrir l’album Volume 110', exact: true });
@@ -140,6 +171,7 @@ try {
     await page.goBack();
     await last.waitFor();
     await page.waitForFunction(expected => Math.abs(scrollY - expected) < 50, scrolled);
+    assert.deepEqual(await names(), firstOrder, 'going back finds the same order');
 
     // Album page: discs, featured artist, play, then the links of the playing title.
     await page.evaluate(() => scrollTo(0, 0));
@@ -166,9 +198,67 @@ try {
     await page.goto(`${base}/music/?view=tracks`);
     await page.locator('.track').first().waitFor();
     await shot('tracks');
-    const row = page.locator('.track').nth(13);
+    const row = page.locator('.track').filter({ hasText: 'Les grands fonds' }).first();
+    // A heart answers at once, and the title joins the favourites.
+    await row.hover();
+    const title = await row.locator('strong').innerText();
+    await button(`${title} en favori`, row).click();
+    await page.waitForFunction(() => document.querySelector('.track .favorite[aria-pressed="true"]'));
+    await page.getByRole('link', { name: 'Favoris', exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.track').length === 1);
+    await shot('favorites');
+    await button(`${title} en favori`, page.locator('.tracks')).click();
+    await page.getByRole('link', { name: 'Morceaux', exact: true }).click();
+    await page.getByRole('link', { name: 'Favoris', exact: true }).click();
+    await heading('Pas encore de favoris').waitFor();
+    assert.deepEqual(writes.map(write => write.method), ['PUT', 'DELETE']);
+    await page.getByRole('link', { name: 'Morceaux', exact: true }).click();
     await row.getByRole('link', { name: 'Les grands fonds', exact: true }).last().click();
     await heading('Les grands fonds').waitFor();
+
+    // Artists show their own picture, found while the list is already on screen, never an album cover.
+    artistLists = 0;
+    await page.goto(`${base}/music/?view=artists`);
+    await page.locator('.artist').first().waitFor();
+    assert.equal(await page.locator('.artist img').count(), 0);
+    await page.waitForFunction(() => document.querySelectorAll('.artist img').length >= 6);
+    assert.equal(await page.locator('.artist img[src*="/cover"]').count(), 0);
+    await shot('artists');
+
+    // Corrections: a title from its menu, then an album and an artist from their pages.
+    await page.goto(`${base}/music/?album=Minéral&artist=Ensemble+Basalte`);
+    await page.getByLabel('Options pour Marée basse', { exact: true }).click();
+    await button('Modifier les informations', page.locator('.track-menu')).click();
+    const dialog = page.getByRole('dialog', { name: 'Modifier le morceau', exact: true });
+    await page.waitForFunction(() => document.querySelector('dialog input[type=text]')?.value === 'Marée basse');
+    await shot('edit-track');
+    await dialog.getByLabel('Titre', { exact: true }).fill('Marée haute');
+    await button('Enregistrer', dialog).click();
+    await dialog.waitFor({ state: 'detached' });
+    await page.getByText('Marée haute', { exact: true }).waitFor();
+    assert.deepEqual(writes.at(-1).body, { selection: { track: 't8-2' }, changes: { title: 'Marée haute' } });
+    await button('Modifier les informations').click();
+    const album = page.getByRole('dialog', { name: 'Modifier l’album', exact: true });
+    await album.getByLabel('Titre', { exact: true }).fill('Minéraux');
+    await album.locator('input[type=file]').setInputFiles({ name: 'c.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
+    await page.waitForFunction(() => document.querySelector('dialog .art img')?.src.startsWith('data:'));
+    await shot('edit-album');
+    await button('Enregistrer', album).click();
+    await heading('Minéraux').waitFor();
+    assert.match(writes.at(-2).path, /admin\/music\/cover\?.*album=Min/);
+    await page.getByRole('link', { name: 'Ensemble Basalte', exact: true }).first().click();
+    await heading('Ensemble Basalte').waitFor();
+    await button('Modifier les informations').click();
+    const artist = page.getByRole('dialog', { name: 'Modifier l’artiste', exact: true });
+    await artist.getByLabel('Nom de l’artiste', { exact: true }).fill('Ensemble Granit');
+    await shot('edit-artist');
+    await button('Enregistrer', artist).click();
+    await heading('Ensemble Granit').waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('.track').length === 12);
+    await button('Modifier les informations').click();
+    await button('Rétablir les informations des fichiers').click();
+    await heading('Musique').waitFor();
+    assert.deepEqual(writes.at(-1).body, { selection: { artist: 'Ensemble Granit', library: '' }, reset: true });
 
     // Compilation: the performer owns no album but still has a page.
     await page.goto(`${base}/music/?album=${encodeURIComponent('Compilation d’été')}&artist=Artistes+divers`);
@@ -178,6 +268,8 @@ try {
 
     // Search gathers artists, albums and tracks; Back leaves it in one step.
     await page.goto(`${base}/music/`);
+    await page.locator('.covers li').first().waitFor();
+    assert.notDeepEqual(await names(), firstOrder, 'another visit, another order');
     await page.getByRole('searchbox', { name: 'Rechercher un titre, artiste ou album' }).pressSequentially('camille', { delay: 60 });
     await heading('Artistes').waitFor(); await heading('Morceaux').waitFor();
     assert.equal(await page.locator('.track').count(), 11);
@@ -189,7 +281,7 @@ try {
     await page.waitForFunction(() => !location.search);
 
     // Cover button, track menu, queue.
-    await page.locator('.cover').first().hover();
+    await page.locator('.covers li').filter({ hasText: 'Aube claire' }).locator('.cover').hover();
     await button('Lire Aube claire').click();
     await playing(); await current('Lueur du matin');
     await page.getByRole('link', { name: 'Ouvrir l’album Rails', exact: true }).click();
@@ -228,6 +320,10 @@ try {
     await page.waitForFunction(() => document.querySelector('.lyrics .active')?.textContent.startsWith('Les rues'));
     await button('File d’attente', player).click();
     await shot('player-queue');
+    await page.getByLabel(/^Options pour/).last().click();
+    await shot('player-menu');
+    await page.keyboard.press('Escape');
+    if (!await player.isVisible()) throw new Error('Escape closes the menu before the player');
     await button('File d’attente', player).click();
     await shot('player');
     await player.getByRole('link', { name: 'Atelier Nord', exact: true }).click();

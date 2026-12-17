@@ -6,22 +6,47 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, Query, Request, State},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, StatusCode},
     response::Response,
-    routing::get,
+    routing::{get, put},
 };
 use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
 use std::{collections::HashMap, path::Path as DiskPath, sync::atomic::AtomicBool};
+
+mod artists;
+mod edits;
+#[cfg(test)]
+mod tests;
+
+/// Artist whose page lists a track: the album artist, else the performer.
+const GROUP_ARTIST: &str = "(CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)";
+
 pub fn router(auth: AuthState) -> Router {
     Router::new()
         .route("/api/v1/music", get(list))
         .route("/api/v1/music/albums", get(list_albums))
         .route("/api/v1/music/artists", get(list_artists))
+        .route("/api/v1/music/artists/image", get(artists::read))
         .route("/api/v1/music/tracks/{id}", get(read_detail))
+        .route(
+            "/api/v1/music/tracks/{id}/favorite",
+            put(add_favorite).delete(remove_favorite),
+        )
+        .route("/api/v1/admin/music/metadata", put(edits::write))
+        .route(
+            "/api/v1/admin/music/cover",
+            put(edits::write_cover).layer(DefaultBodyLimit::max(edits::MAX_UPLOAD)),
+        )
+        .route(
+            "/api/v1/admin/music/artists/image",
+            put(edits::write_artist_image)
+                .delete(edits::remove_artist_image)
+                .layer(DefaultBodyLimit::max(edits::MAX_UPLOAD)),
+        )
         .route("/api/v1/music/tracks/{id}/lyrics", get(lyrics))
         .route("/api/v1/music/tracks/{id}/cover", get(cover).head(cover))
         .route(
@@ -34,30 +59,127 @@ pub fn router(auth: AuthState) -> Router {
         )
         .with_state(auth)
 }
-pub async fn detail(auth: &AuthState, headers: &HeaderMap, id: &str) -> Result<Value, StatusCode> {
-    auth.authenticate(headers).await?;
-    let row=query("SELECT t.* FROM music_tracks t JOIN libraries l ON l.id=t.library_id WHERE t.id=? AND t.available=1 AND t.root_snapshot=l.root").bind(id).fetch_optional(&auth.store.pool).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?.ok_or(StatusCode::NOT_FOUND)?;
-    allowed(auth, headers, &row.get::<String, _>("library_id")).await?;
-    let has_cover = row.get::<Option<String>, _>("cover_path").is_some();
-    let cover_url = if has_cover {
-        Some(format!("/api/v1/music/tracks/{id}/cover"))
-    } else {
-        None
-    };
-    Ok(json!({
-        "id": id,
-        "title": row.get::<String, _>("title"),
-        "artist": row.get::<String, _>("artist"),
-        "album": row.get::<String, _>("album"),
-        "albumArtist": row.get::<String, _>("album_artist"),
-        "trackNumber": row.get::<Option<i64>, _>("track_number"),
-        "discNumber": row.get::<Option<i64>, _>("disc_number"),
-        "mime": row.get::<String, _>("mime"),
-        "codec": row.get::<String, _>("codec"),
-        "duration": row.get::<Option<f64>, _>("duration"),
-        "coverUrl": cover_url,
-    }))
+/// Columns every track is presented with; binds the account reading it.
+const TRACK_COLUMNS: &str = "t.*,\
+    CAST(CASE WHEN EXISTS(SELECT 1 FROM music_favorites f WHERE f.track_id=t.id AND f.user_id=?) \
+    THEN 1 ELSE 0 END AS BIGINT) AS favorite,\
+    CAST(CASE WHEN EXISTS(SELECT 1 FROM music_track_edits e WHERE e.track_id=t.id) \
+    THEN 1 ELSE 0 END AS BIGINT) AS edited";
+
+/// Address of a cover. One kept in the asset store is cached for good by browsers, so its address
+/// names the picture.
+fn cover_url(id: &str, path: &str) -> String {
+    match path.strip_prefix("asset:") {
+        Some(sha256) => format!(
+            "/api/v1/music/tracks/{id}/cover?v={}",
+            &sha256[..12.min(sha256.len())]
+        ),
+        None => format!("/api/v1/music/tracks/{id}/cover"),
+    }
 }
+
+fn track_json(r: &sqlx::any::AnyRow) -> Value {
+    let id = r.get::<String, _>("id");
+    let cover = r
+        .get::<Option<String>, _>("cover_path")
+        .map(|path| cover_url(&id, &path));
+    json!({
+        "id": id,
+        "libraryId": r.get::<String, _>("library_id"),
+        "title": r.get::<String, _>("title"),
+        "artist": r.get::<String, _>("artist"),
+        "albumArtist": r.get::<String, _>("album_artist"),
+        "album": r.get::<String, _>("album"),
+        "trackNumber": r.get::<Option<i64>, _>("track_number"),
+        "discNumber": r.get::<Option<i64>, _>("disc_number"),
+        "duration": r.get::<Option<f64>, _>("duration"),
+        "codec": r.get::<String, _>("codec"),
+        "mime": r.get::<String, _>("mime"),
+        "coverUrl": cover,
+        "favorite": r.get::<i64, _>("favorite") != 0,
+        "edited": r.get::<i64, _>("edited") != 0,
+    })
+}
+
+pub async fn detail(auth: &AuthState, headers: &HeaderMap, id: &str) -> Result<Value, StatusCode> {
+    let actor = auth.authenticate(headers).await?;
+    let row = query(sqlx::AssertSqlSafe(format!(
+        "SELECT {TRACK_COLUMNS} FROM music_tracks t JOIN libraries l ON l.id=t.library_id \
+         WHERE t.id=? AND t.available=1 AND t.root_snapshot=l.root"
+    )))
+    .bind(&actor.user.id)
+    .bind(id)
+    .fetch_optional(&auth.store.pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .ok_or(StatusCode::NOT_FOUND)?;
+    allowed_actor(auth, &actor, &row.get::<String, _>("library_id")).await?;
+    Ok(track_json(&row))
+}
+
+/// Tracks the account marked with a heart, the latest first, for its automatic playlist.
+pub(crate) async fn favorites(
+    auth: &AuthState,
+    actor: &crate::auth::Authenticated,
+) -> Result<Vec<Value>, StatusCode> {
+    let rows = query(sqlx::AssertSqlSafe(format!(
+        "SELECT {TRACK_COLUMNS} FROM music_favorites mine \
+         JOIN music_tracks t ON t.id=mine.track_id \
+         JOIN libraries l ON l.id=t.library_id \
+         JOIN media_nodes n ON n.id=l.node_id \
+         WHERE mine.user_id=? AND {MUSIC_ACCESS_WHERE} \
+         ORDER BY mine.created_at DESC,t.id LIMIT 1000"
+    )))
+    .bind(&actor.user.id)
+    .bind(&actor.user.id)
+    .bind(&actor.user.id)
+    .bind(actor.user.role.as_str())
+    .bind(&actor.user.id)
+    .bind("")
+    .bind("")
+    .fetch_all(&auth.store.pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(rows.iter().map(track_json).collect())
+}
+
+async fn add_favorite(
+    State(auth): State<AuthState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<StatusCode, StatusCode> {
+    let actor = auth.authenticate(&headers).await?;
+    auth.require_csrf(&headers, &actor)?;
+    detail(&auth, &headers, &id).await?;
+    query(
+        "INSERT INTO music_favorites(user_id,track_id,created_at) VALUES(?,?,?) \
+         ON CONFLICT(user_id,track_id) DO NOTHING",
+    )
+    .bind(&actor.user.id)
+    .bind(&id)
+    .bind(media_contracts::protocol::unix_now())
+    .execute(&auth.store.pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_favorite(
+    State(auth): State<AuthState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<StatusCode, StatusCode> {
+    let actor = auth.authenticate(&headers).await?;
+    auth.require_csrf(&headers, &actor)?;
+    query("DELETE FROM music_favorites WHERE user_id=? AND track_id=?")
+        .bind(&actor.user.id)
+        .bind(&id)
+        .execute(&auth.store.pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn read_detail(
     State(auth): State<AuthState>,
     headers: HeaderMap,
@@ -171,8 +293,37 @@ struct Filter {
     q: Option<String>,
     album: Option<String>,
     artist: Option<String>,
+    /// Only the titles the account marked with a heart.
+    #[serde(default)]
+    favorite: bool,
+    /// Draws an order at random; the same seed always gives the same one, page after page.
+    seed: Option<String>,
     offset: Option<i64>,
     limit: Option<i64>,
+}
+
+/// Sort key drawn from the random digits of a track id (a UUID v4) picked according to `seed`.
+/// Plain SQL understood by both engines, unlike a seeded `random()`.
+fn shuffled(id: &str, seed: &str) -> String {
+    use sha2::{Digest, Sha256};
+    // 1-based positions of random digits, past the first group: the smallest id of an album or an
+    // artist would otherwise favour the large ones.
+    let mut positions: Vec<usize> = [10..=13, 16..=18, 21..=23, 25..=36]
+        .into_iter()
+        .flatten()
+        .collect();
+    let digest = Sha256::digest(seed.as_bytes());
+    (0..8)
+        .map(|index| {
+            let drawn = positions.swap_remove(usize::from(digest[index]) % positions.len());
+            format!("substr({id},{drawn},1)")
+        })
+        .collect::<Vec<_>>()
+        .join("||")
+}
+
+fn valid_seed(seed: &Option<String>) -> bool {
+    seed.as_ref().is_none_or(|seed| seed.len() <= 64)
 }
 
 const MUSIC_ACCESS_WHERE: &str = "t.available=1 AND t.root_snapshot=l.root AND l.kind='music' AND l.enabled=1 \
@@ -204,6 +355,7 @@ async fn list(
     let offset = filter.offset.unwrap_or(0);
     if !(1..=200).contains(&limit)
         || offset < 0
+        || !valid_seed(&filter.seed)
         || filter.q.as_ref().is_some_and(|q| q.len() > 256)
         || filter.album.as_ref().is_some_and(|a| a.len() > 512)
         || filter.artist.as_ref().is_some_and(|a| a.len() > 512)
@@ -235,6 +387,11 @@ async fn list(
     } else {
         " AND lower(t.title || ' ' || t.artist || ' ' || t.album || ' ' || t.album_artist) LIKE ? ESCAPE '\\'"
     };
+    let favorite_clause = if filter.favorite {
+        " AND EXISTS(SELECT 1 FROM music_favorites f WHERE f.track_id=t.id AND f.user_id=?)"
+    } else {
+        ""
+    };
     let count_sql = format!(
         "SELECT COUNT(*) \
             FROM music_tracks t \
@@ -242,7 +399,7 @@ async fn list(
             JOIN media_nodes n ON n.id=l.node_id \
             WHERE {MUSIC_ACCESS_WHERE} \
             AND (?='' OR t.album=?) \
-            AND (?='' OR (CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)=?){search_clause}"
+            AND (?='' OR (CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)=?){search_clause}{favorite_clause}"
     );
     let mut count_q = query_scalar(sqlx::AssertSqlSafe(count_sql))
         .bind(&actor.user.id)
@@ -257,6 +414,9 @@ async fn list(
     if let Some(ref bind_val) = search_bind {
         count_q = count_q.bind(bind_val);
     }
+    if filter.favorite {
+        count_q = count_q.bind(&actor.user.id);
+    }
     let total: i64 = count_q
         .fetch_one(&auth.store.pool)
         .await
@@ -266,18 +426,27 @@ async fn list(
             json!({"items":[],"total":total,"offset":offset,"limit":limit}),
         ));
     }
+    let order = match &filter.seed {
+        Some(seed) => format!("{},t.id", shuffled("t.id", seed)),
+        // Latest heart first.
+        None if filter.favorite => "(SELECT f.created_at FROM music_favorites f \
+            WHERE f.track_id=t.id AND f.user_id=?) DESC,t.id"
+            .into(),
+        None => "t.album_artist,t.album,t.disc_number,t.track_number,t.title,t.id".into(),
+    };
     let rows_sql = format!(
-        "SELECT t.* \
+        "SELECT {TRACK_COLUMNS} \
             FROM music_tracks t \
             JOIN libraries l ON l.id=t.library_id \
             JOIN media_nodes n ON n.id=l.node_id \
             WHERE {MUSIC_ACCESS_WHERE} \
             AND (?='' OR t.album=?) \
-            AND (?='' OR (CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)=?){search_clause} \
-            ORDER BY t.album_artist,t.album,t.disc_number,t.track_number,t.title,t.id \
+            AND (?='' OR (CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)=?){search_clause}{favorite_clause} \
+            ORDER BY {order} \
             LIMIT ? OFFSET ?"
     );
     let mut rows_q = query(sqlx::AssertSqlSafe(rows_sql))
+        .bind(&actor.user.id)
         .bind(&actor.user.id)
         .bind(actor.user.role.as_str())
         .bind(&actor.user.id)
@@ -290,38 +459,19 @@ async fn list(
     if let Some(bind_val) = search_bind {
         rows_q = rows_q.bind(bind_val);
     }
+    if filter.favorite {
+        rows_q = rows_q.bind(&actor.user.id);
+    }
+    if filter.favorite && filter.seed.is_none() {
+        rows_q = rows_q.bind(&actor.user.id);
+    }
     let rows = rows_q
         .bind(limit)
         .bind(offset)
         .fetch_all(&auth.store.pool)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let items: Vec<Value> = rows
-        .into_iter()
-        .map(|r| {
-            let has_cover = r.get::<Option<String>, _>("cover_path").is_some();
-            let id = r.get::<String, _>("id");
-            let cover_url = if has_cover {
-                Some(format!("/api/v1/music/tracks/{id}/cover"))
-            } else {
-                None
-            };
-            json!({
-                "id": id,
-                "libraryId": r.get::<String, _>("library_id"),
-                "title": r.get::<String, _>("title"),
-                "artist": r.get::<String, _>("artist"),
-                "albumArtist": r.get::<String, _>("album_artist"),
-                "album": r.get::<String, _>("album"),
-                "trackNumber": r.get::<Option<i64>, _>("track_number"),
-                "discNumber": r.get::<Option<i64>, _>("disc_number"),
-                "duration": r.get::<Option<f64>, _>("duration"),
-                "codec": r.get::<String, _>("codec"),
-                "mime": r.get::<String, _>("mime"),
-                "coverUrl": cover_url,
-            })
-        })
-        .collect();
+    let items: Vec<Value> = rows.iter().map(track_json).collect();
     Ok(Json(
         json!({"items":items,"total":total,"offset":offset,"limit":limit}),
     ))
@@ -337,6 +487,7 @@ async fn list_albums(
     let offset = filter.offset.unwrap_or(0);
     if !(1..=200).contains(&limit)
         || offset < 0
+        || !valid_seed(&filter.seed)
         || filter.q.as_ref().is_some_and(|q| q.len() > 256)
         || filter.artist.as_ref().is_some_and(|a| a.len() > 512)
     {
@@ -365,16 +516,20 @@ async fn list_albums(
     } else {
         " AND lower(t.album || ' ' || t.album_artist || ' ' || t.artist) LIKE ? ESCAPE '\\'"
     };
+    let order = match &filter.seed {
+        Some(seed) => format!("{},MIN(t.id)", shuffled("MIN(t.id)", seed)),
+        None => "group_artist,t.album".into(),
+    };
     let rows_sql = format!(
         "SELECT CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END AS group_artist, \
         t.album, COUNT(*) AS track_count, COALESCE(SUM(t.duration), 0.0) AS total_duration, \
-        MAX(CASE WHEN t.cover_path IS NOT NULL THEN t.id ELSE NULL END) AS cover_track_id, \
+        MAX(CASE WHEN t.cover_path IS NOT NULL THEN t.id || ' ' || t.cover_path ELSE NULL END) AS group_cover, \
         CAST(COUNT(*) OVER() AS BIGINT) AS total_count \
         FROM music_tracks t JOIN libraries l ON l.id=t.library_id JOIN media_nodes n ON n.id=l.node_id \
         WHERE {MUSIC_ACCESS_WHERE} AND t.album!='' \
         AND (?='' OR (CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)=?){search_clause} \
         GROUP BY CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END, t.album \
-        ORDER BY group_artist, t.album LIMIT ? OFFSET ?"
+        ORDER BY {order} LIMIT ? OFFSET ?"
     );
     let mut rows_q = query(sqlx::AssertSqlSafe(rows_sql))
         .bind(&actor.user.id)
@@ -424,8 +579,8 @@ async fn list_albums(
         .into_iter()
         .map(|r| {
             let cover_url = r
-                .get::<Option<String>, _>("cover_track_id")
-                .map(|id| format!("/api/v1/music/tracks/{id}/cover"));
+                .get::<Option<String>, _>("group_cover")
+                .and_then(|cover| cover.split_once(' ').map(|(id, path)| cover_url(id, path)));
             json!({
                 "album": r.get::<String, _>("album"),
                 "albumArtist": r.get::<String, _>("group_artist"),
@@ -448,7 +603,11 @@ async fn list_artists(
     let actor = auth.authenticate(&headers).await?;
     let limit = filter.limit.unwrap_or(100);
     let offset = filter.offset.unwrap_or(0);
-    if !(1..=200).contains(&limit) || offset < 0 || filter.q.as_ref().is_some_and(|q| q.len() > 256)
+    if !(1..=200).contains(&limit)
+        || offset < 0
+        || !valid_seed(&filter.seed)
+        || filter.q.as_ref().is_some_and(|q| q.len() > 256)
+        || filter.artist.as_ref().is_some_and(|a| a.len() > 512)
     {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -456,6 +615,7 @@ async fn list_artists(
     if library.len() > 128 {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let artist_filter = filter.artist.unwrap_or_default();
     let q_clean = filter.q.unwrap_or_default().trim().to_lowercase();
     let use_fts = !q_clean.is_empty()
         && q_clean.chars().count() >= 3
@@ -474,24 +634,30 @@ async fn list_artists(
     } else {
         " AND lower(CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END) LIKE ? ESCAPE '\\'"
     };
+    let order = match &filter.seed {
+        Some(seed) => format!("{},MIN(t.id)", shuffled("MIN(t.id)", seed)),
+        None => "group_artist".into(),
+    };
     let rows_sql = format!(
         "SELECT CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END AS group_artist, \
         COUNT(DISTINCT CASE WHEN t.album!='' THEN t.album END) AS album_count, \
         COUNT(*) AS track_count, \
-        MAX(CASE WHEN t.cover_path IS NOT NULL THEN t.id ELSE NULL END) AS cover_track_id, \
+        MAX(CASE WHEN t.cover_path IS NOT NULL THEN t.id || ' ' || t.cover_path ELSE NULL END) AS group_cover, \
         CAST(COUNT(*) OVER() AS BIGINT) AS total_count \
         FROM music_tracks t JOIN libraries l ON l.id=t.library_id JOIN media_nodes n ON n.id=l.node_id \
         WHERE {MUSIC_ACCESS_WHERE} \
-        AND (CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)!=''{search_clause} \
+        AND {GROUP_ARTIST}!='' AND (?='' OR {GROUP_ARTIST}=?){search_clause} \
         GROUP BY CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END \
-        ORDER BY group_artist LIMIT ? OFFSET ?"
+        ORDER BY {order} LIMIT ? OFFSET ?"
     );
     let mut rows_q = query(sqlx::AssertSqlSafe(rows_sql))
         .bind(&actor.user.id)
         .bind(actor.user.role.as_str())
         .bind(&actor.user.id)
         .bind(&library)
-        .bind(&library);
+        .bind(&library)
+        .bind(&artist_filter)
+        .bind(&artist_filter);
     if let Some(ref bind_val) = search_bind {
         rows_q = rows_q.bind(bind_val);
     }
@@ -507,7 +673,7 @@ async fn list_artists(
         let count_sql = format!(
             "SELECT COUNT(*) FROM (SELECT 1 FROM music_tracks t JOIN libraries l ON l.id=t.library_id \
             JOIN media_nodes n ON n.id=l.node_id WHERE {MUSIC_ACCESS_WHERE} \
-            AND (CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END)!=''{search_clause} \
+            AND {GROUP_ARTIST}!='' AND (?='' OR {GROUP_ARTIST}=?){search_clause} \
             GROUP BY CASE WHEN t.album_artist!='' THEN t.album_artist ELSE t.artist END) sub"
         );
         let mut count_q = query_scalar(sqlx::AssertSqlSafe(count_sql))
@@ -515,7 +681,9 @@ async fn list_artists(
             .bind(actor.user.role.as_str())
             .bind(&actor.user.id)
             .bind(&library)
-            .bind(&library);
+            .bind(&library)
+            .bind(&artist_filter)
+            .bind(&artist_filter);
         if let Some(ref bind_val) = search_bind {
             count_q = count_q.bind(bind_val);
         }
@@ -526,14 +694,18 @@ async fn list_artists(
     } else {
         0
     };
+    let names: Vec<String> = rows.iter().map(|row| row.get("group_artist")).collect();
+    let (pictures, pictures_pending) = artists::pictures(&auth, &actor.user.id, &names).await?;
     let items: Vec<Value> = rows
         .into_iter()
         .map(|r| {
             let cover_url = r
-                .get::<Option<String>, _>("cover_track_id")
-                .map(|id| format!("/api/v1/music/tracks/{id}/cover"));
+                .get::<Option<String>, _>("group_cover")
+                .and_then(|cover| cover.split_once(' ').map(|(id, path)| cover_url(id, path)));
+            let artist: String = r.get("group_artist");
             json!({
-                "artist": r.get::<String, _>("group_artist"),
+                "imageUrl": pictures.get(&artist),
+                "artist": artist,
                 "albumCount": r.get::<i64, _>("album_count"),
                 "trackCount": r.get::<i64, _>("track_count"),
                 "coverUrl": cover_url,
@@ -541,7 +713,7 @@ async fn list_artists(
         })
         .collect();
     Ok(Json(
-        json!({"items":items,"total":total,"offset":offset,"limit":limit}),
+        json!({"items":items,"total":total,"offset":offset,"limit":limit,"picturesPending":pictures_pending}),
     ))
 }
 async fn cover(
@@ -571,7 +743,10 @@ async fn cover(
             .assets
             .response_after_authorization(sha256, request.headers())
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
+            .map_err(|error| match error {
+                crate::assets::AssetError::NotFound => StatusCode::NOT_FOUND,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            });
     }
     let node_id = row.get::<String, _>("node_id");
     if node_id != "local" {
@@ -720,9 +895,14 @@ pub(crate) async fn scan_fenced(
         .map(str::to_owned)
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let fenced = run.is_some();
+    // Not reused: a corrected title (the row no longer holds the file's own tags), and a cover
+    // missing from the asset store (only the file still has it).
     let cached_rows = query(
         "SELECT relative_path,size,modified_ns,title,artist,album,album_artist,track_number,disc_number,duration,codec,mime,cover_path,cover_size,cover_mime \
-        FROM music_tracks WHERE library_id=? AND root_snapshot=? AND available=1 AND lyrics=''",
+        FROM music_tracks WHERE library_id=? AND root_snapshot=? AND available=1 AND lyrics='' \
+        AND NOT EXISTS(SELECT 1 FROM music_track_edits e WHERE e.track_id=music_tracks.id) \
+        AND (cover_path IS NULL OR cover_path NOT LIKE 'asset:%' \
+        OR EXISTS(SELECT 1 FROM assets a WHERE a.sha256=substr(cover_path,7)))",
     )
     .bind(library)
     .bind(&root_snapshot)
@@ -869,8 +1049,9 @@ async fn upsert_track(
     library: &str,
     root: &str,
     scan: &str,
-    track: media_node::music::MusicTrack,
+    mut track: media_node::music::MusicTrack,
 ) -> std::io::Result<()> {
+    edits::apply_to_scan(conn, library, root, &mut track).await?;
     // Preserve an externally supplied value only when its stored provenance still
     // describes the current text. The upsert rechecks this snapshot atomically.
     let cached: Option<(String, String)> = query_as("SELECT t.lyrics,p.value_json FROM music_tracks t JOIN automatic_metadata_provenance p ON p.work_id=t.id AND p.field_name='lyrics' WHERE t.library_id=? AND t.root_snapshot=? AND t.relative_path=?")

@@ -4,10 +4,13 @@
   import {musicQueue,nextMusic,toggleShuffle,clearMusic} from './queue';
   import {parseLyrics,type LyricLine} from './lyrics';
   import {clock} from './links';
+  import {correctTrack,trackDetail} from './library.svelte';
+  import {editor} from './editor.svelte';
   import {onSessionGenerationChange} from '../auth/session';
   import {PlaybackCollector} from '../statistics/collector';
   import {imagePreviewUrl} from '../catalog/image-url';
   import Icon from '../ui/Icon.svelte';
+  import FavoriteButton from './FavoriteButton.svelte';
   import MusicArtwork from './MusicArtwork.svelte';
   import MusicLinks from './MusicLinks.svelte';
   import MusicQueue from './MusicQueue.svelte';
@@ -84,6 +87,9 @@
       if(q.playing&&audio.paused&&!starting){const generation=epoch;starting=true;void audio.play().catch(()=>{if(epoch===generation){error=$t('playback_unavailable_check_the_format_the');musicQueue.update(q=>({...q,playing:false}));}}).finally(()=>{starting=false;if(epoch!==generation&&get(musicQueue).playing){void audio.play().catch(()=>{});}});}
       else if(!q.playing)audio.pause();
     });
+    // The queue kept from the last visit may predate a heart or a correction.
+    const restored=get(musicQueue);const resumed=restored.tracks[restored.index];
+    if(resumed)void trackDetail(resumed.id).then(correctTrack).catch(()=>{});
     const logout=onSessionGenerationChange(()=>clearMusic());
     const videoPlay=(event:Event)=>{if(event.target instanceof HTMLVideoElement)musicQueue.update(q=>({...q,playing:false}));};
     document.addEventListener('play',videoPlay,true);
@@ -115,6 +121,7 @@
       <div class="now">
         <button type="button" class="art" onclick={()=>openFullScreen()} aria-haspopup="dialog" aria-label={$t('open_the_player')} title={$t('open_the_player')}><MusicArtwork src={current.coverUrl} label={current.album||current.title} /><span class="expand"><Icon name="chevron-up" size={22} /></span></button>
         <div class="copy"><strong>{current.title}</strong><small><MusicLinks track={current} /></small></div>
+        <FavoriteButton track={current} />
       </div>
       <div class="centre">{@render transport()}{@render timeline()}</div>
       <div class="extras">
@@ -137,6 +144,7 @@
     <NowPlaying track={current} bind:pane {lyrics} {lyricsLoading} position={()=>audio.currentTime} {error} onseek={lyricsSeek} onclose={closeFullScreen} {timeline} {transport} volume={volumeControl} />
   {/if}
 {/if}
+{#if editor.target}{#await import('./MusicEditor.svelte') then { default: MusicEditor }}<MusicEditor target={editor.target} />{/await}{/if}
 <style>
   :global(body.music-playing) { padding-bottom: calc(var(--music-player-height, 88px) + 24px); }
   .music-player { position: fixed; inset: auto 0 0; z-index: 120; padding-bottom: env(safe-area-inset-bottom, 0px); background: color-mix(in srgb, var(--bg-2) 94%, transparent); backdrop-filter: blur(24px); border-top: 1px solid var(--line); color: var(--tx); }

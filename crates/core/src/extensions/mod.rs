@@ -16,6 +16,7 @@ use crate::{
     auth::AuthState,
     database::{query, query_as, query_scalar},
 };
+pub(crate) mod artist_images;
 mod artwork_jobs;
 pub(crate) use artwork_jobs::ARTWORK_WAKE;
 pub(crate) use artwork_jobs::request_automatic_check as request_artwork_check;

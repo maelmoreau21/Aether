@@ -2,12 +2,11 @@
   import { onDestroy, untrack } from 'svelte';
   import { afterNavigate, goto } from '$app/navigation';
   import { resolve } from '$app/paths';
-  import { page } from '$app/state';
-  import { accessibleLibraries } from '../../lib/catalog/libraries';
+  import { navigating, page } from '$app/state';
   import { DEFAULT_NAME } from '../../lib/config/brand';
   import AlbumView from '../../lib/music/AlbumView.svelte';
   import ArtistView from '../../lib/music/ArtistView.svelte';
-  import { musicList, randomTracks, whenNear } from '../../lib/music/library.svelte';
+  import { drawAgain, musicList, randomTracks, visitSeed, whenNear } from '../../lib/music/library.svelte';
   import { musicPath, type MusicView } from '../../lib/music/links';
   import MusicGrid from '../../lib/music/MusicGrid.svelte';
   import MusicState from '../../lib/music/MusicState.svelte';
@@ -23,16 +22,22 @@
   const album = $derived(params.get('album') || undefined);
   const artist = $derived(params.get('artist') || undefined);
   const q = $derived(params.get('q')?.trim() ?? '');
-  const view = $derived.by<MusicView>(() => { const value = params.get('view'); return value === 'artists' || value === 'tracks' ? value : 'albums'; });
+  const view = $derived.by<MusicView>(() => { const value = params.get('view'); return value === 'artists' || value === 'tracks' || value === 'favorites' ? value : 'albums'; });
   const browsing = $derived(!album && !artist);
 
   const tabs: readonly { view: MusicView; label: TranslationKey }[] = [
-    { view: 'albums', label: 'music_albums' }, { view: 'artists', label: 'music_artists' }, { view: 'tracks', label: 'music_tracks' }
+    { view: 'albums', label: 'music_albums' }, { view: 'artists', label: 'music_artists' }, { view: 'tracks', label: 'music_tracks' }, { view: 'favorites', label: 'music_favorites' }
   ];
-  const heading = $derived($accessibleLibraries.find(item => item.id === library)?.name ?? $t('music'));
-  const pageTitle = $derived(album ? [album, artist].filter(Boolean).join(' — ') : artist ?? heading);
+  const pageTitle = $derived(album ? [album, artist].filter(Boolean).join(' — ') : artist ?? $t('music'));
 
-  const lists = $derived({ albums: musicList('albums', { library }), artists: musicList('artists', { library }), tracks: musicList('tracks', { library }) });
+  // Entering the music (but not coming back to it) draws the library in a new order.
+  if (navigating.type !== 'popstate') drawAgain();
+  const seed = $derived(visitSeed());
+  const lists = $derived({
+    albums: musicList('albums', { library, seed }), artists: musicList('artists', { library, seed }),
+    tracks: musicList('tracks', { library, seed }), favorites: musicList('tracks', { library, favorite: 'true' })
+  });
+  const titles = $derived(view === 'favorites' ? lists.favorites : lists.tracks);
   const list = $derived(lists[view]);
   const found = $derived(q ? { artists: musicList('artists', { q, library }), albums: musicList('albums', { q, library }), tracks: musicList('tracks', { q, library }) } : null);
   $effect(() => {
@@ -70,9 +75,9 @@
   }
 
   let drawing = $state(false);
-  async function shuffleLibrary(total: number) {
+  async function shuffleTitles() {
     drawing = true;
-    try { shuffleTracks(await randomTracks(library, total)); } catch { /* The list on screen already reports an unreachable server. */ }
+    try { shuffleTracks(await (view === 'favorites' ? lists.favorites.all() : randomTracks(library, lists.tracks.total))); } catch { /* The list on screen already reports an unreachable server. */ }
     finally { drawing = false; }
   }
 </script>
@@ -85,7 +90,7 @@
     {#if album}<AlbumView {album} {artist} {library} />{:else if artist}<ArtistView {artist} {library} />{/if}
   {:else}
     <header>
-      <h1>{heading}</h1>
+      <h1>{$t('music')}</h1>
       <nav aria-label={$t('music_presentation')}>
         {#each tabs as tab (tab.view)}<a href={resolve(musicPath({ view: tab.view, library }))} aria-current={!q && view === tab.view ? 'page' : undefined}>{$t(tab.label)}</a>{/each}
       </nav>
@@ -109,15 +114,15 @@
         {/if}
       {/if}
     {:else if !list.items.length}
-      <MusicState {list} shape={view === 'tracks' ? 'rows' : 'covers'} />
+      <MusicState {list} shape={view === 'tracks' || view === 'favorites' ? 'rows' : 'covers'} favorites={view === 'favorites'} />
     {:else}
-      {#if view === 'tracks'}
+      {#if view === 'tracks' || view === 'favorites'}
         <div class="play-all">
-          <button type="button" class="primary" onclick={() => playMusic(lists.tracks.items)}><Icon name="play" size={18} />{$t('play_all')}</button>
-          <button type="button" disabled={drawing} onclick={() => shuffleLibrary(lists.tracks.total)}><Icon name="shuffle" size={18} />{$t('shuffle_all')}</button>
-          <span>{$t('track_count', { count: lists.tracks.total })}</span>
+          <button type="button" class="primary" onclick={() => playMusic(titles.items)}><Icon name="play" size={18} />{$t('play_all')}</button>
+          <button type="button" disabled={drawing} onclick={shuffleTitles}><Icon name="shuffle" size={18} />{$t('shuffle_all')}</button>
+          <span>{$t('track_count', { count: titles.total })}</span>
         </div>
-        <TrackList tracks={lists.tracks.items} layout="library" {library} />
+        <TrackList tracks={titles.items} layout="library" {library} />
       {:else}<MusicGrid items={view === 'albums' ? lists.albums.items : lists.artists.items} {library} />{/if}
       {#if list.failed}<MusicState {list} />
       {:else if !list.complete}{#key list.items.length}<div class="more" use:whenNear={() => void list.more()}></div>{/key}{/if}
@@ -133,7 +138,7 @@
   section + section { margin-top: 44px; }
   nav { display: inline-flex; gap: 4px; padding: 4px; border-radius: var(--r-pill); background: var(--pn); }
   nav a { display: inline-flex; align-items: center; min-height: 38px; padding: 0 18px; border-radius: var(--r-pill); color: var(--mu); font-size: 14px; font-weight: 700; }
-  nav a:hover { color: var(--tx); }
+  nav a:not([aria-current]):hover { color: var(--tx); }
   nav [aria-current='page'] { background: var(--tx); color: var(--bg); }
   form { display: flex; align-items: center; gap: 10px; justify-self: end; width: min(340px, 100%); height: 44px; padding: 0 14px; border-radius: var(--r-md); background: var(--pn); color: var(--mu); }
   form:focus-within { background: var(--pn-2); box-shadow: 0 0 0 2px var(--ac); }
@@ -156,7 +161,7 @@
     main { padding-top: 12px; }
     header { grid-template-columns: minmax(0, 1fr); margin-bottom: 20px; }
     nav { display: flex; }
-    nav a { flex: 1; justify-content: center; padding: 0 8px; }
+    nav a { flex: 1 1 auto; justify-content: center; padding: 0 6px; font-size: 13px; }
     input { font-size: 16px; }
     .play-all button { flex: 1; justify-content: center; }
     .play-all span { flex-basis: 100%; margin: 0; }

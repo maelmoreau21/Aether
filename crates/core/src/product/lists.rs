@@ -75,12 +75,15 @@ pub(crate) const FAVORITE_FILMS: &str = "auto-favorites-film";
 
 pub(crate) const FAVORITE_SERIES: &str = "auto-favorites-series";
 
+pub(crate) const FAVORITE_TRACKS: &str = "auto-favorites-music";
+
 /// Extra fields of an automatic list: the favourites carry a key the interface
 /// translates, collections carry nothing more.
 pub(crate) fn automatic_extras(id: &str) -> Value {
     match id {
         FAVORITE_FILMS => json!({"favorites":true,"systemKey":"favorites-film"}),
         FAVORITE_SERIES => json!({"favorites":true,"systemKey":"favorites-series"}),
+        FAVORITE_TRACKS => json!({"favorites":true,"systemKey":"favorites-music"}),
         _ => json!({}),
     }
 }
@@ -133,6 +136,13 @@ pub(crate) async fn automatic_favorites(
             .or_insert_with(|| (name.to_owned(), Vec::new()))
             .1
             .push(json!({"id":work,"title":title,"kind":kind}));
+    }
+    let tracks = crate::music::favorites(auth, actor).await?;
+    if !tracks.is_empty() {
+        lists.insert(
+            FAVORITE_TRACKS.to_owned(),
+            ("Titres favoris".to_owned(), tracks),
+        );
     }
     Ok(lists)
 }
@@ -231,6 +241,16 @@ pub(crate) async fn list(
         let Some((name, works)) = automatic_lists(&auth, &actor).await?.remove(&id) else {
             return Err(StatusCode::NOT_FOUND);
         };
+        if id == FAVORITE_TRACKS {
+            let entries: Vec<Value> = works
+                .iter()
+                .enumerate()
+                .map(|(position, media)| json!({"kind":"music","id":media["id"],"position":position,"media":media}))
+                .collect();
+            return Ok(Json(
+                json!({"id":id,"name":name,"visibility":"collection","owned":false,"automatic":true,"favorites":true,"systemKey":"favorites-music","items":[],"entries":entries,"shares":[]}),
+            ));
+        }
         let mut items = Vec::new();
         for work in works {
             if view.compact {

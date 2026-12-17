@@ -5,6 +5,7 @@
   import { imagePreviewUrl } from '../catalog/image-url';
   import ReportButton from '../applications/ReportButton.svelte';
   import Icon from '../ui/Icon.svelte';
+  import FavoriteButton from './FavoriteButton.svelte';
   import Lyrics from './Lyrics.svelte';
   import MusicArtwork from './MusicArtwork.svelte';
   import MusicLinks from './MusicLinks.svelte';
@@ -37,6 +38,7 @@
       <div class="art"><MusicArtwork src={track.coverUrl} label={track.album || track.title} width={1280} /></div>
       <div class="heading">
         <div class="copy"><h2>{track.title}</h2><p><MusicLinks {track} onnavigate={onclose} /></p></div>
+        <FavoriteButton {track} size={24} />
         {#key track.id}<TrackMenu {track} queue={false} onnavigate={onclose} />{/key}
       </div>
       <div class="controls">
@@ -85,7 +87,8 @@
   .error { margin: 0; color: var(--err); font-size: 14px; font-weight: 600; text-align: center; }
 
   .pane { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); width: 100%; height: 100%; min-height: 0; }
-  .scroll { display: block; overflow-y: auto; overscroll-behavior: contain; padding: 8px 4px 24px; scrollbar-width: thin; }
+  .scroll { display: block; overflow-y: auto; overscroll-behavior: contain; padding: 8px 4px 24px; scrollbar-width: none; }
+  .scroll::-webkit-scrollbar { display: none; }
 
   @media (min-width: 901px) {
     .split .stage { grid-template-columns: minmax(300px, 2fr) minmax(0, 3fr); gap: clamp(32px, 6vw, 120px); }

@@ -45,7 +45,8 @@
   const cover = $derived(selected?.entries.slice(0, 4).map(image) ?? []);
 
   const listName = (list: {name: string; systemKey?: string}) => list.systemKey === 'favorites-film' ? $t('playlists_favorite_films')
-    : list.systemKey === 'favorites-series' ? $t('playlists_favorite_series') : list.name;
+    : list.systemKey === 'favorites-series' ? $t('playlists_favorite_series')
+    : list.systemKey === 'favorites-music' ? $t('playlists_favorite_tracks') : list.name;
   const listIcon = (list: Playlist): IconName => list.favorites ? 'heart' : list.visibility === 'collection' ? 'sparkles' : list.visibility === 'shared' ? 'users' : list.visibility === 'public' ? 'globe' : 'playlist';
   const listKind = (list: Playlist) => list.visibility === 'collection' ? $t('automatic_collection') : list.visibility === 'private' ? $t('private')
     : list.visibility === 'shared' ? $t('by_invitation') : $t('public_on_the_server');

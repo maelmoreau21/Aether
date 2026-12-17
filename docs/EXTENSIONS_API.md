@@ -320,6 +320,17 @@ piste. Un scan conserve un texte externe si sa provenance et les propriétés de
 la piste correspondent encore ; les paroles locales présentes restent
 prioritaires. Aucun appel LRCLIB réel n'est prouvé par ce contrat.
 
+### Photos des artistes (`artists.images`)
+
+L'opération `artists.images` exige la permission du même nom, accordée pour toutes les
+bibliothèques à l'installation. Elle reçoit `{apiVersion, libraryId, artists, config}`, huit noms au
+plus, et retourne un tableau `[{artist, imageUrl}]` : `artist` reprend le nom demandé,
+`imageUrl` est une adresse HTTPS sur un hôte déclaré dans `httpHosts`. Un artiste absent
+de la réponse est considéré inconnu et redemandé plus tard ; une erreur fait retenter
+l'ensemble. Le Core télécharge l'image par le même chemin protégé que les autres, la
+conserve et la sert : le navigateur ne contacte jamais le fournisseur. Une photo choisie
+par l'administrateur ou présente dans le dossier de l'artiste reste prioritaire.
+
 ### Correspondance musicale automatique
 
 Une recherche musicale automatique doit renvoyer un unique candidat avec un

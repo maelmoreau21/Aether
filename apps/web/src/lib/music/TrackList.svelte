@@ -2,6 +2,7 @@
   import { musicQueue, playMusic } from './queue';
   import type { LibraryTrack } from './library.svelte';
   import { clock } from './links';
+  import FavoriteButton from './FavoriteButton.svelte';
   import Equalizer from './Equalizer.svelte';
   import Icon from '../ui/Icon.svelte';
   import MusicArtwork from './MusicArtwork.svelte';
@@ -49,17 +50,17 @@
       {#if layout === 'library'}<span class="column"><MusicLinks {track} {library} show="artist" /></span>{/if}
       {#if layout !== 'album'}<span class="column"><MusicLinks {track} {library} show="album" /></span>{/if}
       <span class="duration">{track.duration === null ? '' : clock(track.duration)}</span>
-      <TrackMenu {track} {library} />
+      <div class="tools"><FavoriteButton {track} quiet /><TrackMenu {track} {library} /></div>
     </li>
   {/each}
 </ol>
 
 <style>
   .tracks { margin: 0; padding: 0; list-style: none; }
-  .track { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto 40px; align-items: center; gap: 16px; min-height: 52px; padding: 4px 8px; border-radius: var(--r-sm); transition: background-color var(--t-fast) ease; }
-  .album .track { grid-template-columns: 32px minmax(0, 1fr) auto 40px; }
-  .artist .track { grid-template-columns: 44px minmax(0, 3fr) minmax(0, 2fr) auto 40px; }
-  .library .track { grid-template-columns: 44px minmax(0, 3fr) minmax(0, 2fr) minmax(0, 2fr) auto 40px; }
+  .track { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto auto; align-items: center; gap: 16px; min-height: 52px; padding: 4px 8px; border-radius: var(--r-sm); transition: background-color var(--t-fast) ease; }
+  .album .track { grid-template-columns: 32px minmax(0, 1fr) auto auto; }
+  .artist .track { grid-template-columns: 44px minmax(0, 3fr) minmax(0, 2fr) auto auto; }
+  .library .track { grid-template-columns: 44px minmax(0, 3fr) minmax(0, 2fr) minmax(0, 2fr) auto auto; }
   .track::before { content: ''; position: absolute; inset: 0 8px auto; height: 1px; background: var(--line); }
   .track:first-child::before, .disc + .track::before { display: none; }
   .track:hover, .track:has(.hit:focus-visible) { background: var(--pn); }
@@ -83,6 +84,10 @@
   .track:hover .action, .track:has(.hit:focus-visible) .action { opacity: 1; }
   .track:hover .state, .active .number, .track:has(.hit:focus-visible) .state, .album .track:hover .number, .album .track:has(.hit:focus-visible) .number { opacity: 0; }
 
+  .tools { display: flex; align-items: center; }
+  /* Hearts stay out of the way until the row is pointed at, unless the title is loved. */
+  .track:not(:hover, :focus-within) .tools :global(.favorite.quiet[aria-pressed='false']) { opacity: 0; }
+
   .title { display: block; min-width: 0; }
   strong, small, .column { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   strong { font-size: 15px; font-weight: 650; line-height: 1.4; color: var(--tx); }
@@ -95,15 +100,16 @@
   .disc:first-child { padding-top: 0; }
 
   @media (max-width: 900px) {
-    .library .track, .artist .track { grid-template-columns: 44px minmax(0, 1fr) auto 40px; }
+    .library .track, .artist .track { grid-template-columns: 44px minmax(0, 1fr) auto auto; }
     .column { display: none; }
     .stacked { display: block; }
   }
   @media (max-width: 600px) {
-    .track, .library .track, .artist .track { grid-template-columns: 44px minmax(0, 1fr) 40px; gap: 12px; padding: 4px 0; min-height: 56px; }
-    .album .track { grid-template-columns: 24px minmax(0, 1fr) 40px; }
+    .track, .library .track, .artist .track { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 12px; padding: 4px 0; min-height: 56px; }
+    .album .track { grid-template-columns: 24px minmax(0, 1fr) auto; }
     .track::before { inset-inline: 0; }
     .duration { display: none; }
+    .tools :global(.favorite.quiet[aria-pressed='false']) { display: none; }
   }
   @media (hover: none) { .track:hover { background: none; } .track:hover .action { opacity: 0; } .track:hover .state { opacity: 1; } .album .track:not(.active):hover .number { opacity: 1; } }
 </style>

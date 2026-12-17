@@ -49,6 +49,14 @@ pub const REFERENCING_COLUMNS: &[(&str, &str)] = &[
     ("user_avatars", "sha256"),
     ("work_image_data", "sha256"),
     ("work_posters", "sha256"),
+    ("music_artist_images", "sha256"),
+];
+
+/// Owner columns holding `asset:<sha256>` among other kinds of paths, hence without a foreign key:
+/// covers embedded in audio files or chosen by an administrator.
+const PATH_COLUMNS: &[(&str, &str)] = &[
+    ("music_tracks", "cover_path"),
+    ("music_track_edits", "original_cover_path"),
 ];
 
 const CHUNK: usize = 64 * 1024;
@@ -585,6 +593,20 @@ impl AssetStore {
 
     /// SQL predicate (over table `assets`) true when no owner references the row.
     fn unreferenced(&self) -> String {
+        let mut predicate = self.unreferenced_by_key();
+        // Custom registries belong to tests whose database has none of these tables.
+        if self.refs == REFERENCING_COLUMNS {
+            for (table, column) in PATH_COLUMNS {
+                predicate = format!(
+                    "({predicate} AND NOT EXISTS (SELECT 1 FROM {table} WHERE {column} = 'asset:' || assets.sha256))"
+                );
+            }
+        }
+        predicate
+    }
+
+    /// Same, for the owners holding a foreign key only.
+    fn unreferenced_by_key(&self) -> String {
         if self.refs.is_empty() {
             return "(1=1)".into();
         }
@@ -1208,7 +1230,12 @@ impl AssetStore {
                     .execute(&mut *tx)
                     .await?;
             }
-            let unref = self.unreferenced();
+            crate::database::query("DELETE FROM music_artist_images WHERE sha256=?")
+                .bind(sha)
+                .execute(&mut *tx)
+                .await?;
+            // A track keeps the path of a missing cover: the next scan reads the file again.
+            let unref = self.unreferenced_by_key();
             crate::database::query(sqlx::AssertSqlSafe(format!(
                 "DELETE FROM assets WHERE sha256=? AND {unref}"
             )))

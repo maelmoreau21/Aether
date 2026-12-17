@@ -2,17 +2,20 @@
   import type { Snippet } from 'svelte';
   import { playMusic, shuffleTracks, type MusicTrack } from './queue';
   import { imagePreviewUrl } from '../catalog/image-url';
+  import { session } from '../auth/session';
   import Icon from '../ui/Icon.svelte';
+  import { editor, type EditTarget } from './editor.svelte';
   import MusicArtwork from './MusicArtwork.svelte';
   import { t } from '../i18n';
 
   /** Top of an album or artist page, tinted by its cover. */
-  let { title, cover, circular = false, tracks, subtitle, details }: {
-    title: string; cover: string | null | undefined; circular?: boolean; tracks: MusicTrack[]; subtitle?: Snippet; details: string;
+  let { title, cover, ambient = cover, circular = false, tracks, subtitle, details, target }: {
+    title: string; cover: string | null | undefined; /** Colours the page when there is no picture. */ ambient?: string | null; circular?: boolean; tracks: MusicTrack[]; subtitle?: Snippet; details: string;
+    /** What the administrator corrects from here. */ target: EditTarget;
   } = $props();
 </script>
 
-{#if cover}{#key cover}<div class="ambient" aria-hidden="true"><img src={imagePreviewUrl(cover, 320)} alt="" /></div>{/key}{/if}
+{#if ambient}{#key ambient}<div class="ambient" aria-hidden="true"><img src={imagePreviewUrl(ambient, 320)} alt="" /></div>{/key}{/if}
 <header class="hero">
   <div class="cover" class:circular><MusicArtwork src={cover} label={title} {circular} width={640} /></div>
   <div class="copy">
@@ -22,6 +25,7 @@
     <div class="actions">
       <button type="button" class="primary" disabled={!tracks.length} onclick={() => playMusic(tracks)}><Icon name="play" size={18} />{$t('play_all')}</button>
       <button type="button" disabled={!tracks.length} onclick={() => shuffleTracks(tracks)}><Icon name="shuffle" size={18} />{$t('shuffle_all')}</button>
+      {#if $session?.user.role === 'administrator'}<button type="button" class="edit" onclick={() => editor.target = target} aria-label={$t('edit_music_information')} title={$t('edit_music_information')}><Icon name="edit" size={18} /></button>{/if}
     </div>
   </div>
 </header>
@@ -43,6 +47,7 @@
   .actions button { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-width: 136px; min-height: 46px; padding: 0 22px; border: 0; border-radius: var(--r-md); background: var(--pn-2); color: var(--tx); font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
   .actions button:hover:not(:disabled) { background: var(--pn-3); }
   .actions .primary, .actions .primary:hover:not(:disabled) { background: var(--btn); color: var(--btn-tx); }
+  .actions .edit { flex: none; min-width: 46px; padding: 0; }
   .primary :global(svg) { fill: currentColor; }
   @media (max-width: 700px) {
     .hero { flex-direction: column; align-items: center; gap: 20px; margin-bottom: 24px; text-align: center; }

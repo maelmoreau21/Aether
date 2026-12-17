@@ -22,7 +22,7 @@
 </script>
 
 {#if tracks.items.length}
-  <MusicHero title={album} {cover} tracks={tracks.items} details={[$t('track_count', { count: tracks.total }), ...(minutes ? [length] : [])].join(' · ')}>
+  <MusicHero title={album} {cover} target={{ album, artist, library, imageUrl: cover, edited: tracks.items.some(track => track.edited) }} tracks={tracks.items} details={[$t('track_count', { count: tracks.total }), ...(minutes ? [length] : [])].join(' · ')}>
     {#snippet subtitle()}{#if artist}<a href={resolve(musicPath({ artist, library }))}>{artist}</a>{:else}{$t('unknown_artist')}{/if}{/snippet}
   </MusicHero>
   <TrackList tracks={tracks.items} layout="album" albumArtist={artist} {library} />

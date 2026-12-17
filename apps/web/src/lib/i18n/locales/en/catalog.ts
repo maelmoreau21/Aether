@@ -56,6 +56,7 @@ export const catalog: Readonly<Record<keyof typeof source, string>> = {
   auto_playlists_note: 'Films and series you marked with a heart are gathered in one playlist per type. They update by themselves and never change your own playlists.',
   playlists_favorite_films: 'Favourite films',
   playlists_favorite_series: 'Favourite series',
+  playlists_favorite_tracks: 'Favourite songs',
   title_film_or_series: 'Title, film or series',
   films_and_series_gathered_your: 'Films and series, gathered your way.',
   enable_artwork_rotation: 'Enable automatic rotation',

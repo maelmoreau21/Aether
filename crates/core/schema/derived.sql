@@ -71,3 +71,10 @@ CREATE INDEX IF NOT EXISTS work_feedback_work
 
 CREATE INDEX IF NOT EXISTS music_tracks_lib_avail_browse
     ON music_tracks (library_id, available, album_artist, album, disc_number, track_number, title, id);
+
+-- Page of an artist, and the covers kept in the asset store (`asset:<sha256>`).
+CREATE INDEX IF NOT EXISTS music_tracks_group_artist
+    ON music_tracks ((CASE WHEN album_artist!='' THEN album_artist ELSE artist END));
+
+CREATE INDEX IF NOT EXISTS music_tracks_cover_path
+    ON music_tracks (cover_path);

@@ -5,6 +5,8 @@ export function dismissibleDetails(node: HTMLDetailsElement) {
   };
   const escape = (event: KeyboardEvent) => {
     if (event.key === 'Escape' && node.open) {
+      // Only the menu closes, not the dialog it may sit in.
+      event.preventDefault();
       node.open = false;
       node.querySelector('summary')?.focus();
     }

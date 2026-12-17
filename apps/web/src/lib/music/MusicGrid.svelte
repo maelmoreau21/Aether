@@ -38,7 +38,7 @@
         {:else}<span class="by">{$t('track_count', { count: item.trackCount })}</span>{/if}
       {:else}
         <a class="artist" href={resolve(musicPath({ artist: item.artist, library }))} aria-label={$t('open_artist', { title: item.artist })}>
-          <span class="cover"><MusicArtwork src={item.coverUrl} label={item.artist} circular /></span>
+          <span class="cover"><MusicArtwork src={item.imageUrl} label={item.artist} circular /></span>
           <span class="name">{item.artist}</span>
           <span class="by">{$t('album_count', { count: item.albumCount })}</span>
         </a>

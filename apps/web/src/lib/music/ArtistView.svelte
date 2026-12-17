@@ -19,11 +19,14 @@
 
   const source = $derived(credited ?? owned);
   const tracks = $derived(credited ? credited.items.filter(track => pageArtist(track) === artist) : owned.items);
+  const self = $derived(musicList('artists', { artist, library }));
+  $effect(() => { const list = self; untrack(() => void list.ensure()); });
+  const picture = $derived(self.items[0]?.imageUrl);
   const cover = $derived(albums.items.find(album => album.coverUrl)?.coverUrl ?? tracks.find(track => track.coverUrl)?.coverUrl);
 </script>
 
 {#if tracks.length}
-  <MusicHero title={artist} {cover} circular {tracks} details={[...(albums.total ? [$t('album_count', { count: albums.total })] : []), $t('track_count', { count: credited ? tracks.length : owned.total })].join(' · ')} />
+  <MusicHero title={artist} cover={picture} ambient={picture ?? cover} target={{ artist, library, imageUrl: picture, edited: tracks.some(track => track.edited) }} circular {tracks} details={[...(albums.total ? [$t('album_count', { count: albums.total })] : []), $t('track_count', { count: credited ? tracks.length : owned.total })].join(' · ')} />
   {#if albums.items.length}
     <section>
       <h2>{$t('music_albums')}</h2>

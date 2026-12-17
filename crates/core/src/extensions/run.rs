@@ -211,7 +211,13 @@ pub(super) async fn permitted(
 pub(super) enum Background<'a> {
     Task(&'a crate::task_engine::Job),
     Artwork(&'a super::artwork_jobs::Job),
-    EpisodeStill { owner: &'a str },
+    EpisodeStill {
+        owner: &'a str,
+    },
+    /// Artist pictures looked for while an account browses its music.
+    ArtistImages {
+        user: &'a str,
+    },
 }
 impl Background<'_> {
     fn owner(self) -> String {
@@ -219,6 +225,7 @@ impl Background<'_> {
             Self::Task(j) => j.owner.clone(),
             Self::Artwork(j) => j.owner.clone(),
             Self::EpisodeStill { owner } => owner.to_owned(),
+            Self::ArtistImages { user } => user.to_owned(),
         }
     }
 }
@@ -694,7 +701,8 @@ pub(super) async fn worker_permitted(
             return super::artwork_jobs::provider_permitted(auth, job, id, library, generation)
                 .await;
         }
-        Some(Background::EpisodeStill { owner }) => {
+        Some(Background::EpisodeStill { owner } | Background::ArtistImages { user: owner }) => {
+            let reader = i64::from(matches!(background, Some(Background::ArtistImages { .. })));
             let valid: i64 = query_scalar(
                 "SELECT COUNT(*) \
                  FROM users u \
@@ -702,7 +710,7 @@ pub(super) async fn worker_permitted(
                  JOIN extension_publishers p ON p.id=e.publisher_id \
                  JOIN libraries l ON l.id=? \
                  JOIN media_nodes n ON n.id=l.node_id \
-                 WHERE u.id=? AND u.role='administrator' AND u.disabled_at IS NULL \
+                 WHERE u.id=? AND (u.role='administrator' OR ?=1) AND u.disabled_at IS NULL \
                  AND e.generation=? AND e.enabled=1 AND p.active=1 \
                  AND l.enabled=1 AND n.status!='revoked' \
                  AND NOT EXISTS(SELECT 1 FROM library_folders f JOIN libraries parent \
@@ -717,6 +725,7 @@ pub(super) async fn worker_permitted(
             .bind(id)
             .bind(library)
             .bind(owner)
+            .bind(reader)
             .bind(generation)
             .fetch_one(auth.store.pool())
             .await

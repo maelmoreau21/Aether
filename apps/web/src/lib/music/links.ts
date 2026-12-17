@@ -3,7 +3,7 @@ interface Credited { artist?: string; album?: string; albumArtist?: string }
 
 /** `resolve` knows the route and its query string. */
 export type MusicPath = 'music/' | `music/?${string}`;
-export type MusicView = 'albums' | 'artists' | 'tracks';
+export type MusicView = 'albums' | 'artists' | 'tracks' | 'favorites';
 
 export function musicPath(params: { view?: MusicView; artist?: string; album?: string; library?: string; q?: string } = {}): MusicPath {
   const query = new URLSearchParams();

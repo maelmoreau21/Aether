@@ -2,16 +2,16 @@
   import { t } from '../i18n';
 
   /** What replaces a list that has nothing to show yet: loading, failure, no result or empty library. */
-  let { list, searching = false, shape = 'rows' }: {
+  let { list, searching = false, favorites = false, shape = 'rows' }: {
     list: { ready: boolean; failed: boolean; loading: boolean; more: () => unknown };
-    searching?: boolean; shape?: 'rows' | 'covers';
+    searching?: boolean; favorites?: boolean; shape?: 'rows' | 'covers';
   } = $props();
 </script>
 
 {#if list.failed}
   <div class="message" role="alert"><h2>{$t('loading_impossible')}</h2><button type="button" onclick={() => list.more()}>{$t('retry')}</button></div>
 {:else if list.ready && !list.loading}
-  <div class="message"><h2>{$t(searching ? 'no_results' : 'music_empty')}</h2><p>{$t(searching ? 'try_another_search' : 'music_setup')}</p></div>
+  <div class="message"><h2>{$t(searching ? 'no_results' : favorites ? 'music_no_favorites' : 'music_empty')}</h2><p>{$t(searching ? 'try_another_search' : favorites ? 'music_no_favorites_hint' : 'music_setup')}</p></div>
 {:else}
   <div role="status"><span class="sr-only">{$t('music_loading')}</span>
     <div class="skeletons {shape}" aria-hidden="true">{#each Array(shape === 'covers' ? 12 : 8).keys() as index (index)}<span class="skeleton"></span>{/each}</div>

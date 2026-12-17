@@ -54,6 +54,7 @@ export const catalog = {
   auto_playlists_note: 'Les films et séries marqués d’un cœur sont rassemblés dans une playlist par type. Elles se mettent à jour toutes seules et ne modifient jamais vos propres playlists.',
   playlists_favorite_films: 'Films favoris',
   playlists_favorite_series: 'Séries favorites',
+  playlists_favorite_tracks: 'Titres favoris',
   title_film_or_series: 'Titre, film ou série',
   films_and_series_gathered_your: 'Films et séries, réunis à votre façon.',
   enable_artwork_rotation: 'Activer la rotation automatique',

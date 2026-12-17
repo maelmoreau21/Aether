@@ -15,7 +15,7 @@
   import { accessibleLibraries } from './libraries';
   import {
     features, loadFeatures, discoverRequests, loadDestinations, loadMyPolicy, posterUrl, requestPayload,
-    statusLabels, statusTone, applicationRequest,
+    kindLabels, statusLabels, statusTone, applicationRequest,
     type DestinationServer, type MediaRequest, type MyPolicy, type SearchResult
   } from '../applications/api';
 
@@ -314,7 +314,7 @@
     requestingItem = item;
     requestingScope = 'all';
     chosenSeasons = [];
-    requestingMonitorFuture = false;
+    requestingMonitorFuture = item.kind === 'artist';
     requestError = '';
     const list = destinationsFor(item.kind);
     const dest = (item.serverId ? list.find(d => d.id === item.serverId) : undefined) ?? list.find(d => d.isDefault) ?? list[0];
@@ -343,7 +343,7 @@
         serverId,
         qualityProfileId,
         seasons: requestingScope === 'all' ? [] : chosenSeasons,
-        monitorFuture: target.kind === 'series' ? requestingMonitorFuture : false
+        monitorFuture: target.kind === 'series' || target.kind === 'artist' ? requestingMonitorFuture : false
       });
       const created = await applicationRequest<MediaRequest>('/api/v1/requests', {
         method: 'POST',
@@ -796,7 +796,8 @@
       <header class="dialog-header">
         <h2>{$t('confirm_request_for', { title: requestingItem.title })}</h2>
         <p class="muted small">
-          {requestingItem.kind === 'film' ? $t('kind_movie') : $t('kind_series')}
+          {kindLabels[requestingItem.kind] ?? requestingItem.kind}
+          {#if requestingItem.artist} · {requestingItem.artist}{/if}
           {#if requestingItem.year} · {requestingItem.year}{/if}
         </p>
       </header>
@@ -875,10 +876,16 @@
           <span>{$t('monitor_future_episodes')}</span>
         </label>
       {/if}
+      {#if requestingItem.kind === 'artist'}
+        <label class="dialog-radio">
+          <input type="checkbox" bind:checked={requestingMonitorFuture} />
+          <span>{$t('monitor_artist_releases')}</span>
+        </label>
+      {/if}
 
       <footer class="dialog-footer">
         <button type="button" class="cancel-btn" onclick={() => requestDialog?.close()}>{$t('cancel')}</button>
-        <button type="submit" class="submit-btn" disabled={requestingBusy || (requestingItem.kind === 'series' && requestingScope === 'pick' && chosenSeasons.length === 0)}>
+        <button type="submit" class="submit-btn" disabled={requestingBusy || (requestingItem.kind === 'series' && requestingScope === 'pick' && chosenSeasons.length === 0) || (requestingItem.kind === 'artist' && !requestingMonitorFuture)}>
           <Icon name="download" size={15} />
           <span>{$t('confirm_request')}</span>
         </button>

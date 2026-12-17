@@ -8,6 +8,7 @@ pub fn router(auth: AuthState) -> Router {
     let main = Router::new()
         .route("/api/v1/requests", get(list).post(create))
         .route("/api/v1/requests/search", get(search))
+        .route("/api/v1/requests/artist-albums", get(artist_albums))
         .route("/api/v1/requests/discover", get(discover))
         .route("/api/v1/requests/destinations", get(destinations))
         .route("/api/v1/requests/{id}", get(detail))
@@ -790,6 +791,50 @@ async fn search(
     }
     Ok(Json(json!({"results":results})))
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArtistAlbumsQuery {
+    external_id: String,
+    server_id: Option<String>,
+}
+async fn artist_albums(
+    State(auth): State<AuthState>,
+    headers: HeaderMap,
+    Query(input): Query<ArtistAlbumsQuery>,
+) -> Result<Json<Value>, Error> {
+    let actor = crate::applications::require(&auth, &headers, "requests", false).await?;
+    unrestricted(&auth.store, &actor.user.id).await?;
+    let effective = policy::effective(
+        &auth.store,
+        &actor.user.id,
+        actor.user.role == Role::Administrator,
+    )
+    .await?;
+    if !effective.grant("artist").allow {
+        return Err(err(StatusCode::FORBIDDEN, "request_permission_denied"));
+    }
+    let server = choose(&auth, &actor, "artist", input.server_id.as_deref()).await?;
+    let mut albums = remote::artist_albums(&server, input.external_id.trim()).await?;
+    let local_albums: Vec<(String, String)> = query_as(
+        "SELECT DISTINCT LOWER(t.album), t.library_id \
+         FROM music_tracks t JOIN libraries l ON l.id=t.library_id \
+         WHERE t.library_id=? AND t.available=1 AND t.root_snapshot=l.root AND t.album != '' \
+         LIMIT 500",
+    )
+    .bind(&server.library_id)
+    .fetch_all(auth.store.pool())
+    .await
+    .map_err(db)?;
+    let local_set: std::collections::BTreeSet<String> =
+        local_albums.into_iter().map(|(a, _)| a).collect();
+    for album in &mut albums {
+        let in_lib = album["title"]
+            .as_str()
+            .is_some_and(|t| local_set.contains(&t.trim().to_lowercase()));
+        album["inLibrary"] = json!(in_lib);
+    }
+    Ok(Json(json!({"albums":albums})))
+}
 /// Codes that only mean "this person cannot request this media class here": the combined
 /// search stays quiet about them instead of showing an error beside the library results.
 const QUIET: [&str; 4] = [
@@ -924,15 +969,22 @@ async fn discover(
     }
     let administrator = actor.user.role == Role::Administrator;
     let effective = policy::effective(&auth.store, &actor.user.id, administrator).await?;
-    let (films, series) = tokio::join!(
+    let (films, series, artists, albums) = tokio::join!(
         discover_kind(&auth, &actor, &effective, "film", q),
-        discover_kind(&auth, &actor, &effective, "series", q)
+        discover_kind(&auth, &actor, &effective, "series", q),
+        discover_kind(&auth, &actor, &effective, "artist", q),
+        discover_kind(&auth, &actor, &effective, "album", q)
     );
     let mut results = vec![];
     let mut errors = vec![];
-    for found in [films, series] {
+    for (idx, found) in [films, series, artists, albums].into_iter().enumerate() {
         match found {
-            Ok(mut values) => results.append(&mut values),
+            Ok(mut values) => {
+                if idx >= 2 {
+                    values.truncate(6);
+                }
+                results.append(&mut values);
+            }
             Err(code) => errors.push(json!({"error":code})),
         }
     }
@@ -1030,6 +1082,7 @@ async fn poster(
     let (host, prefix) = match input.src.as_str() {
         "tmdb" => ("image.tmdb.org", "/t/p/w342"),
         "tvdb" => ("artworks.thetvdb.com", "/banners"),
+        "fanart" => ("assets.fanart.tv", ""),
         _ => return Err(err(StatusCode::NOT_FOUND, "not_found")),
     };
     if !remote::valid_poster_path(&input.path) {
@@ -1179,6 +1232,100 @@ async fn annotate(
                 "serverId": server_id,
                 "id": (mine || administrator).then_some(id)
             });
+        }
+    }
+    if matches!(kind, "artist" | "album" | "track") {
+        let mut music_libs: std::collections::BTreeMap<String, bool> =
+            std::collections::BTreeMap::new();
+        for result in results.iter_mut() {
+            let Some(title) = result["title"]
+                .as_str()
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let lib_id: Option<String> = match kind {
+                "artist" => query_scalar(
+                    "SELECT t.library_id FROM music_tracks t JOIN libraries l ON l.id=t.library_id \
+                     WHERE t.available=1 AND t.root_snapshot=l.root \
+                     AND (LOWER(t.album_artist)=? OR LOWER(t.artist)=?) LIMIT 1",
+                )
+                .bind(&title)
+                .bind(&title)
+                .fetch_optional(auth.store.pool())
+                .await
+                .map_err(db)?,
+                "album" => {
+                    if let Some(artist) = result["artist"]
+                        .as_str()
+                        .map(|s| s.trim().to_lowercase())
+                        .filter(|s| !s.is_empty())
+                    {
+                        query_scalar(
+                            "SELECT t.library_id FROM music_tracks t JOIN libraries l ON l.id=t.library_id \
+                             WHERE t.available=1 AND t.root_snapshot=l.root AND LOWER(t.album)=? \
+                             AND (LOWER(t.album_artist)=? OR LOWER(t.artist)=?) LIMIT 1",
+                        )
+                        .bind(&title)
+                        .bind(&artist)
+                        .bind(&artist)
+                        .fetch_optional(auth.store.pool())
+                        .await
+                        .map_err(db)?
+                    } else {
+                        query_scalar(
+                            "SELECT t.library_id FROM music_tracks t JOIN libraries l ON l.id=t.library_id \
+                             WHERE t.available=1 AND t.root_snapshot=l.root AND LOWER(t.album)=? LIMIT 1",
+                        )
+                        .bind(&title)
+                        .fetch_optional(auth.store.pool())
+                        .await
+                        .map_err(db)?
+                    }
+                }
+                "track" => {
+                    if let Some(artist) = result["artist"]
+                        .as_str()
+                        .map(|s| s.trim().to_lowercase())
+                        .filter(|s| !s.is_empty())
+                    {
+                        query_scalar(
+                            "SELECT t.library_id FROM music_tracks t JOIN libraries l ON l.id=t.library_id \
+                             WHERE t.available=1 AND t.root_snapshot=l.root AND LOWER(t.title)=? \
+                             AND LOWER(t.artist)=? LIMIT 1",
+                        )
+                        .bind(&title)
+                        .bind(&artist)
+                        .fetch_optional(auth.store.pool())
+                        .await
+                        .map_err(db)?
+                    } else {
+                        query_scalar(
+                            "SELECT t.library_id FROM music_tracks t JOIN libraries l ON l.id=t.library_id \
+                             WHERE t.available=1 AND t.root_snapshot=l.root AND LOWER(t.title)=? LIMIT 1",
+                        )
+                        .bind(&title)
+                        .fetch_optional(auth.store.pool())
+                        .await
+                        .map_err(db)?
+                    }
+                }
+                _ => None,
+            };
+            if let Some(library_id) = lib_id {
+                let allowed = match music_libs.get(&library_id) {
+                    Some(&v) => v,
+                    None => {
+                        let ok = authorize(auth, actor, &library_id).await.is_ok();
+                        music_libs.insert(library_id.clone(), ok);
+                        ok
+                    }
+                };
+                if allowed {
+                    result["inLibrary"] = json!({"libraryId": library_id});
+                }
+            }
         }
     }
     Ok(())

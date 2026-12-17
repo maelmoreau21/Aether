@@ -95,12 +95,13 @@ export async function loadFeatures(force = false): Promise<Features> {
   try { return await task; } finally { if (pending === task) pending = undefined; }
 }
 export interface SeasonInfo { number: number; episodes?: number | null }
+export interface ArtistAlbum { id: string; title: string; year?: number | null; albumType?: string | null; onServer?: boolean; monitored?: boolean; inLibrary?: boolean }
 export interface SearchResult {
   kind: RequestKind; title: string; externalId: string; externalProvider: string; serverId?: string; year?: number | null; summary?: string | null;
   genres?: string[]; runtime?: number | null; network?: string | null; artist?: string | null; album?: string | null; seasons?: SeasonInfo[];
-  onServer?: boolean; inLibrary?: { workId: string }; request?: { status: string; mine: boolean; id?: string | null };
+  onServer?: boolean; inLibrary?: { workId?: string; libraryId?: string }; request?: { status: string; mine: boolean; id?: string | null };
   /** Artwork of a title that is not in the library yet: a fixed provider and a plain path, served by Aether. */
-  poster?: { src: 'tmdb' | 'tvdb'; path: string } | null;
+  poster?: { src: 'tmdb' | 'tvdb' | 'fanart'; path: string } | null;
   /** What the caller's rights say: may request it, and whether it is approved without an administrator. */
   canRequest?: boolean; autoApprove?: boolean;
 }
@@ -207,9 +208,12 @@ export function seasonRanges(numbers: number[]): string {
   return parts.join(', ');
 }
 /** Catalogue page of a work, when the kind has one. */
-export function workHref(kind: string | undefined, workId: string): `films/?work=${string}` | `series/?work=${string}` | null {
-  if (kind === 'film') return `films/?work=${encodeURIComponent(workId)}`;
-  if (kind === 'series') return `series/?work=${encodeURIComponent(workId)}`;
+export function workHref(kind: string | undefined, workId: string | undefined, libraryId?: string | null): `films/?work=${string}` | `series/?work=${string}` | `music/?${string}` | 'music/' | null {
+  if (kind === 'film' && workId) return `films/?work=${encodeURIComponent(workId)}`;
+  if (kind === 'series' && workId) return `series/?work=${encodeURIComponent(workId)}`;
+  if (kind === 'artist' || kind === 'album' || kind === 'track') {
+    return libraryId ? `music/?library=${encodeURIComponent(libraryId)}` : 'music/';
+  }
   return null;
 }
 /** Strict admission body accepted by `POST /requests`: discovery metadata never enters it. */
@@ -267,6 +271,11 @@ export function posterUrl(poster: { src: string; path: string } | null | undefin
   return `/api/v1/requests/poster?src=${encodeURIComponent(poster.src)}&path=${encodeURIComponent(poster.path)}`;
 }
 
+export async function loadArtistAlbums(externalId: string, serverId?: string, signal?: AbortSignal): Promise<ArtistAlbum[]> {
+  const params = new URLSearchParams({ externalId, ...(serverId ? { serverId } : {}) });
+  const data = await applicationRequest<{ albums: ArtistAlbum[] }>(`/api/v1/requests/artist-albums?${params}`, { signal });
+  return data.albums ?? [];
+}
 /** Combined discovery search across configured servers with rights and library annotations. */
 export async function discoverRequests(q: string, signal?: AbortSignal): Promise<{ results: SearchResult[]; errors: { error: string }[]; restricted?: boolean }> {
   const trimmed = q.trim();

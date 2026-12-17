@@ -80,14 +80,17 @@ aucune URL d'image distante n'est transmise, seules les affiches servies par
 Aether sont chargées). Le Core signale aussi :
 
 - `inLibrary` : l'œuvre existe déjà dans une bibliothèque lisible (identifiant
-  TMDb pour un film, TVDB pour une série) ; un film présent n'est plus proposé ;
+  TMDb pour un film, TVDB pour une série, correspondance `music_tracks` pour
+  un artiste, album ou morceau) ; un film présent n'est plus proposé ;
 - `request` : une demande active existe déjà pour ce contenu. Pour celle d'un
   autre compte, seul son état est indiqué, jamais son auteur ni son identifiant ;
 - `onServer` : le service distant suit déjà ce contenu.
 
 La demande s'ouvre dans une boîte de dialogue native : saisons cochées à partir
 de la liste du serveur (épisodes spéciaux compris), épisodes précis en option,
-suivi des épisodes à venir, et récapitulatif avant envoi.
+suivi des épisodes à venir, sélection d'albums pour un artiste (via
+`GET /requests/artist-albums`, depuis Lidarr ou MusicBrainz) et suivi des sorties
+musicales futures, puis récapitulatif avant envoi.
 
 La liste est triée par date de création (curseur `created_at:id`) et filtrable
 par groupe d'états (`active`, `pending`, `done`, `attention`, `closed`), par type
@@ -111,9 +114,12 @@ locaux. Le filtrage des catalogues `/films` et `/series` n'affiche jamais cette 
   d'acquisition si besoin.
 - Le Core déduplique par identifiant externe, supprime les œuvres déjà présentes en bibliothèque (`inLibrary`,
   par identifiant TMDb ou TVDB) et indique l'état d'éventuelles demandes existantes.
-- Les affiches proviennent exclusivement de TMDb (`image.tmdb.org`) et TheTVDB (`artworks.thetvdb.com`),
-  mises en cache et relayées par le Core (`GET /requests/poster?src=...&path=...`) avec protection
-  stricte contre les rebonds DNS et les attaques SSRF (IP publique épinglée, chemins sanitaires).
+- Les affiches proviennent exclusivement de TMDb (`image.tmdb.org`), TheTVDB (`artworks.thetvdb.com`)
+  et fanart.tv (`assets.fanart.tv` pour la musique), mises en cache et relayées par le Core
+  (`GET /requests/poster?src=...&path=...`) avec protection stricte contre les rebonds DNS et les
+  attaques SSRF (IP publique épinglée, chemins sanitaires).
+- Lorsque Lidarr est configuré et autorisé, `GET /requests/discover` inclut également les artistes et
+  albums absents de la bibliothèque musicale.
 - La modale de demande en 1 clic s'ouvre directement depuis le catalogue pour renseigner les saisons
   souhaitées et soumettre la demande sans quitter la navigation.
 
@@ -188,8 +194,9 @@ Principales routes, sous `/api/v1` :
 |---|---|
 | `GET /extensions/features` | Disponibilité des deux applications pour la session |
 | `GET /requests/search` | Recherche par type et serveur |
+| `GET /requests/artist-albums` | Discographie d'un artiste (Lidarr ou MusicBrainz) avec état local |
 | `GET /requests/discover` | Découverte unifiée de médias absents avec droits et affiches |
-| `GET /requests/poster` | Proxy d'affiche sécurisé (TMDb / TVDB) avec mise en cache locale |
+| `GET /requests/poster` | Proxy d'affiche sécurisé (TMDb / TVDB / fanart.tv) avec mise en cache locale |
 | `GET /requests/policy` | Droits et quotas effectifs du compte courant |
 | `GET, POST /requests` | Liste et création de demandes |
 | `GET /requests/{id}` | Détail, sélection et historique |

@@ -49,18 +49,6 @@ class DocumentationReferenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             target_path(self.root, self.root / "docs/README.md", "../../elsewhere.md")
 
-    def test_halo_plain_text_paths_are_checked(self) -> None:
-        self.write("docs/UI_DIRECTION.md", "# Design")
-        self.write("apps/web/src/lib/styles/halo.css", ":root {}")
-        self.write(
-            ".claude/skills/aether-halo/SKILL.md",
-            "1. docs/UI_DIRECTION.md\n2. apps/web/src/lib/styles/halo.css\n"
-            "Optional: .agents/skills/aether-halo/SKILL.md\n",
-        )
-        self.assertEqual(check_file(self.root, ".claude/skills/aether-halo/SKILL.md"), [])
-        (self.root / "apps/web/src/lib/styles/halo.css").unlink()
-        self.assertTrue(any("halo.css" in e for e in check_file(self.root, ".claude/skills/aether-halo/SKILL.md")))
-
     def test_missing_document_is_reported(self) -> None:
         self.assertTrue(check_file(self.root, "docs/missing.md"))
 

@@ -218,7 +218,7 @@ L'**index thématique complet** de la documentation (démarrer, architecture, m�
 | --- | --- |
 | Installation Docker | [Guide Docker](docs/DEPLOYMENT_DOCKER.md) |
 | NAS Synology et distribution | [Guide Synology](docs/DEPLOYMENT_SYNOLOGY.md) |
-| Multi-Node et architecture | [Architecture](ARCHITECTURE.md) |
+| Multi-Node | [Fiabilité multi-Node](docs/MULTI_NODE_RELIABILITY.md) |
 | PostgreSQL 19 | [Configuration PostgreSQL](docs/POSTGRESQL.md) |
 | Authentification SSO | [OIDC](docs/OIDC.md) |
 | Formats et limites des médias | [Formats médias](docs/MEDIA_FORMATS.md) · [Compatibilité de lecture](docs/STREAMING_COMPATIBILITY.md) |

@@ -271,6 +271,19 @@ téléchargé en HTTPS, donc authentifié par un certificat classique. La clé h
 protège les mises à jour des extensions déjà installées, pas cette première
 installation face à un attaquant capable de forger un certificat.
 
+### Proxy inverse devant Aether (TLS hybride navigateur)
+
+Pour protéger la liaison `Navigateur → Aether` contre la récolte de trafic (« *Harvest Now, Decrypt Later* »),
+le proxy inverse frontal doit activer TLS 1.3 avec l'échange de clés hybride `X25519MLKEM768` :
+
+- **Caddy** (compilé avec Go ≥ 1.24) : `X25519MLKEM768` est activé par défaut en TLS 1.3.
+- **Nginx / Traefik** : utiliser une build liée à **OpenSSL ≥ 3.5** (ou Go ≥ 1.24 pour Traefik) et
+  configurer les courbes TLS 1.3 pour préférer `X25519MLKEM768` (ex. `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;` sous Nginx).
+- **Synology DSM** : vérifier la version d'OpenSSL embarquée ; si le proxy DSM ne propose pas encore
+  `X25519MLKEM768`, placer Caddy ou Traefik devant l'instance pour exposer Internet.
+- **Vérification rapide** : `openssl s_client -connect votre-domaine:443 -tls1_3 -groups X25519MLKEM768`
+  doit afficher `Server Temp Key: X25519MLKEM768`.
+
 ## Durcissement opérationnel & Alignement OWASP ASVS 5.0.0 (Niveau 2)
 
 Aether applique les exigences du standard **OWASP ASVS 5.0.0 Niveau 2** pour les applications manipulant des médias et des données sensibles :

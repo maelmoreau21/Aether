@@ -371,7 +371,6 @@
     inset: 0;
     background: rgb(6 8 14 / 0.55);
     backdrop-filter: blur(4px);
-    -webkit-backdrop-filter: blur(4px);
     border: none;
     cursor: default;
   }

@@ -660,7 +660,6 @@
     background: rgb(0 0 0 / 0.65);
     border: 1px solid rgb(255 255 255 / 0.25);
     backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
     color: #fff;
     cursor: pointer;
     pointer-events: auto;
@@ -708,7 +707,6 @@
     background: rgb(0 0 0 / 0.55);
     border: 1px solid rgb(255 255 255 / 0.2);
     backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
     color: #fff;
     cursor: pointer;
     display: grid;

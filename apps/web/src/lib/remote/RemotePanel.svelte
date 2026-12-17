@@ -74,9 +74,9 @@
 
 <style>
   .remote { position: fixed; right: 16px; bottom: calc(var(--music-player-height, 0px) + 16px + env(safe-area-inset-bottom, 0px)); z-index: 119; display: grid; justify-items: end; gap: 8px; max-width: calc(100vw - 32px); }
-  .toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; max-width: 100%; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); color: var(--tx); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+  .toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; max-width: 100%; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--glass); backdrop-filter: blur(18px); color: var(--tx); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
   .toggle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .panel { display: grid; gap: 8px; width: min(340px, calc(100vw - 32px)); padding: 10px; border: 1px solid var(--line); border-radius: 18px; background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); color: var(--tx); }
+  .panel { display: grid; gap: 8px; width: min(340px, calc(100vw - 32px)); padding: 10px; border: 1px solid var(--line); border-radius: 18px; background: var(--glass); backdrop-filter: blur(18px); color: var(--tx); }
   article { display: grid; gap: 2px; padding: 8px; }
   p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .device, .time { color: var(--mu); font-size: 13px; }

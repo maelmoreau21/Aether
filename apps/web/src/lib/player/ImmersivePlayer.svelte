@@ -1086,7 +1086,7 @@
   video { width: 100%; height: 100%; display: block; object-fit: contain; background: #000; }
 
   .video-interaction { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; padding: 0; background: transparent; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-  .touch-seek-badge { position: absolute; top: 50%; transform: translateY(-50%); z-index: 6; pointer-events: none; padding: 10px 18px; border-radius: var(--r-pill, 999px); background: rgb(17 21 31 / 0.82); color: #fff; font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 8px 24px rgb(0 0 0 / 0.4); }
+  .touch-seek-badge { position: absolute; top: 50%; transform: translateY(-50%); z-index: 6; pointer-events: none; padding: 10px 18px; border-radius: var(--r-pill, 999px); background: rgb(17 21 31 / 0.82); color: #fff; font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; backdrop-filter: blur(12px); box-shadow: 0 8px 24px rgb(0 0 0 / 0.4); }
   .touch-seek-badge.left { left: 14%; }
   .touch-seek-badge.right { right: 14%; }
 
@@ -1116,7 +1116,6 @@
     border-radius: 50%;
     background: rgba(255, 255, 255, 0.08);
     backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
     color: #ffffff;
     transition: all var(--transition-fast);
   }
@@ -1171,7 +1170,6 @@
     padding: 28px 24px;
     background: rgba(20, 16, 26, 0.95);
     backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
     border: 1px solid rgba(248, 113, 113, 0.35);
     border-radius: var(--radius-lg);
     text-align: center;
@@ -1254,7 +1252,6 @@
     border-radius: 16px;
     background: transparent;
     backdrop-filter: none;
-    -webkit-backdrop-filter: none;
   }
 
   .return:hover { background: rgb(255 255 255 / 0.14); border-color: transparent; transform: none; box-shadow: none; }
@@ -1313,7 +1310,6 @@
     border-radius: 24px;
     background: rgb(17 21 31 / 0.92);
     backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
     color: #eef1f8;
     box-shadow: 0 20px 60px rgb(0 0 0 / 0.5);
     font-family: var(--font);

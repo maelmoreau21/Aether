@@ -272,7 +272,7 @@
   .scrim { position: absolute; inset: 0; background: linear-gradient(to bottom, rgb(0 0 0 / 0.55), rgb(0 0 0 / 0.1) 45%, rgb(0 0 0 / 0.75)); pointer-events: none; }
   .client, .now { position: relative; display: flex; gap: 10px; min-width: 0; }
   .client { align-items: center; }
-  .client-icon { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 10px; background: rgb(255 255 255 / 0.14); border: 1px solid rgb(255 255 255 / 0.16); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  .client-icon { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 10px; background: rgb(255 255 255 / 0.14); border: 1px solid rgb(255 255 255 / 0.16); backdrop-filter: blur(8px); }
   .client-text { display: grid; min-width: 0; line-height: 1.25; text-shadow: 0 1px 2px rgb(0 0 0 / 0.5); }
   .client-text strong { font-size: 14px; }
   .client-text span { font-size: 13px; opacity: 0.85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

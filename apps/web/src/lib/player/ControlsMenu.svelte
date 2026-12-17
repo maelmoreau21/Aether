@@ -383,7 +383,6 @@
     border-radius: 24px;
     background: rgb(17 21 31 / 0.94);
     backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
     box-shadow: 0 20px 60px rgb(0 0 0 / 0.55);
     color: var(--tx);
     font-family: var(--font);

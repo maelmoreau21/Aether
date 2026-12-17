@@ -682,7 +682,7 @@
   }
   .image-manager { width: min(1500px, calc(100vw - 48px)); max-width: none; max-height: calc(100dvh - 48px); }
   .search-modal { width: min(1400px, calc(100vw - 48px)); max-width: none; max-height: calc(100dvh - 48px); }
-  dialog::backdrop { background: rgb(6 8 14 / 0.55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+  dialog::backdrop { background: rgb(6 8 14 / 0.55); backdrop-filter: blur(4px); }
   :global(body:has(.image-manager[open])) { overflow: hidden; }
 
   header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 14px; padding: 20px 28px 16px; background: var(--bg-3); border-bottom: 1px solid var(--line); }
@@ -786,7 +786,7 @@
   .image-card[data-kind='disc'] .image-preview { aspect-ratio: 1; }
   .image-card[data-kind='banner'] .image-preview { aspect-ratio: 5/1; }
   .image-preview img { display: block; width: 100%; height: 100%; object-fit: contain; }
-  .badge { position: absolute; top: 6px; left: 6px; padding: 2px 8px; border-radius: var(--r-pill); background: rgb(0 0 0 / 0.6); color: #fff; font-size: 11px; font-weight: 700; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+  .badge { position: absolute; top: 6px; left: 6px; padding: 2px 8px; border-radius: var(--r-pill); background: rgb(0 0 0 / 0.6); color: #fff; font-size: 11px; font-weight: 700; backdrop-filter: blur(6px); }
   .kind-badge { left: auto; right: 6px; }
   .meta { margin: 6px 2px 0; font-size: 12px; line-height: 1.35; text-align: center; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
   .res { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }

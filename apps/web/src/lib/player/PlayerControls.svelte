@@ -654,7 +654,6 @@
     border: 1px solid rgb(255 255 255 / 0.14);
     box-shadow: 0 12px 32px rgb(0 0 0 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.08);
     backdrop-filter: blur(16px) saturate(1.4);
-    -webkit-backdrop-filter: blur(16px) saturate(1.4);
   }
 
   @keyframes seek-preview-in { from { opacity: 0; translate: 0 4px; } }
@@ -681,7 +680,6 @@
     background: rgb(18 20 28 / 0.62);
     border: 1px solid rgb(255 255 255 / 0.12);
     backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
     text-align: center;
   }
 
@@ -694,7 +692,6 @@
     border-radius: 0 0 11px 11px;
     background: linear-gradient(to top, rgb(0 0 0 / 0.78), rgb(0 0 0 / 0));
     backdrop-filter: none;
-    -webkit-backdrop-filter: none;
     text-shadow: 0 1px 2px rgb(0 0 0 / 0.6);
   }
 

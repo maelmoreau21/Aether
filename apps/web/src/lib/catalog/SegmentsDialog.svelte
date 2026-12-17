@@ -97,7 +97,7 @@
 
 <style>
   .overlay { position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; padding: 24px; outline: none; }
-  .backdrop { position: absolute; inset: 0; border: 0; background: rgb(6 8 14 / 0.55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); cursor: default; }
+  .backdrop { position: absolute; inset: 0; border: 0; background: rgb(6 8 14 / 0.55); backdrop-filter: blur(4px); cursor: default; }
   .card {
     position: relative; z-index: 1; display: flex; flex-direction: column;
     width: min(980px, 100%); max-height: calc(100dvh - 48px);

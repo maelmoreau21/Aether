@@ -849,7 +849,6 @@
     padding: 24px;
     background: color-mix(in srgb, var(--color-canvas) 70%, transparent);
     backdrop-filter: blur(4px);
-    -webkit-backdrop-filter: blur(4px);
   }
   .dsm-modal {
     display: flex;

@@ -237,7 +237,6 @@
   .site-header.scrolled {
     background: var(--glass);
     backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
     border-bottom-color: var(--line);
   }
 
@@ -409,7 +408,6 @@
       z-index: 110;
       background: var(--glass);
       backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
       border-top: 1px solid var(--line);
       padding: 4px 8px calc(4px + env(safe-area-inset-bottom, 0px));
     }

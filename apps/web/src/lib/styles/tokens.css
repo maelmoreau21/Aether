@@ -360,14 +360,12 @@ optgroup {
 .glass {
   background: var(--color-glass);
   backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--color-line);
 }
 
 .glass-raised {
   background: var(--color-glass-raised);
   backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
   border: 1px solid var(--color-line-strong);
 }
 

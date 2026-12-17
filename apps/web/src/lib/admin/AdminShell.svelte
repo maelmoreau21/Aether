@@ -218,7 +218,7 @@
 </div>
 
 <style>
-  .admin-header { position: sticky; top: 0; z-index: 100; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 72px; padding: 10px var(--gutter); border-bottom: 1px solid var(--line); background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
+  .admin-header { position: sticky; top: 0; z-index: 100; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 72px; padding: 10px var(--gutter); border-bottom: 1px solid var(--line); background: var(--glass); backdrop-filter: blur(18px); }
   .header-left, .header-right { display: flex; align-items: center; gap: 16px; min-width: 0; }
   .header-right { flex: none; gap: 8px; }
   .admin-brand { display: flex; align-items: center; gap: 10px; min-width: 28px; font-size: 20px; font-weight: 800; letter-spacing: -0.03em; color: var(--tx); }

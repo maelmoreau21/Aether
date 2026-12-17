@@ -139,7 +139,6 @@
     padding: 3px 10px;
     border-radius: var(--r-pill);
     backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
   }
 
   @keyframes floatUp {
@@ -169,7 +168,6 @@
     font-size: 14px;
     font-weight: 600;
     backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
     box-shadow: 0 20px 60px rgb(0 0 0 / 0.5);
     z-index: 15;
     animation: fadeInDown var(--t-med) var(--ease);
@@ -194,7 +192,6 @@
     place-items: center;
     z-index: 20;
     backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
     font-family: var(--font);
   }
 
@@ -252,7 +249,6 @@
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
     cursor: pointer;
     transition:
       background-color var(--t-fast) var(--ease),
@@ -282,7 +278,6 @@
     border: 0;
     border-radius: var(--r-pill);
     backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
     z-index: 8;
   }
 

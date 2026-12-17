@@ -51,7 +51,6 @@
     border-radius: 24px;
     background: rgb(17 21 31 / 0.92);
     backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
     color: #eef1f8;
     box-shadow: 0 20px 60px rgb(0 0 0 / 0.5);
     font-family: var(--font);

@@ -175,7 +175,6 @@
     inset: 0;
     background: rgb(6 8 14 / 0.8);
     backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
     display: grid;
     place-items: center;
     z-index: 25;

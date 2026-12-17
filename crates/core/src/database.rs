@@ -250,7 +250,7 @@ pub struct MigrationStep {
 }
 
 /// Current persisted schema version.
-pub const CURRENT_SCHEMA_VERSION: i64 = 11;
+pub const CURRENT_SCHEMA_VERSION: i64 = 13;
 
 /// Sequential migrations applied after the frozen v1 baseline.
 pub const MIGRATIONS: &[MigrationStep] = &[
@@ -348,7 +348,71 @@ ALTER TABLE library_media_task_runs ADD CONSTRAINT library_media_task_runs_task_
         sqlite_sql: SEARCH_FTS_AND_INDEXES_SQLITE_SQL,
         postgres_sql: SEARCH_FTS_AND_INDEXES_POSTGRES_SQL,
     },
+    // Music: hearts of each account, corrections made by an administrator (the audio files are
+    // never written), and artist pictures.
+    MigrationStep {
+        version: 12,
+        name: "0012_music_library",
+        sqlite_sql: MUSIC_LIBRARY_SQL,
+        postgres_sql: MUSIC_LIBRARY_SQL,
+    },
+    MigrationStep {
+        version: 13,
+        name: "0013_api_key_scopes",
+        sqlite_sql: API_KEY_SCOPES_SQLITE_SQL,
+        postgres_sql: API_KEY_SCOPES_POSTGRES_SQL,
+    },
 ];
+
+const API_KEY_SCOPES_SQLITE_SQL: &str = "CREATE TABLE api_keys_new (
+ id TEXT PRIMARY KEY NOT NULL,
+ name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 80),
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ token_hash TEXT NOT NULL UNIQUE,
+ created_at INTEGER NOT NULL,
+ expires_at INTEGER NOT NULL,
+ revoked_at INTEGER,
+ scope TEXT NOT NULL CHECK(length(scope) BETWEEN 1 AND 256)
+) STRICT;
+INSERT INTO api_keys_new(id,name,user_id,token_hash,created_at,expires_at,revoked_at,scope)
+ SELECT id,name,user_id,token_hash,created_at,expires_at,revoked_at,scope FROM api_keys;
+CREATE TABLE api_key_libraries_new (
+ key_id TEXT NOT NULL REFERENCES api_keys_new(id) ON DELETE CASCADE,
+ library_id TEXT NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+ PRIMARY KEY(key_id,library_id)
+) STRICT;
+INSERT INTO api_key_libraries_new(key_id,library_id) SELECT key_id,library_id FROM api_key_libraries;
+DROP TABLE api_key_libraries;
+DROP TABLE api_keys;
+ALTER TABLE api_keys_new RENAME TO api_keys;
+ALTER TABLE api_key_libraries_new RENAME TO api_key_libraries;";
+
+const API_KEY_SCOPES_POSTGRES_SQL: &str = "ALTER TABLE api_keys DROP CONSTRAINT IF EXISTS api_keys_scope_check;
+ALTER TABLE api_keys ADD CONSTRAINT api_keys_scope_check CHECK ((length(scope) >= 1) AND (length(scope) <= 256));";
+
+const MUSIC_LIBRARY_SQL: &str = "CREATE TABLE music_favorites (
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ track_id TEXT NOT NULL REFERENCES music_tracks(id) ON DELETE CASCADE,
+ created_at BIGINT NOT NULL,
+ PRIMARY KEY(user_id, track_id)
+);
+CREATE INDEX music_favorites_track ON music_favorites(track_id);
+CREATE TABLE music_track_edits (
+ track_id TEXT PRIMARY KEY NOT NULL REFERENCES music_tracks(id) ON DELETE CASCADE,
+ edits_json TEXT NOT NULL,
+ original_json TEXT NOT NULL,
+ original_cover_path TEXT,
+ updated_at BIGINT NOT NULL
+);
+CREATE INDEX music_track_edits_cover ON music_track_edits(original_cover_path);
+CREATE TABLE music_artist_images (
+ artist TEXT PRIMARY KEY NOT NULL,
+ sha256 TEXT REFERENCES assets(sha256),
+ source TEXT NOT NULL CHECK(source IN ('manual','folder','provider','unasked','missing','hidden')),
+ retry_at BIGINT NOT NULL DEFAULT 0,
+ updated_at BIGINT NOT NULL
+);
+CREATE INDEX music_artist_images_asset ON music_artist_images(sha256);";
 
 const SEARCH_FTS_AND_INDEXES_SQLITE_SQL: &str = "
 CREATE VIRTUAL TABLE IF NOT EXISTS work_search_titles_fts USING fts5(

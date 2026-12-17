@@ -243,6 +243,18 @@ impl AuthState {
             None => (bearer_token(headers).ok_or(StatusCode::UNAUTHORIZED)?, true),
         };
         let token_hash = hash(raw);
+        if bearer && crate::api_keys::is_api_key_token(raw) {
+            let resolved = crate::api_keys::resolve_bearer(&self.store.pool, raw).await?;
+            if !crate::api_keys::has_scope(&resolved.scopes, crate::api_keys::SCOPE_API_READ) {
+                return Err(StatusCode::UNAUTHORIZED);
+            }
+            return Ok(Authenticated {
+                user: resolved.user,
+                csrf_token: csrf(raw),
+                token_hash,
+                bearer: true,
+            });
+        }
         let user = self.session_from_hash(&token_hash).await?;
         Ok(Authenticated {
             user,

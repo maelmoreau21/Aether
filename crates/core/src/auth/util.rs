@@ -110,10 +110,9 @@ pub(super) fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     }
     let (scheme, token) = value.to_str().ok()?.split_once(' ')?;
     let token = token.trim();
-    (scheme.eq_ignore_ascii_case("bearer")
-        && token.len() == 64
-        && token.bytes().all(|b| b.is_ascii_hexdigit()))
-    .then_some(token)
+    let is_session = token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit());
+    let is_api_key = crate::api_keys::is_api_key_token(token);
+    (scheme.eq_ignore_ascii_case("bearer") && (is_session || is_api_key)).then_some(token)
 }
 pub(super) fn session_token(headers: &HeaderMap) -> Option<&str> {
     let mut found = None;

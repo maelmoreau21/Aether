@@ -1,8 +1,9 @@
-//! Revocable, optionally expiring, catalogue-only credentials for explicit integrations.
+//! Revocable, optionally expiring, scoped API credentials for integrations, API access, and MCP.
 use crate::{
-    auth::{AuthState, hash, random_token},
+    auth::{AuthState, AuthUser, hash, random_token},
     database::{query, query_as, query_scalar},
     groups::{administrator, recheck_administrator},
+    identity::Role,
 };
 use axum::{
     Json, Router,
@@ -12,6 +13,57 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+pub const SCOPE_CATALOG_READ: &str = "catalog:read";
+pub const SCOPE_MCP: &str = "mcp";
+pub const SCOPE_API_READ: &str = "api:read";
+pub const SCOPE_API_WRITE: &str = "api:write";
+const VALID_SCOPES: &[&str] = &[
+    SCOPE_CATALOG_READ,
+    SCOPE_MCP,
+    SCOPE_API_READ,
+    SCOPE_API_WRITE,
+];
+
+pub(crate) fn is_api_key_token(token: &str) -> bool {
+    token.len() == 70
+        && token.starts_with("media_")
+        && token[6..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub(crate) fn parse_scopes(raw: &str) -> Vec<&str> {
+    raw.split_whitespace().filter(|s| !s.is_empty()).collect()
+}
+
+pub(crate) fn has_scope(raw: &str, needed: &str) -> bool {
+    let scopes = parse_scopes(raw);
+    match needed {
+        SCOPE_API_READ => scopes.iter().any(|&s| s == SCOPE_API_READ || s == SCOPE_API_WRITE),
+        SCOPE_CATALOG_READ => scopes
+            .iter()
+            .any(|&s| s == SCOPE_CATALOG_READ || s == SCOPE_API_READ || s == SCOPE_API_WRITE),
+        other => scopes.iter().any(|&s| s == other),
+    }
+}
+
+fn normalize_scopes(input: Option<Vec<String>>) -> Result<(String, Vec<String>), StatusCode> {
+    let raw = input.unwrap_or_else(|| vec![SCOPE_CATALOG_READ.to_owned()]);
+    if raw.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let mut set = BTreeSet::new();
+    for s in raw {
+        let trimmed = s.trim();
+        if !VALID_SCOPES.contains(&trimmed) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        set.insert(trimmed.to_owned());
+    }
+    let list: Vec<String> = set.into_iter().collect();
+    let joined = list.join(" ");
+    Ok((joined, list))
+}
 
 pub fn router(auth: AuthState) -> Router {
     Router::new()
@@ -33,10 +85,13 @@ fn database(_: sqlx::Error) -> StatusCode {
 struct Input {
     name: String,
     user_id: String,
+    #[serde(default)]
     library_ids: Vec<String>,
     expires_in_days: Option<i64>,
     #[serde(default)]
     never_expires: bool,
+    #[serde(default)]
+    scopes: Option<Vec<String>>,
 }
 async fn list(
     State(auth): State<AuthState>,
@@ -44,15 +99,36 @@ async fn list(
 ) -> Result<Json<Value>, StatusCode> {
     administrator(&auth, &headers, false).await?;
     let mut tx = auth.store.pool.begin().await.map_err(database)?;
-    let rows:Vec<(String,String,String,i64,i64,Option<i64>)>=query_as("SELECT id,name,user_id,created_at,expires_at,revoked_at FROM api_keys ORDER BY created_at DESC,id").fetch_all(&mut *tx).await.map_err(database)?;
+    let rows: Vec<(String, String, String, i64, i64, Option<i64>, String)> = query_as(
+        "SELECT id,name,user_id,created_at,expires_at,revoked_at,scope FROM api_keys ORDER BY created_at DESC,id",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(database)?;
     let libs: Vec<(String, String)> =
         query_as("SELECT key_id,library_id FROM api_key_libraries ORDER BY library_id")
             .fetch_all(&mut *tx)
             .await
             .map_err(database)?;
-    let keys:Vec<_>=rows.into_iter().map(|(id,name,user,created,expires,revoked)|json!({"id":id,"name":name,"userId":user,"createdAt":created,"expiresAt":if expires == 0 { None } else { Some(expires) },"revokedAt":revoked,"scope":"catalog:read","libraryIds":libs.iter().filter(|v|v.0==id).map(|v|&v.1).collect::<Vec<_>>()})).collect();
+    let keys: Vec<_> = rows
+        .into_iter()
+        .map(|(id, name, user, created, expires, revoked, scope)| {
+            let scopes = parse_scopes(&scope);
+            json!({
+                "id": id,
+                "name": name,
+                "userId": user,
+                "createdAt": created,
+                "expiresAt": if expires == 0 { None } else { Some(expires) },
+                "revokedAt": revoked,
+                "scope": scope,
+                "scopes": scopes,
+                "libraryIds": libs.iter().filter(|v| v.0 == id).map(|v| &v.1).collect::<Vec<_>>()
+            })
+        })
+        .collect();
     tx.commit().await.map_err(database)?;
-    Ok(Json(json!({"keys":keys})))
+    Ok(Json(json!({"keys": keys})))
 }
 async fn create(
     State(auth): State<AuthState>,
@@ -61,6 +137,8 @@ async fn create(
 ) -> Result<(StatusCode, Json<Value>), StatusCode> {
     let actor = administrator(&auth, &headers, true).await?;
     let name = input.name.trim();
+    let (scope_str, scope_list) = normalize_scopes(input.scopes)?;
+    let requires_libraries = scope_list.iter().all(|s| s == SCOPE_CATALOG_READ);
     if name.is_empty()
         || name.chars().count() > 80
         || name.chars().any(char::is_control)
@@ -68,7 +146,7 @@ async fn create(
             (input.never_expires, input.expires_in_days),
             (true, None) | (false, Some(1..=365))
         )
-        || input.library_ids.is_empty()
+        || (requires_libraries && input.library_ids.is_empty())
         || input.library_ids.len() > 100
     {
         return Err(StatusCode::BAD_REQUEST);
@@ -119,7 +197,7 @@ async fn create(
         .map_err(database)?;
     // Zero is the persisted no-expiration sentinel; never infer it from an omitted duration.
     let expires = input.expires_in_days.map_or(0, |days| now + days * 86400);
-    query("INSERT INTO api_keys(id,name,user_id,token_hash,created_at,expires_at,scope) VALUES(?,?,?,?,?,?,'catalog:read')").bind(&id).bind(name).bind(&input.user_id).bind(hash(&token)).bind(now).bind(expires).execute(&mut *tx).await.map_err(database)?;
+    query("INSERT INTO api_keys(id,name,user_id,token_hash,created_at,expires_at,scope) VALUES(?,?,?,?,?,?,?)").bind(&id).bind(name).bind(&input.user_id).bind(hash(&token)).bind(now).bind(expires).bind(&scope_str).execute(&mut *tx).await.map_err(database)?;
     for lib in input.library_ids {
         query(
             "INSERT INTO api_key_libraries(key_id,library_id) VALUES(?,?) ON CONFLICT DO NOTHING",
@@ -134,7 +212,7 @@ async fn create(
     Ok((
         StatusCode::CREATED,
         Json(
-            json!({"id":id,"token":token.as_str(),"expiresAt":if expires == 0 { None } else { Some(expires) },"scope":"catalog:read"}),
+            json!({"id":id,"token":token.as_str(),"expiresAt":if expires == 0 { None } else { Some(expires) },"scope":scope_str,"scopes":scope_list}),
         ),
     ))
 }
@@ -177,11 +255,7 @@ async fn catalog(
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|v| {
-            v.len() == 70
-                && v.starts_with("media_")
-                && v[6..].bytes().all(|b| b.is_ascii_hexdigit())
-        })
+        .filter(|v| is_api_key_token(v))
         .ok_or(StatusCode::UNAUTHORIZED)?;
     let limit = page.limit.unwrap_or(24);
     let offset = page.offset.unwrap_or(0);
@@ -227,18 +301,21 @@ pub(crate) async fn resolve(
     tx: &mut sqlx::Transaction<'_, sqlx::Any>,
     token: &str,
 ) -> Result<(String, String, String), StatusCode> {
-    let credential: Option<(String, String, String)> = query_as(
-        "SELECT k.id,k.user_id,u.role \
+    let credential: Option<(String, String, String, String)> = query_as(
+        "SELECT k.id,k.user_id,u.role,k.scope \
             FROM api_keys k \
             JOIN users u ON u.id=k.user_id \
-            WHERE k.token_hash=? AND k.scope='catalog:read' AND k.revoked_at IS NULL \
+            WHERE k.token_hash=? AND k.revoked_at IS NULL \
             AND (k.expires_at=0 OR k.expires_at>unixepoch()) AND u.disabled_at IS NULL",
     )
     .bind(hash(token))
     .fetch_optional(&mut **tx)
     .await
     .map_err(database)?;
-    let (key, user, role) = credential.ok_or(StatusCode::UNAUTHORIZED)?;
+    let (key, user, role, scope) = credential.ok_or(StatusCode::UNAUTHORIZED)?;
+    if !has_scope(&scope, SCOPE_CATALOG_READ) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
     if role != "administrator" {
         let encoded: Option<String> =
             query_scalar("SELECT access_schedule_json FROM parental_policies WHERE user_id=?")
@@ -259,4 +336,75 @@ pub(crate) async fn resolve(
         }
     }
     Ok((key, user, role))
+}
+
+#[derive(Clone)]
+pub(crate) struct ResolvedApiKey {
+    #[allow(dead_code)]
+    pub key_id: String,
+    pub user: AuthUser,
+    pub scopes: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct ApiKeyUserRow {
+    key_id: String,
+    scope: String,
+    id: String,
+    login: String,
+    role: Role,
+    display_name: Option<String>,
+    sso: i64,
+    now: i64,
+    access_schedule_json: Option<String>,
+}
+
+/// Resolve a live API key (`media_...`) to its owner `AuthUser` and scopes.
+/// Enforces revocation, expiration, disabled account, and parental access schedule.
+pub(crate) async fn resolve_bearer(
+    pool: &sqlx::AnyPool,
+    token: &str,
+) -> Result<ResolvedApiKey, StatusCode> {
+    if !is_api_key_token(token) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let row: Option<ApiKeyUserRow> = query_as(
+        "SELECT k.id AS key_id, k.scope, u.id, \
+                COALESCE(u.sso_username, c.login, u.display_name, 'sso-' || u.id) AS login, \
+                u.role, u.display_name, CAST((c.login IS NULL) AS INTEGER) AS sso, \
+                unixepoch() AS now, p.access_schedule_json \
+         FROM api_keys k \
+         JOIN users u ON u.id = k.user_id \
+         LEFT JOIN local_credentials c ON c.user_id = u.id \
+         LEFT JOIN parental_policies p ON p.user_id = u.id \
+         WHERE k.token_hash = ? \
+           AND k.revoked_at IS NULL \
+           AND (k.expires_at = 0 OR k.expires_at > unixepoch()) \
+           AND u.disabled_at IS NULL",
+    )
+    .bind(hash(token))
+    .fetch_optional(pool)
+    .await
+    .map_err(database)?;
+    let row = row.ok_or(StatusCode::UNAUTHORIZED)?;
+    if row.role == Role::User
+        && let Some(encoded) = row.access_schedule_json.as_deref()
+    {
+        let windows: Vec<crate::product::AccessWindow> =
+            serde_json::from_str(encoded).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        if !crate::product::schedule_allows(&windows, row.now) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+    }
+    Ok(ResolvedApiKey {
+        key_id: row.key_id,
+        user: AuthUser {
+            id: row.id,
+            login: row.login,
+            role: row.role,
+            display_name: row.display_name,
+            sso: Some(row.sso != 0),
+        },
+        scopes: row.scope,
+    })
 }

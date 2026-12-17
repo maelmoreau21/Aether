@@ -218,7 +218,7 @@ CREATE TABLE user_group_members (group_id TEXT NOT NULL REFERENCES user_groups(i
 
 CREATE TABLE user_group_libraries (group_id TEXT NOT NULL REFERENCES user_groups(id) ON DELETE CASCADE, library_id TEXT NOT NULL REFERENCES libraries(id) ON DELETE CASCADE, PRIMARY KEY(group_id,library_id)) STRICT;
 
-CREATE TABLE api_keys (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 80), user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER, scope TEXT NOT NULL CHECK(scope='catalog:read')) STRICT;
+CREATE TABLE api_keys (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 80), user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER, scope TEXT NOT NULL CHECK(length(scope) BETWEEN 1 AND 256)) STRICT;
 
 CREATE TABLE api_key_libraries (key_id TEXT NOT NULL REFERENCES api_keys(id) ON DELETE CASCADE, library_id TEXT NOT NULL REFERENCES libraries(id) ON DELETE CASCADE, PRIMARY KEY(key_id,library_id)) STRICT;
 
@@ -1838,3 +1838,29 @@ CREATE TABLE node_health (
  sampled_at BIGINT NOT NULL,
  telemetry_json TEXT NOT NULL
 );
+
+-- Schema v12 (database.rs MIGRATIONS, 0012_music_library): hearts of each account, corrections
+-- made by an administrator (audio files are never written), and artist pictures.
+CREATE TABLE music_favorites (
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ track_id TEXT NOT NULL REFERENCES music_tracks(id) ON DELETE CASCADE,
+ created_at BIGINT NOT NULL,
+ PRIMARY KEY(user_id, track_id)
+);
+CREATE INDEX music_favorites_track ON music_favorites(track_id);
+CREATE TABLE music_track_edits (
+ track_id TEXT PRIMARY KEY NOT NULL REFERENCES music_tracks(id) ON DELETE CASCADE,
+ edits_json TEXT NOT NULL,
+ original_json TEXT NOT NULL,
+ original_cover_path TEXT,
+ updated_at BIGINT NOT NULL
+);
+CREATE INDEX music_track_edits_cover ON music_track_edits(original_cover_path);
+CREATE TABLE music_artist_images (
+ artist TEXT PRIMARY KEY NOT NULL,
+ sha256 TEXT REFERENCES assets(sha256),
+ source TEXT NOT NULL CHECK(source IN ('manual','folder','provider','unasked','missing','hidden')),
+ retry_at BIGINT NOT NULL DEFAULT 0,
+ updated_at BIGINT NOT NULL
+);
+CREATE INDEX music_artist_images_asset ON music_artist_images(sha256);

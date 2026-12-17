@@ -5,14 +5,28 @@
   import type { Library } from './types';
   import { t, fmt } from '../i18n';
   let { users, libraries }: { users: AuthUser[]; libraries: Library[] } = $props();
-  interface Key { id: string; name: string; userId: string; expiresAt: number | null; revokedAt: number | null; libraryIds: string[] }
+  interface Key { id: string; name: string; userId: string; expiresAt: number | null; revokedAt: number | null; scope?: string; scopes?: string[]; libraryIds: string[] }
   let keys = $state<Key[]>([]); let name = $state(''); let userId = $state(''); let libraryIds = $state<string[]>([]);
-  let days = $state(30); let neverExpires = $state(false); let token = $state(''); let busy = $state(false); let error = $state(''); let loaded = $state(false);
+  let scopes = $state<string[]>(['catalog:read']);
+  let days = $state(30); let neverExpires = $state(false); let token = $state(''); let createdScopes = $state<string[]>([]); let busy = $state(false); let error = $state(''); let loaded = $state(false);
+  const scopeOptions = [
+    { id: 'catalog:read', labelKey: 'scope_catalog_read' as const },
+    { id: 'mcp', labelKey: 'scope_mcp' as const },
+    { id: 'api:read', labelKey: 'scope_api_read' as const },
+    { id: 'api:write', labelKey: 'scope_api_write' as const },
+  ];
+  const needsLibraries = $derived(scopes.length === 1 && scopes[0] === 'catalog:read');
   async function load() { try { keys = (await adminRequest<{ keys: Key[] }>('/api/v1/admin/api-keys')).keys; loaded = true; } catch (e) { error = e instanceof Error ? e.message : $t('loading_impossible'); } }
   onMount(() => { void load(); });
   async function create(event: SubmitEvent) {
-    event.preventDefault(); if (busy) return; busy = true; error = ''; token = '';
-    try { const result = await adminRequest<{ token: string }>('/api/v1/admin/api-keys', { method:'POST', body:JSON.stringify({ name, userId, libraryIds, expiresInDays: neverExpires ? null : days, neverExpires }) }); token = result.token; name = ''; libraryIds = []; await load(); }
+    event.preventDefault(); if (busy) return; busy = true; error = ''; token = ''; createdScopes = [];
+    try {
+      const result = await adminRequest<{ token: string; scopes?: string[] }>('/api/v1/admin/api-keys', {
+        method:'POST',
+        body:JSON.stringify({ name, userId, libraryIds, scopes, expiresInDays: neverExpires ? null : days, neverExpires })
+      });
+      token = result.token; createdScopes = result.scopes ?? scopes; name = ''; libraryIds = []; await load();
+    }
     catch (e) { error = e instanceof Error ? e.message : $t('creation_failed'); } finally { busy = false; }
   }
   async function revoke(key: Key) {
@@ -25,20 +39,30 @@
 <section id="api-keys-section" aria-labelledby="api-keys-heading">
   <h2 id="api-keys-heading">{$t('admin_api_keys')}</h2>
   <p>{$t('read_only_catalogue_access_for_your')}</p>
-  <p>{$t('scope')} <code>catalog:read</code> {$t('endpoint')} <code>GET /api/v1/integrations/catalog</code> {$t('authentication')} <code>Authorization: Bearer …</code>{$t('no_access_to_backups_administration_or')}</p>
+  <p>{$t('scope')} <code>catalog:read</code> / <code>mcp</code> / <code>api:read</code> / <code>api:write</code> · {$t('endpoint')} <code>GET /api/v1/integrations/catalog</code>, <code>POST /mcp</code> · {$t('authentication')} <code>Authorization: Bearer …</code></p>
   {#if error}<p role="alert">{error}</p><button onclick={load}>{$t('request_retry')}</button>{/if}
-  {#if token}<aside role="status"><strong>{$t('copy_this_key_now_it_will')}</strong><textarea readonly aria-label={$t('new_api_key')} value={token}></textarea><button onclick={() => token = ''}>{$t('hide_key')}</button></aside>{/if}
+  {#if token}
+    <aside role="status">
+      <strong>{$t('copy_this_key_now_it_will')}</strong>
+      <textarea readonly aria-label={$t('new_api_key')} value={token}></textarea>
+      {#if createdScopes.includes('mcp')}
+        <p>{$t('mcp_endpoint_info')} <code>{typeof window !== 'undefined' ? `${window.location.origin}/mcp` : '/mcp'}</code></p>
+      {/if}
+      <button onclick={() => { token = ''; createdScopes = []; }}>{$t('hide_key')}</button>
+    </aside>
+  {/if}
   {#if !loaded}<p role="status">{$t('loading_keys')}</p>{/if}
-  <div class="keys">{#each keys as key (key.id)}<article><div><h3>{key.name}</h3><p>{users.find(u => u.id === key.userId)?.login ?? $t('account_disabled')} · {$t('library_count', { count: key.libraryIds.length })} · {key.expiresAt === null ? $t('no_expiry') : $t('key_expires_on', { date: $fmt.date(key.expiresAt) })}</p><span>{key.revokedAt ? $t('key_revoked') : key.expiresAt !== null && key.expiresAt * 1000 <= Date.now() ? $t('key_expired') : $t('active_state')}</span></div><button disabled={busy || !!key.revokedAt} onclick={() => revoke(key)}>{$t('revoke')}</button></article>{:else}{#if loaded}<p>{$t('no_api_keys')}</p>{/if}{/each}</div>
+  <div class="keys">{#each keys as key (key.id)}<article><div><h3>{key.name}</h3><p>{users.find(u => u.id === key.userId)?.login ?? $t('account_disabled')} · {(key.scopes?.join(', ') || key.scope || 'catalog:read')} · {$t('library_count', { count: key.libraryIds.length })} · {key.expiresAt === null ? $t('no_expiry') : $t('key_expires_on', { date: $fmt.date(key.expiresAt) })}</p><span>{key.revokedAt ? $t('key_revoked') : key.expiresAt !== null && key.expiresAt * 1000 <= Date.now() ? $t('key_expired') : $t('active_state')}</span></div><button disabled={busy || !!key.revokedAt} onclick={() => revoke(key)}>{$t('revoke')}</button></article>{:else}{#if loaded}<p>{$t('no_api_keys')}</p>{/if}{/each}</div>
   <form onsubmit={create}>
     <h3>{$t('create_a_key')}</h3>
     <label>{$t('name')} <input required maxlength="80" bind:value={name} disabled={busy} /></label>
     <label>{$t('owner')} <select required bind:value={userId} disabled={busy}><option value="">{$t('choose_an_account')}</option>{#each users.filter(user => user.disabledAt == null) as user (user.id)}<option value={user.id}>{user.displayName || user.login}</option>{/each}</select></label>
+    <fieldset disabled={busy}><legend>{$t('api_key_scopes_legend')}</legend>{#each scopeOptions as option (option.id)}<label><input type="checkbox" value={option.id} bind:group={scopes} /> {$t(option.labelKey)}</label>{/each}</fieldset>
     <label><input type="checkbox" bind:checked={neverExpires} disabled={busy} /> {$t('no_expiry_until_revoked')}</label>
     <p>{$t('a_key_without_expiry_can_still')}</p>
     <label>{$t('expiry_in_days')} <input type="number" min="1" max="365" required={!neverExpires} bind:value={days} disabled={busy || neverExpires} /></label>
     <fieldset disabled={busy}><legend>{$t('libraries_rights_checked_by_the_server')}</legend>{#each libraries.filter(l => l.enabled) as library (library.id)}<label><input type="checkbox" value={library.id} bind:group={libraryIds} /> {library.name}</label>{/each}</fieldset>
-    <button type="submit" disabled={busy || !libraryIds.length}>{busy ? 'Création…' : $t('create_the_key')}</button>
+    <button type="submit" disabled={busy || !scopes.length || (needsLibraries && !libraryIds.length)}>{busy ? 'Création…' : $t('create_the_key')}</button>
   </form>
 </section>
 

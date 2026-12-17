@@ -47,6 +47,7 @@ ring = "0.17.14"
 # ML-DSA-65 signatures of extension packages (already built for rustls).
 aws-lc-rs = "1"
 wasmi = "=2.0.6"
+boa_engine = "0.22.0"
 
 [dev-dependencies]
 tempfile = "3"

@@ -86,7 +86,7 @@ CREATE TABLE api_keys (
     revoked_at bigint,
     scope text NOT NULL,
     CONSTRAINT api_keys_name_check CHECK (((length(name) >= 1) AND (length(name) <= 80))),
-    CONSTRAINT api_keys_scope_check CHECK ((scope = 'catalog:read'::text))
+    CONSTRAINT api_keys_scope_check CHECK (((length(scope) >= 1) AND (length(scope) <= 256)))
 );
 
 
@@ -3319,3 +3319,29 @@ CREATE TABLE node_health (
  sampled_at BIGINT NOT NULL,
  telemetry_json TEXT NOT NULL
 );
+
+-- Schema v12 (database.rs MIGRATIONS, 0012_music_library): hearts of each account, corrections
+-- made by an administrator (audio files are never written), and artist pictures.
+CREATE TABLE music_favorites (
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ track_id TEXT NOT NULL REFERENCES music_tracks(id) ON DELETE CASCADE,
+ created_at BIGINT NOT NULL,
+ PRIMARY KEY(user_id, track_id)
+);
+CREATE INDEX music_favorites_track ON music_favorites(track_id);
+CREATE TABLE music_track_edits (
+ track_id TEXT PRIMARY KEY NOT NULL REFERENCES music_tracks(id) ON DELETE CASCADE,
+ edits_json TEXT NOT NULL,
+ original_json TEXT NOT NULL,
+ original_cover_path TEXT,
+ updated_at BIGINT NOT NULL
+);
+CREATE INDEX music_track_edits_cover ON music_track_edits(original_cover_path);
+CREATE TABLE music_artist_images (
+ artist TEXT PRIMARY KEY NOT NULL,
+ sha256 TEXT REFERENCES assets(sha256),
+ source TEXT NOT NULL CHECK(source IN ('manual','folder','provider','unasked','missing','hidden')),
+ retry_at BIGINT NOT NULL DEFAULT 0,
+ updated_at BIGINT NOT NULL
+);
+CREATE INDEX music_artist_images_asset ON music_artist_images(sha256);

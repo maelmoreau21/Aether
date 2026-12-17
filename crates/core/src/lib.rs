@@ -31,6 +31,7 @@ pub mod database;
 pub mod dlna;
 pub mod extensions;
 pub mod groups;
+pub mod mcp;
 pub mod oidc;
 pub mod postgres_backup;
 pub mod reports;
@@ -292,6 +293,7 @@ async fn secure_app_with_jobs_and_web_dist(
             },
             permissions::require_media,
         ));
+    let mcp_api_dispatch: Arc<std::sync::OnceLock<Router>> = Arc::new(std::sync::OnceLock::new());
     let protected = local_security_with_store(
         public_routes(mode, web_dist)
             .merge(media)
@@ -329,6 +331,7 @@ async fn secure_app_with_jobs_and_web_dist(
             .merge(system_memory::router(auth.clone()))
             .merge(groups::router(auth.clone()))
             .merge(api_keys::router(auth.clone()))
+            .merge(mcp::router(auth.clone(), mcp_api_dispatch.clone()))
             .merge(automation_http::router(auth.clone()))
             .merge(server_log::router(auth.clone()))
             .merge(timeline_markers::router(auth.clone()))
@@ -340,6 +343,7 @@ async fn secure_app_with_jobs_and_web_dist(
         Some(store_for_csp),
         allowed_origins,
     );
+    let _ = mcp_api_dispatch.set(protected.clone());
     Ok(health_routes(mode, Some(readiness))
         .merge(protected)
         .layer(middleware::from_fn(server_log::trace_requests)))
@@ -999,7 +1003,77 @@ pub fn local_security_with_store(
         AltSvcPolicy::Always(val) => Some(val.clone()),
         _ => None,
     };
+    let store_for_scopes = store.clone();
     let router = router
+        .layer(middleware::from_fn(move |req: Request, next: Next| {
+            let store = store_for_scopes.clone();
+            async move {
+                let bearer = req
+                    .headers()
+                    .get(header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.strip_prefix("Bearer "))
+                    .filter(|t| api_keys::is_api_key_token(t))
+                    .map(str::to_owned);
+                if let (Some(token), Some(store)) = (bearer, store) {
+                    let path = req.uri().path().to_owned();
+                    let method = req.method().clone();
+                    let resolved = match api_keys::resolve_bearer(&store.pool, &token).await {
+                        Ok(r) => r,
+                        Err(code) => return code.into_response(),
+                    };
+                    let allowed = if path == "/mcp" || path == "/api/v1/mcp" {
+                        if api_keys::has_scope(&resolved.scopes, api_keys::SCOPE_MCP) {
+                            Ok(())
+                        } else {
+                            Err(StatusCode::FORBIDDEN)
+                        }
+                    } else if path == "/api/v1/integrations/catalog" {
+                        if api_keys::has_scope(&resolved.scopes, api_keys::SCOPE_CATALOG_READ) {
+                            Ok(())
+                        } else {
+                            Err(StatusCode::UNAUTHORIZED)
+                        }
+                    } else if path == "/api/v1/admin/api-keys"
+                        || path.starts_with("/api/v1/admin/api-keys/")
+                    {
+                        if method == axum::http::Method::GET
+                            || method == axum::http::Method::HEAD
+                        {
+                            if api_keys::has_scope(&resolved.scopes, api_keys::SCOPE_API_READ) {
+                                Ok(())
+                            } else {
+                                Err(StatusCode::UNAUTHORIZED)
+                            }
+                        } else {
+                            Err(StatusCode::FORBIDDEN)
+                        }
+                    } else if path.starts_with("/api/v1/") {
+                        let is_read = method == axum::http::Method::GET
+                            || method == axum::http::Method::HEAD;
+                        if is_read {
+                            if api_keys::has_scope(&resolved.scopes, api_keys::SCOPE_API_READ) {
+                                Ok(())
+                            } else {
+                                Err(StatusCode::UNAUTHORIZED)
+                            }
+                        } else if api_keys::has_scope(&resolved.scopes, api_keys::SCOPE_API_WRITE) {
+                            Ok(())
+                        } else if api_keys::has_scope(&resolved.scopes, api_keys::SCOPE_API_READ) {
+                            Err(StatusCode::FORBIDDEN)
+                        } else {
+                            Err(StatusCode::UNAUTHORIZED)
+                        }
+                    } else {
+                        Err(StatusCode::UNAUTHORIZED)
+                    };
+                    if let Err(code) = allowed {
+                        return code.into_response();
+                    }
+                }
+                next.run(req).await
+            }
+        }))
         .layer(middleware::from_fn(move |req: Request, next: Next| {
             let host = host.clone();
             let internal_host = internal_host.clone();

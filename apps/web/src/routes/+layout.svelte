@@ -45,6 +45,8 @@
   const isDownloads = $derived(page.url.pathname.replace(/\/$/, '').endsWith('/downloads'));
   const isConnect = $derived(page.url.pathname.replace(/\/$/, '').endsWith('/connect'));
   const isAccounts = $derived(page.url.pathname.replace(/\/$/, '').endsWith('/accounts'));
+  // The administration is a workspace of its own: the music player stays with the library.
+  const isAdministration = $derived(/\/admin(\/|$)/.test(page.url.pathname));
   $effect(() => {
     const loginPage = isLogin;
     const setupPage = isSetup;
@@ -114,7 +116,7 @@
 {#if verified}
   {#if $preferenceSyncError}<p class="preference-error" role="alert">{$preferenceSyncError}</p>{/if}
   {@render children()}
-  {#if !isLogin && !isSetup && !isDownloads}<MusicPlayer /><RemotePanel />{/if}
+  {#if !isLogin && !isSetup && !isDownloads}<MusicPlayer suspended={isAdministration} /><RemotePanel />{/if}
 {:else if error}
   <main class="session-status"><p role="alert">{error}</p><button onclick={() => window.location.reload()}>{$t('request_retry')}</button></main>
 {:else}

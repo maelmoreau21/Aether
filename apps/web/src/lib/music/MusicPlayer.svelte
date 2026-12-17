@@ -1,50 +1,69 @@
 <script lang="ts">
   import {onMount} from 'svelte';
   import {get} from 'svelte/store';
-  import {musicQueue,nextMusic,removeMusic,moveMusic,shuffleMusic,clearMusic} from './queue';
+  import {musicQueue,nextMusic,toggleShuffle,clearMusic} from './queue';
   import {parseLyrics,type LyricLine} from './lyrics';
+  import {clock} from './links';
   import {onSessionGenerationChange} from '../auth/session';
   import {PlaybackCollector} from '../statistics/collector';
   import {imagePreviewUrl} from '../catalog/image-url';
   import Icon from '../ui/Icon.svelte';
   import MusicArtwork from './MusicArtwork.svelte';
-  import ReportButton from '../applications/ReportButton.svelte';
+  import MusicLinks from './MusicLinks.svelte';
+  import MusicQueue from './MusicQueue.svelte';
+  import MusicRange from './MusicRange.svelte';
+  import NowPlaying,{type Pane} from './NowPlaying.svelte';
   import { t } from '../i18n';
+
+  /** Global music player. `suspended` pages (administration) have no player: the music pauses and the queue is kept. */
+  let {suspended=false}:{suspended?:boolean}=$props();
+
   const VOLUME_KEY='aether.music.volume';
+  const PANE_KEY='aether.music.pane';
   function loadVolume(){if(typeof localStorage==='undefined')return 1;const stored=localStorage.getItem(VOLUME_KEY);if(stored===null||stored==='')return 1;const raw=Number(stored);return Number.isFinite(raw)&&raw>=0&&raw<=1?raw:1;}
-  function setVolume(next:number){volume=Math.max(0,Math.min(1,next));if(audio)audio.volume=volume;if(typeof localStorage!=='undefined'){try{localStorage.setItem(VOLUME_KEY,String(volume));}catch{/* Ignore storage errors. */}}}
+  function setVolume(next:number){volume=Math.max(0,Math.min(1,next));if(audio)audio.volume=volume;if(volume>0)audible=volume;if(typeof localStorage!=='undefined'){try{localStorage.setItem(VOLUME_KEY,String(volume));}catch{/* Ignore storage errors. */}}}
   function cycleRepeat(){musicQueue.update(q=>({...q,repeat:q.repeat==='off'?'all':q.repeat==='all'?'one':'off'}));}
-  let audio:HTMLAudioElement;let position=$state(0);let duration=$state(0);let paused=$state(true);let error=$state('');let panel=$state<'queue'|'lyrics'|null>(null);let lyrics=$state<LyricLine[]>([]);let lyricsLoading=$state(false);let volume=$state(loadVolume());
+  let audio:HTMLAudioElement;let position=$state(0);let duration=$state(0);let paused=$state(true);let error=$state('');let lyrics=$state<LyricLine[]>([]);let lyricsLoading=$state(false);let volume=$state(loadVolume());
+  let audible=1;
+  /** Position under the finger while the timeline is dragged; the sound only jumps on release. */
+  let scrub=$state<number|null>(null);
+  let queueOpen=$state(false);
+  let fullScreen=$state(false);
+  let pane=$state<Pane>('cover');
   const current=$derived($musicQueue.tracks[$musicQueue.index]);
+  const visible=$derived(Boolean(current)&&!suspended);
+  const shownPosition=$derived(scrub??position);
   let collector:PlaybackCollector|undefined;
   function beginStatistics(track=current){
     collector?.stop();
     collector=track?new PlaybackCollector(audio,{mediaId:track.id,music:true,info:()=>({method:'direct',audio:{id:track.id,language:'und',codec:track.codec}})}):undefined;
   }
   function musicSeek(value:number){const from=audio.currentTime;audio.currentTime=value;collector?.seek(value,from);position=audio.currentTime;}
+  function lyricsSeek(value:number){musicSeek(value);musicQueue.update(q=>({...q,playing:true}));}
   function musicEnded(){
     collector?.stop(true);collector=undefined;
     if($musicQueue.repeat==='one'||($musicQueue.repeat==='all'&&$musicQueue.tracks.length===1)){audio.currentTime=0;beginStatistics();void audio.play().catch(()=>{error=$t('unable_to_resume_the_title');musicQueue.update(q=>({...q,playing:false}));});}
     else nextMusic(true);
   }
   function skipMusic(){collector?.stop(false,'next');collector=undefined;nextMusic();}
-  let panelDialog=$state<HTMLDialogElement>();
+  function openFullScreen(next?:Pane){
+    if(next)pane=next;
+    else{const stored=localStorage.getItem(PANE_KEY);pane=stored==='lyrics'||stored==='queue'?stored:'cover';}
+    queueOpen=false;fullScreen=true;
+  }
+  function closeFullScreen(){fullScreen=false;try{localStorage.setItem(PANE_KEY,pane);}catch{/* Ignore storage errors. */}}
   let playerElement=$state<HTMLElement>();
-  $effect(()=>{if(!current){panel=null;return;}if(panel)panelDialog?.showModal();else panelDialog?.close();});
+  $effect(()=>{if(!visible){queueOpen=false;fullScreen=false;}document.body.classList.toggle('music-playing',visible);return()=>document.body.classList.remove('music-playing');});
+  $effect(()=>{if(suspended)musicQueue.update(q=>q.playing?{...q,playing:false}:q);});
   $effect(()=>{const node=playerElement;if(!node)return;const observer=new ResizeObserver(()=>document.documentElement.style.setProperty('--music-player-height',`${node.getBoundingClientRect().height}px`));observer.observe(node);return()=>{observer.disconnect();document.documentElement.style.removeProperty('--music-player-height');};});
-  const activeLine=$derived(lyrics.findLastIndex((line,i)=>line.time!==null&&line.time<=position&&(lyrics[i+1]?.time??Infinity)>position));
-  let lyricsBox=$state<HTMLDivElement>();
-  $effect(()=>{const line=activeLine;if(panel==='lyrics'&&line>=0)lyricsBox?.querySelector(`[data-line="${line}"]`)?.scrollIntoView({block:'nearest',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});});
-  function time(value:number){return Number.isFinite(value)?`${Math.floor(value/60)}:${String(Math.floor(value%60)).padStart(2,'0')}`:'0:00';}
   function toggle(){musicQueue.update(q=>({...q,playing:!q.playing}));}
-  function previous(){if(audio.currentTime>3){musicSeek(0);return;}collector?.stop(false,'previous');collector=undefined;musicQueue.update(q=>({...q,index:Math.max(0,q.index-1),playing:true}));}
+  function previous(){if(audio.currentTime>3||$musicQueue.index===0){musicSeek(0);return;}collector?.stop(false,'previous');collector=undefined;musicQueue.update(q=>({...q,index:Math.max(0,q.index-1),playing:true}));}
   onMount(()=>{
     let loaded='';let epoch=0;let pending:AbortController|undefined;let starting=false;let priorTracks:unknown;let priorIndex=-1;
     const preloadAudio = typeof Audio !== 'undefined' ? new Audio() : undefined;
     if (preloadAudio) { preloadAudio.preload = 'auto'; preloadAudio.muted = true; }
     const unsubscribe=musicQueue.subscribe(q=>{
       const track=q.tracks[q.index];
-      document.body.classList.toggle('music-playing',!!track);
       if(!track){collector?.stop();collector=undefined;epoch++;loaded='';pending?.abort();audio.pause();audio.removeAttribute('src');audio.load();if(preloadAudio){preloadAudio.removeAttribute('src');preloadAudio.load();}lyrics=[];return;}
       const changed=track.id!==loaded||(q.tracks===priorTracks&&q.index!==priorIndex);
       priorTracks=q.tracks;priorIndex=q.index;
@@ -69,127 +88,123 @@
     const videoPlay=(event:Event)=>{if(event.target instanceof HTMLVideoElement)musicQueue.update(q=>({...q,playing:false}));};
     document.addEventListener('play',videoPlay,true);
     if('mediaSession' in navigator){for(const [action,handler] of Object.entries({play:()=>musicQueue.update(q=>({...q,playing:true})),pause:()=>musicQueue.update(q=>({...q,playing:false})),nexttrack:skipMusic,previoustrack:previous,seekto:(details:MediaSessionActionDetails)=>{if(details.seekTime!==undefined)musicSeek(details.seekTime);}})){try{navigator.mediaSession.setActionHandler(action as MediaSessionAction,handler);}catch{/* Optional platform controls. */}}}
-    return()=>{collector?.stop();unsubscribe();logout();pending?.abort();epoch++;audio.pause();audio.removeAttribute('src');audio.load();if(preloadAudio){preloadAudio.removeAttribute('src');preloadAudio.load();}document.body.classList.remove('music-playing');document.removeEventListener('play',videoPlay,true);if('mediaSession' in navigator){navigator.mediaSession.metadata=null;for(const action of ['play','pause','nexttrack','previoustrack','seekto'] as MediaSessionAction[])navigator.mediaSession.setActionHandler(action,null);}};
+    return()=>{collector?.stop();unsubscribe();logout();pending?.abort();epoch++;audio.pause();audio.removeAttribute('src');audio.load();if(preloadAudio){preloadAudio.removeAttribute('src');preloadAudio.load();}document.removeEventListener('play',videoPlay,true);if('mediaSession' in navigator){navigator.mediaSession.metadata=null;for(const action of ['play','pause','nexttrack','previoustrack','seekto'] as MediaSessionAction[])navigator.mediaSession.setActionHandler(action,null);}};
   });
 </script>
+<svelte:window onkeydown={event=>{if(event.key==='Escape'&&queueOpen&&!event.defaultPrevented)queueOpen=false;}} />
 <audio bind:this={audio} ontimeupdate={()=>position=audio.currentTime} ondurationchange={()=>duration=Number.isFinite(audio.duration)?audio.duration:0} onplay={()=>{if(!$musicQueue.playing){audio.pause();return;}paused=false;document.querySelectorAll('video').forEach(video=>video.pause());}} onpause={()=>paused=true} onended={musicEnded} onerror={()=>{if(current){error=$t('playback_unavailable_undecodable_format');musicQueue.update(q=>({...q,playing:false}));}}}></audio>
-{#snippet controls()}
-  <div class="buttons"><button onclick={previous} aria-label={$t('previous_track')}><Icon name="chapter-prev" size={20} /></button><button class="play" onclick={toggle} aria-label={paused?$t('play_the_music'):$t('pause_the_music')}><Icon name={paused?'play':'pause'} size={20} /></button><button onclick={skipMusic} aria-label={$t('next_track')}><Icon name="chapter-next" size={20} /></button></div>
-  <label class="timeline"><span>{time(position)}</span><input aria-label={$t('position_in_the_track')} aria-valuetext={`${time(position)} sur ${time(duration)}`} type="range" min="0" max={duration||1} step="0.1" value={position} oninput={event=>musicSeek(Number(event.currentTarget.value))} /><span>{time(duration)}</span></label>
+{#snippet transport()}
+  <div class="transport">
+    <button type="button" class="mode" aria-pressed={Boolean($musicQueue.order)} onclick={toggleShuffle} aria-label={$t('shuffle_the_queue')} title={$t('shuffle_the_queue')}><Icon name="shuffle" size={18} /></button>
+    <button type="button" class="solid" onclick={previous} aria-label={$t('previous_track')}><Icon name="chapter-prev" size={24} /></button>
+    <button type="button" class="solid play" onclick={toggle} aria-label={paused?$t('play_the_music'):$t('pause_the_music')}><Icon name={paused?'play':'pause'} size={26} /></button>
+    <button type="button" class="solid" onclick={skipMusic} aria-label={$t('next_track')}><Icon name="chapter-next" size={24} /></button>
+    <button type="button" class="mode" aria-pressed={$musicQueue.repeat!=='off'} onclick={cycleRepeat} aria-label={$t('music_repeat')} title={$musicQueue.repeat==='one'?$t('repeat_one'):$musicQueue.repeat==='all'?$t('repeat_all'):$t('music_repeat')}><Icon name="repeat" size={18} />{#if $musicQueue.repeat==='one'}<span class="once">1</span>{/if}</button>
+  </div>
 {/snippet}
-{#if current}
+{#snippet timeline()}
+  <div class="timeline"><span>{clock(shownPosition)}</span><MusicRange value={shownPosition} max={duration||1} step={0.1} label={$t('position_in_the_track')} valuetext={`${clock(shownPosition)} / ${clock(duration)}`} oninput={value=>scrub=value} onchange={value=>{musicSeek(value);scrub=null;}} /><span>{clock(duration)}</span></div>
+{/snippet}
+{#snippet volumeControl()}
+  <div class="volume"><button type="button" onclick={()=>setVolume(volume>0?0:audible)} aria-pressed={volume===0} aria-label={$t('mute_the_music')}><Icon name={volume===0?'muted':'volume'} size={18} /></button><MusicRange value={volume} max={1} step={0.01} label={$t('music_volume')} oninput={setVolume} /></div>
+{/snippet}
+{#if visible&&current}
   <section class="music-player" aria-label={$t('music_player')} bind:this={playerElement}>
-    <div class="bar"><button class="now" aria-label={$t('up_next', { count: $musicQueue.tracks.length })} aria-haspopup="dialog" onclick={()=>panel='queue'}><span class="art"><MusicArtwork src={current.coverUrl} label={current.album||current.title} /></span><span class="now-copy"><strong>{current.title}</strong><small>{$t('up_next_label')} · {current.artist||$t('unknown_artist')}</small></span></button>
-      <div class="transport">{@render controls()}</div>
-      <div class="extras"><ReportButton variant="bar" trackId={current.id} title={current.title} positionSeconds={position} context={{ engine: 'direct' }} /><button onclick={shuffleMusic} aria-label={$t('shuffle_the_queue')} title={$t('shuffle_the_queue')}><Icon name="shuffle" size={18} /></button><button class="repeat-btn" class:active={$musicQueue.repeat!=='off'} onclick={cycleRepeat} aria-label={$t('music_repeat')} title={$musicQueue.repeat==='one'?$t('this_track'):$t('music_repeat')}><Icon name="repeat" size={18} />{#if $musicQueue.repeat==='one'}<span class="repeat-one">1</span>{/if}</button><button aria-haspopup="dialog" onclick={()=>panel='lyrics'}>{$t('lyrics')}</button><label class="volume"><Icon name="volume" size={18} /><input aria-label={$t('music_volume')} type="range" min="0" max="1" step="0.01" value={volume} oninput={event=>setVolume(Number(event.currentTarget.value))} /></label><button onclick={clearMusic} aria-label={$t('stop_and_clear_the_queue')}><Icon name="close" size={20} /></button></div>
+    <div class="progress" style:--done={`${duration?Math.min(100,position/duration*100):0}%`} aria-hidden="true"></div>
+    <div class="bar">
+      <div class="now">
+        <button type="button" class="art" onclick={()=>openFullScreen()} aria-haspopup="dialog" aria-label={$t('open_the_player')} title={$t('open_the_player')}><MusicArtwork src={current.coverUrl} label={current.album||current.title} /><span class="expand"><Icon name="chevron-up" size={22} /></span></button>
+        <div class="copy"><strong>{current.title}</strong><small><MusicLinks track={current} /></small></div>
+      </div>
+      <div class="centre">{@render transport()}{@render timeline()}</div>
+      <div class="extras">
+        {@render volumeControl()}
+        <button type="button" aria-haspopup="dialog" onclick={()=>openFullScreen('lyrics')} aria-label={$t('lyrics')} title={$t('lyrics')}><Icon name="lyrics" size={20} /></button>
+        <button type="button" aria-haspopup="dialog" aria-expanded={queueOpen} onclick={()=>queueOpen=!queueOpen} aria-label={$t('queue_title')} title={$t('queue_title')}><Icon name="playlist" size={20} /></button>
+        <button type="button" onclick={clearMusic} aria-label={$t('stop_and_clear_the_queue')} title={$t('stop_and_clear_the_queue')}><Icon name="close" size={18} /></button>
+      </div>
+      <div class="compact"><button type="button" class="solid" onclick={toggle} aria-label={paused?$t('play_the_music'):$t('pause_the_music')}><Icon name={paused?'play':'pause'} size={24} /></button><button type="button" class="solid" onclick={skipMusic} aria-label={$t('next_track')}><Icon name="chapter-next" size={24} /></button></div>
     </div>
     {#if error}<p class="playback-error" role="alert">{error}</p>{/if}
-    <dialog class="music-dialog" bind:this={panelDialog} aria-labelledby="music-panel-title" oncancel={()=>panel=null} onclose={()=>panel=null}>
-      <header class="panel-heading"><div><h2 id="music-panel-title">{$t('now_playing')}</h2><p>{current.title}</p></div><button onclick={()=>panel=null} aria-label={$t('close_the_music_panel')}><Icon name="close" size={20} /></button></header>
-      <div class="panel-tabs" role="group" aria-label={$t('music_panel')}><button aria-pressed={panel==='queue'} onclick={()=>panel='queue'}>{$t('up_next', { count: $musicQueue.tracks.length })}</button><button aria-pressed={panel==='lyrics'} onclick={()=>panel='lyrics'}>{$t('lyrics')}</button></div>
-      <div class="panel-body">
-        {#if panel==='queue'}<ol>{#each $musicQueue.tracks as track,i (`${i}-${track.id}`)}<li class:current={i===$musicQueue.index}><button class="queue-title" aria-current={i===$musicQueue.index?'true':undefined} onclick={()=>musicQueue.update(q=>({...q,index:i,playing:true}))}><strong>{track.title}</strong><small>{track.artist}</small></button><button class="queue-move" disabled={i===0} onclick={()=>moveMusic(i,i-1)} aria-label={$t('move_up_in_queue', { title: track.title })}><Icon name="chevron-up" size={16} /></button><button class="queue-move" disabled={i===$musicQueue.tracks.length-1} onclick={()=>moveMusic(i,i+1)} aria-label={$t('move_down_in_queue', { title: track.title })}><Icon name="chevron-down" size={16} /></button><button onclick={()=>removeMusic(i)} aria-label={$t('remove_from_the_queue', { title: track.title })}><Icon name="close" size={18} /></button></li>{/each}</ol>
-        {:else if lyricsLoading}<p role="status">{$t('loading_lyrics')}</p>{:else if lyrics.length}<div class="lyrics" bind:this={lyricsBox}>{#each lyrics as line,i (i)}<p data-line={i} class:active={i===activeLine}>{#if line.time!==null}<button onclick={()=>audio.currentTime=line.time!}>{line.text||'♪'}</button>{:else}{line.text}{/if}</p>{/each}</div>{:else}<p>{$t('no_lyrics_available_add_a_lrc')}</p>{/if}
-        <details class="playback-settings"><summary>{$t('playback_options')}</summary><div><button onclick={shuffleMusic}>{$t('shuffle_the_queue')}</button><label>{$t('music_repeat')}<select aria-label={$t('music_repeat')} value={$musicQueue.repeat} onchange={event=>musicQueue.update(q=>({...q,repeat:event.currentTarget.value as 'off'|'all'|'one'}))}><option value="off">{$t('disabled_state')}</option><option value="all">{$t('whole_queue')}</option><option value="one">{$t('this_track')}</option></select></label><label>{$t('volume')}<input aria-label={$t('panel_music_volume')} type="range" min="0" max="1" step="0.01" value={volume} oninput={event=>setVolume(Number(event.currentTarget.value))} /></label><button onclick={()=>{panel=null;clearMusic();}}>{$t('stop_and_clear_the_queue')}</button></div></details>
-      </div>
-      <div class="panel-transport">{@render controls()}{#if error}<p class="playback-error" role="alert">{error}</p>{/if}</div>
-    </dialog>
   </section>
+  {#if queueOpen}
+    <div class="queue-panel" role="dialog" tabindex="-1" aria-label={$t('queue_title')}>
+      <header><h2>{$t('queue_title')}</h2><button type="button" onclick={()=>queueOpen=false} aria-label={$t('close')}><Icon name="close" size={18} /></button></header>
+      <div><MusicQueue /></div>
+    </div>
+  {/if}
+  {#if fullScreen}
+    <NowPlaying track={current} bind:pane {lyrics} {lyricsLoading} position={()=>audio.currentTime} {error} onseek={lyricsSeek} onclose={closeFullScreen} {timeline} {transport} volume={volumeControl} />
+  {/if}
 {/if}
 <style>
-  :global(body.music-playing) { padding-bottom: calc(var(--music-player-height, 110px) + 24px); }
-  :global(body:has(.music-dialog[open])) { overflow: hidden; }
-  /* Lecteur persistant : une barre translucide, une seule instance dans le layout */
-  .music-player { position: fixed; bottom: 0; padding-bottom: env(safe-area-inset-bottom, 0px); left: 0; right: 0; z-index: 120; background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border-top: 1px solid var(--line); color: var(--tx); }
-  .bar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 1.4fr) minmax(0, 1fr); gap: 24px; max-width: var(--maxw); margin: 0 auto; padding: 10px var(--gutter); align-items: center; }
-  button, select { font: inherit; color: inherit; min-height: 44px; border: 0; background: transparent; border-radius: 14px; padding: 0 12px; cursor: pointer; font-weight: 700; transition: background-color var(--t-fast) ease; }
+  :global(body.music-playing) { padding-bottom: calc(var(--music-player-height, 88px) + 24px); }
+  .music-player { position: fixed; inset: auto 0 0; z-index: 120; padding-bottom: env(safe-area-inset-bottom, 0px); background: color-mix(in srgb, var(--bg-2) 94%, transparent); backdrop-filter: blur(24px); border-top: 1px solid var(--line); color: var(--tx); }
+  .bar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 1.3fr) minmax(0, 1fr); align-items: center; gap: 28px; max-width: var(--maxw); margin: 0 auto; padding: 10px var(--gutter); }
+  button { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 42px; height: 42px; min-height: 42px; padding: 0; border: 0; border-radius: 12px; background: none; color: inherit; cursor: pointer; transition: background-color var(--t-fast) ease, color var(--t-fast) ease, transform var(--t-fast) var(--ease); }
   button:hover { background: var(--pn-2); }
-  button { display: inline-flex; align-items: center; justify-content: center; }
-  .now { display: flex; gap: 12px; min-width: 0; padding: 0; text-align: left; justify-content: start; }
-  .now:hover { background: none; }
-  .now-copy { min-width: 0; }
-  .now strong, .now small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .now strong { font-size: 14px; font-weight: 800; }
-  small { color: var(--mu); margin-top: 2px; font-size: 12px; font-weight: 500; }
-  .art { display: block; width: 52px; height: 52px; flex: none; border-radius: 12px; overflow: hidden; }
-  .buttons, .extras, .timeline { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; }
-  .buttons button { width: 44px; padding: 0; }
-  .buttons .play, .buttons .play:hover { width: 48px; height: 48px; background: var(--btn); color: var(--btn-tx); border-radius: 16px; }
-  .timeline { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--mu); margin-top: 4px; }
-  .timeline input { flex: 1; min-width: 0; width: 100%; height: 24px; margin: 0; }
-  input { accent-color: var(--ac); }
-  .extras { justify-content: end; font-size: 13px; }
-  .extras > button:last-child { width: 44px; padding: 0; }
-  .volume { display: flex; gap: 8px; align-items: center; color: var(--mu); }
-  .volume input { width: 80px; }
+  button:active { transform: scale(0.94); }
+
+  .now { display: flex; align-items: center; gap: 14px; min-width: 0; }
+  .art { position: relative; width: 58px; height: 58px; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 14px var(--shadow-c); }
+  .expand { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(6 8 14 / 0.55); color: #fff; opacity: 0; transition: opacity var(--t-fast) ease; }
+  .art:is(:hover, :focus-visible) .expand { opacity: 1; }
+  .copy { min-width: 0; }
+  .copy > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.45; }
+  strong { font-size: 15px; font-weight: 700; }
+  small { font-size: 13px; font-weight: 500; color: var(--mu); }
+
+  .transport { display: flex; align-items: center; justify-content: center; gap: 10px; }
+  .solid :global(svg) { fill: currentColor; }
+  .play { width: 46px; height: 46px; }
+  .solid.play :global(path), .compact :global(path) { stroke-width: 2.6; }
+  .mode { position: relative; width: 38px; height: 38px; min-height: 38px; color: var(--mu); }
+  .mode[aria-pressed='true'] { color: var(--ac); background: var(--ac-soft); }
+  .once { position: absolute; top: 4px; right: 4px; font-size: 10px; font-weight: 800; line-height: 1; }
+  .timeline { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--mu); }
+  .timeline span { min-width: 34px; }
+  .timeline span:first-child { text-align: right; }
+
+  .extras { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; color: var(--mu); }
+  .extras button:hover, .extras [aria-expanded='true'] { color: var(--tx); }
+  .extras [aria-expanded='true'] { background: var(--pn-2); }
+  .volume { display: flex; flex: 1; align-items: center; gap: 4px; min-width: 0; max-width: 170px; margin-right: 8px; color: var(--mu); }
+  .compact, .progress { display: none; }
   .playback-error { margin: 0; padding: 10px var(--gutter); background: var(--err-soft); color: var(--err); font-size: 13px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
-  .music-dialog { width: min(720px, calc(100vw - 48px)); height: min(740px, calc(100dvh - 48px)); max-height: calc(100dvh - 48px); max-width: none; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-xl); background: var(--bg-3); color: var(--tx); box-shadow: var(--shadow); }
-  .music-dialog[open] { display: flex; flex-direction: column; }
-  .music-dialog::backdrop { background: rgb(6 8 14 / 0.55); backdrop-filter: blur(4px); }
-  /* Halo : sur ordinateur, file d'attente et paroles dans un panneau latéral au-dessus du lecteur */
-  @media (min-width: 901px) {
-    .music-dialog { position: fixed; inset: 16px 16px calc(var(--music-player-height, 110px) + 16px) auto; width: 420px; height: auto; max-height: none; margin: 0; }
-    .music-dialog::backdrop { background: rgb(6 8 14 / 0.25); backdrop-filter: none; }
-  }
-  .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 24px; flex: none; }
-  .panel-heading > div { min-width: 0; }
-  .panel-heading > button { width: 44px; flex: none; padding: 0; background: var(--pn); }
-  h2 { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; margin: 0; }
-  .panel-heading p { margin: 4px 0 0; color: var(--mu); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .panel-tabs { display: inline-flex; gap: 4px; margin: 0 24px 8px; padding: 4px; border-radius: var(--r-pill); background: var(--pn); flex: none; align-self: flex-start; }
-  .panel-tabs button { min-height: 36px; padding: 0 16px; border-radius: var(--r-pill); color: var(--mu); font-size: 14px; }
-  .panel-tabs button:hover { background: none; color: var(--tx); }
-  .panel-tabs [aria-pressed=true], .panel-tabs [aria-pressed=true]:hover { background: var(--tx); color: var(--bg); }
-  .panel-body { overflow: auto; overscroll-behavior: contain; min-height: 0; padding: 8px 24px 24px; flex: 1; }
-  .panel-body > p { font-size: 14px; line-height: 1.7; color: var(--mu); }
-  ol { padding: 0; margin: 0; list-style: none; }
-  li { display: flex; align-items: center; gap: 8px; padding: 2px 0; min-width: 0; }
-  li > button:last-child, .queue-move { flex: none; width: 44px; padding: 0; color: var(--mu); }
-  .queue-move:disabled { opacity: 0.3; cursor: default; }
-  .repeat-btn { position: relative; color: var(--mu); }
-  .repeat-btn.active { color: var(--ac); }
-  .repeat-one { position: absolute; font-size: 9px; font-weight: 800; bottom: 8px; right: 6px; line-height: 1; }
-  .queue-title { display: block; flex: 1; min-width: 0; text-align: left; padding: 8px 12px; }
-  .queue-title strong, .queue-title small { display: block; overflow-wrap: anywhere; font-size: 14px; line-height: 1.4; }
-  .queue-title small { font-size: 12px; }
-  .current .queue-title { background: var(--ac-soft); }
-  .current .queue-title strong { color: var(--ac); }
-  .lyrics { font-size: clamp(20px, 3vw, 26px); font-weight: 700; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .lyrics p { margin: 0; color: var(--mu-2); transition: color var(--t-med) ease; }
-  .lyrics p.active { color: var(--tx); }
-  .lyrics button { font: inherit; line-height: inherit; text-align: left; justify-content: start; width: 100%; padding: 6px 0; }
-  .lyrics button:hover { background: none; color: var(--tx); }
-  .playback-settings { margin-top: 24px; border-top: 1px solid var(--line); }
-  summary { min-height: 48px; padding-block: 14px; font-size: 14px; font-weight: 700; cursor: pointer; }
-  .playback-settings > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 12px 0; }
-  .playback-settings > div > button { background: var(--pn); }
-  .playback-settings label { display: grid; gap: 8px; font-size: 14px; font-weight: 700; }
-  select { min-width: 0; width: 100%; font-size: 15px; background-color: var(--pn); }
-  .playback-settings input { width: 100%; min-width: 0; min-height: 44px; }
-  .panel-transport { padding: 12px 24px; border-top: 1px solid var(--line); flex: none; }
-  .panel-transport .playback-error { margin-top: 12px; }
+
+  .queue-panel { position: fixed; right: 16px; bottom: calc(var(--music-player-height, 88px) + 12px); z-index: 121; display: flex; flex-direction: column; width: 400px; max-height: min(640px, calc(100dvh - var(--music-player-height, 88px) - 100px)); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-3); color: var(--tx); box-shadow: var(--shadow); animation: up var(--t-med) var(--ease); }
+  @keyframes up { from { opacity: 0; transform: translateY(12px); } }
+  .queue-panel header { display: flex; align-items: center; justify-content: space-between; padding: 14px 12px 8px 20px; }
+  .queue-panel h2 { margin: 0; font-size: 18px; font-weight: 800; letter-spacing: -0.02em; }
+  .queue-panel > div { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 12px 16px; }
+
+  /* The same controls, larger, in the full-screen player. */
+  :global(.now-playing) .transport { justify-content: space-between; gap: 0; max-width: 420px; width: 100%; margin: 0 auto; }
+  :global(.now-playing) .transport :is(.solid, .mode) { width: 52px; height: 52px; min-height: 52px; border-radius: 18px; }
+  :global(.now-playing) .transport .play { width: 68px; height: 68px; }
+  :global(.now-playing) .transport .solid :global(svg) { width: 32px; height: 32px; }
+  :global(.now-playing) .transport .play :global(svg) { width: 42px; height: 42px; }
+  :global(.now-playing) .mode[aria-pressed='true'] { color: #14161d; background: rgb(255 255 255 / 0.9); }
+  :global(.now-playing) .timeline span:first-child { text-align: left; }
+  :global(.now-playing) .timeline span:last-child { text-align: right; }
+  :global(.now-playing) .volume { margin-left: -12px; max-width: none; }
+
+  @media (max-width: 360px) { :global(.now-playing) .transport :is(.solid, .mode) { width: 46px; } :global(.now-playing) .transport .play { width: 60px; } }
+
+  @media (max-width: 1180px) { .bar > .extras > .volume { display: none; } .bar { grid-template-columns: minmax(0, 1fr) minmax(300px, 1.2fr) auto; } }
   @media (max-width: 900px) {
-    .bar { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 8px 16px; }
-    .transport { display: contents; }
-    .transport .buttons { grid-column: 2; grid-row: 1; gap: 0; }
-    .transport .timeline { grid-column: 1 / -1; grid-row: 2; margin: 0; }
-    .timeline input { height: 32px; }
-    .extras { display: none; }
-    .art { width: 44px; height: 44px; }
-    .now { gap: 10px; }
-  }
-  @media (max-width: 600px) {
-    .music-dialog { width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; }
-    .panel-heading { padding: 16px; }
-    .panel-tabs { margin-inline: 16px; }
-    .panel-body { padding-inline: 16px; }
-    .panel-transport { padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); }
-    .playback-settings > div { grid-template-columns: minmax(0, 1fr); }
-  }
-  @media (max-height: 520px) {
-    .panel-heading { padding: 8px 16px; }
-    .panel-heading p { display: none; }
-    .music-dialog { height: 100dvh; max-height: 100dvh; margin: auto; }
-    .panel-transport { padding: 8px 16px; }
+    .bar { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 8px 12px; }
+    .centre, .extras, .queue-panel { display: none; }
+    .compact { display: flex; gap: 2px; }
+    .compact button { width: 46px; height: 46px; }
+    .progress { display: block; position: absolute; inset: 0 0 auto; height: 2px; background: linear-gradient(90deg, var(--ac) var(--done, 0%), transparent var(--done, 0%)); }
+    /* The whole left side opens the player; the links are there. */
+    .now { position: relative; gap: 12px; }
+    .art { position: static; width: 46px; height: 46px; }
+    /* A transform or a filter while pressed would shrink the tap area below the finger. */
+    .art:active { transform: none; filter: none; }
+    .art::after { content: ''; position: absolute; inset: 0; z-index: 1; }
+    .art .expand { display: none; }
+    .copy { pointer-events: none; }
   }
 </style>

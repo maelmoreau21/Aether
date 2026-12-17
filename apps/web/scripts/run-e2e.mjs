@@ -12,6 +12,7 @@ const SUITES = [
   'scripts/test-artwork-rotation.mjs',
   'scripts/test-i18n-ui.mjs',
   'scripts/test-library-editor-ui.mjs',
+  'scripts/test-music-ui.mjs',
   'scripts/test-progressive-pages.mjs',
   'scripts/test-pwa.mjs',
   'scripts/test-tv-ui.mjs',

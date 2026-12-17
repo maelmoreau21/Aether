@@ -8,11 +8,12 @@
   import {playlistRequest, type Playlist} from '../../lib/music/playlists';
   import {accessibleLibraries, loadLibraries} from '../../lib/catalog/libraries';
   import {imagePreviewUrl} from '../../lib/catalog/image-url';
+  import MusicLinks from '../../lib/music/MusicLinks.svelte';
   import {playMusic, type MusicTrack} from '../../lib/music/queue';
   import {t} from '../../lib/i18n';
 
   interface Person {id: string; name: string}
-  interface Entry {kind: 'work' | 'music'; id: string; media: {id: string; title: string; kind?: string; artist?: string; album?: string}}
+  interface Entry {kind: 'work' | 'music'; id: string; media: {id: string; title: string; kind?: string; artist?: string; album?: string; albumArtist?: string}}
   interface Detail extends Playlist {entries: Entry[]; shares: Person[]}
   type Tab = 'mine' | 'shared' | 'public' | 'collections';
 
@@ -341,7 +342,7 @@
             <li>
               <span class="number">{index + 1}</span>
               <span class="thumb" class:square={entry.kind === 'music'}><img src={image(entry)} alt="" loading="lazy" decoding="async" onerror={hideBroken} /></span>
-              <span class="entry-text"><strong>{entry.media.title}</strong><small>{subtitle(entry)}</small></span>
+              <span class="entry-text"><strong>{entry.media.title}</strong><small>{#if entry.kind === 'music' && musicAccess}<MusicLinks track={entry.media} />{:else}{subtitle(entry)}{/if}</small></span>
               <span class="entry-actions">
                 {#if entry.kind === 'music'}
                   <button class="icon" onclick={() => playMusic(songs, songs.findIndex(track => track.id === entry.id))} aria-label={$t('play_title', {title: entry.media.title})}><Icon name="play" size={18} /></button>

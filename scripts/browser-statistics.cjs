@@ -77,7 +77,7 @@ fs.mkdirSync(out, {recursive:true});
       await mkvChoice.click();await page.locator('.hero-cta').click();
       await page.waitForFunction(()=>{const v=document.querySelector('video'),a=document.querySelector('audio[data-active-audio="true"]');return v&&!v.paused&&v.currentTime>1&&a&&!a.paused&&a.dataset.internalAudioTrack==='internal-2';});
       await page.keyboard.press('Shift');await page.locator('button.return').click();report.mkv=true;
-      await page.goto(`${origin}/app/music/`);
+      await page.goto(`${origin}/app/music/?view=tracks`);
       await page.getByRole('button',{name:'Lire Statistics Song',exact:true}).click();
       await page.waitForFunction(()=>[...document.querySelectorAll('audio')].some(a=>a.currentSrc.includes('/music/tracks/')&&!a.paused&&a.currentTime>1));
       // Reaching the end by seek must not fabricate coverage; replay opens a new session.
@@ -106,7 +106,7 @@ fs.mkdirSync(out, {recursive:true});
       await page.getByText('Collecte et conservation',{exact:true}).click();await page.getByLabel('Activer les statistiques détaillées').uncheck();
       await page.getByRole('button',{name:'Enregistrer',exact:true}).click();await page.getByText('Paramètres enregistrés.',{exact:true}).waitFor();
       const before=(await read('/api/v1/admin/statistics')).summary.plays;
-      await page.goto(`${origin}/app/music/`);await page.getByRole('button',{name:'Lire Statistics Song',exact:true}).click();
+      await page.goto(`${origin}/app/music/?view=tracks`);await page.getByRole('button',{name:'Lire Statistics Song',exact:true}).click();
       await page.waitForFunction(()=>[...document.querySelectorAll('audio')].some(a=>!a.paused&&a.currentTime>1));
       await page.getByRole('button',{name:'Arrêter et vider la file',exact:true}).click();
       assert.equal((await read('/api/v1/admin/statistics')).summary.plays,before);report.disabledPlayback=true;

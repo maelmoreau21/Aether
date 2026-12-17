@@ -120,12 +120,10 @@ prioritaire après hydratation ; CSP script-src self, aucun script inline ajout�
   deux affiches et amorce de la suivante sur mobile. Synopsis sur la fiche.
 - Épisodes et reprise : 16:9, reprise illustrée avec l’artwork connu du catalogue,
   repli neutre si absent. Aucune section de reprise affichée sans historique.
-- Musique : morceaux en lignes, durée, numéro et titre actif. Albums regroupés
-  par artiste d’album et nom ; artistes regroupés depuis les résultats chargés.
-  Les regroupements concernent la page courante de 100 pistes, pas toute la
-  bibliothèque. Couvertures carrées et artistes circulaires avec initiale de
-  repli : l’API actuelle ne fournit aucune pochette ou photo d’artiste.
-  Le lecteur persiste dans le layout, conserve ses fonctionnalités et safe area.
+- Musique : albums par défaut, en grille de pochettes carrées ; artistes en ronds,
+  illustrés par une pochette, faute de portrait dans l’API. Dans une liste, toute la ligne lance le
+  titre ; artiste et album y sont des liens. Le lecteur persiste dans le layout,
+  sauf dans l’administration ; sa pochette ouvre le plein écran (paroles, file).
 - Playlists : formulaires et listes existants, mêmes surfaces et rayons.
 - Paramètres/administration : composants existants harmonisés, logique conservée.
   Les tableaux restent fonctionnels ; aucun hero cinéma dans l’administration.
@@ -232,6 +230,8 @@ n’est inventé ; garde du lease et contrats conservés. Preuves et limites :
 [Tâches UX](archive/ux/UX_TASKS_2026_10_29.md).
 
 ## Jalon musique du 29 octobre 2026
+
+> Remplacé par la refonte du 17 décembre 2026 : [Playlists et musique](PLAYLISTS_AND_MUSIC.md).
 
 Albums/artistes puis groupe sélectionné, sans répéter toute la liste des titres.
 Pochettes carrées, initiales d’artistes faute de portrait, replis d’images neutres.

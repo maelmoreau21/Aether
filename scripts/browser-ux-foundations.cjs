@@ -119,13 +119,13 @@ async function run() {
       await noOverflow(page, `${theme}-${width}-catalog`);
       await capture(page, `${theme}-${width}-catalog`);
       if (width === 390 || width === 1440) {
-        for (const [path, selector, name] of [['films/?work=film-0', '.film-detail-view', 'film-detail'], ['series/?work=film-0s', '.series-detail-view', 'series-detail'], ['search/', '.catalog-grid-view', 'search'], ['music/', '.tracks', 'music'], ['lists/', '.workspace', 'lists'], ['settings/', '.settings-view', 'settings'], ['admin/libraries/', '.admin-dashboard-container', 'admin'], ['downloads/', 'main', 'downloads']]) {
+        for (const [path, selector, name] of [['films/?work=film-0', '.film-detail-view', 'film-detail'], ['series/?work=film-0s', '.series-detail-view', 'series-detail'], ['search/', '.catalog-grid-view', 'search'], ['music/?view=tracks', '.tracks', 'music'], ['lists/', '.workspace', 'lists'], ['settings/', '.settings-view', 'settings'], ['admin/libraries/', '.admin-dashboard-container', 'admin'], ['downloads/', 'main', 'downloads']]) {
           await page.goto(base + path);
           try { await page.locator(selector).waitFor({ timeout: 5000 }); await noOverflow(page, name); }
           catch (error) { auditIssues.push({ theme, width, path, error: String(error), pageErrors: [...errors] }); }
           await capture(page, `${theme}-${width}-${name}`);
         }
-        await page.goto(base + 'music/');
+        await page.goto(base + 'music/?view=tracks');
         await page.getByRole('button', { name: 'Lire Étude sonore', exact: true }).click();
         await page.locator('.music-player').waitFor();
         if (width < 901) {

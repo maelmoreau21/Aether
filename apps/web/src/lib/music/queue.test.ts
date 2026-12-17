@@ -1,6 +1,6 @@
 import {get} from 'svelte/store';
 import {afterEach,describe,it,expect} from 'vitest';
-import {musicQueue,playMusic,nextMusic,removeMusic,moveMusic,shuffleMusic,clearMusic,enqueueMusic} from './queue';
+import {musicQueue,playMusic,nextMusic,removeMusic,moveMusic,toggleShuffle,clearMusic,enqueueMusic,playNext,shuffleTracks} from './queue';
 const tracks=Array.from({length:3},(_,i)=>({id:String(i),title:`Track ${i}`,artist:'Artist',album:'Album',mime:'audio/ogg',codec:'opus',duration:12}));
 afterEach(clearMusic);
 describe('music queue',()=>{
@@ -9,8 +9,18 @@ describe('music queue',()=>{
     musicQueue.update(q=>({...q,repeat:'all'}));nextMusic(true);expect(get(musicQueue).index).toBe(0);expect(get(musicQueue).playing).toBe(true);
   });
   it('preserves the current title during shuffle and removal before it',()=>{
-    playMusic(tracks,1);removeMusic(0);expect(get(musicQueue).tracks[get(musicQueue).index].id).toBe('1');shuffleMusic();expect(get(musicQueue).tracks[0].id).toBe('1');
+    playMusic(tracks,1);removeMusic(0);expect(get(musicQueue).tracks[get(musicQueue).index].id).toBe('1');toggleShuffle();expect(get(musicQueue).tracks[0].id).toBe('1');
     expect(new Set(get(musicQueue).tracks.map(t=>t.id)).size).toBe(2);
+  });
+  it('restores the original order when shuffle is turned off, around the current title',()=>{
+    const many=Array.from({length:40},(_,i)=>({...tracks[0],id:String(i)}));
+    shuffleTracks(many);const playing=get(musicQueue).tracks[0].id;expect(get(musicQueue).index).toBe(0);expect(get(musicQueue).order).toHaveLength(40);
+    enqueueMusic({...tracks[0],id:'late'});toggleShuffle();
+    expect(get(musicQueue).tracks.map(t=>t.id)).toEqual([...many.map(t=>t.id),'late']);expect(get(musicQueue).tracks[get(musicQueue).index].id).toBe(playing);expect(get(musicQueue).order).toBeUndefined();
+  });
+  it('plays a title next without interrupting the current one',()=>{
+    playNext(tracks[0]);expect(get(musicQueue).playing).toBe(true);
+    playMusic(tracks,0);playNext({...tracks[0],id:'next'});expect(get(musicQueue).tracks.map(t=>t.id)).toEqual(['0','next','1','2']);expect(get(musicQueue).index).toBe(0);
   });
   it('reorders tracks while keeping the active index aligned',()=>{
     playMusic(tracks,1);moveMusic(2,0);expect(get(musicQueue).tracks.map(t=>t.id)).toEqual(['2','0','1']);expect(get(musicQueue).index).toBe(2);

@@ -1,9 +1,9 @@
 # Playlists, musique et installation des extensions
 
-> Refonte UX du 29 octobre : album/artiste sélectionné sans liste exhaustive
-> répétée, actions secondaires par morceau, lecteur compact et dialogue natif
-> file/paroles/options. Fermer ce panneau avant d’interagir avec la navigation.
-> Contrats inchangés ; validation et limites : [jalon musique](archive/ux/UX_MUSIC_2026_10_29.md).
+> Refonte du 17 décembre 2026 : la musique s'ouvre sur les albums, chaque titre mène
+> à son artiste et à son album, lecteur plein écran avec paroles et file. Contrats
+> HTTP inchangés. Elle remplace le [jalon du 29 octobre](archive/ux/UX_MUSIC_2026_10_29.md).
+> Parcours navigateur : `npm run test:music-ui` (API synthétique).
 
 ## Utilisation
 
@@ -32,18 +32,25 @@ anonyme. Le partage ne donne jamais accès à une bibliothèque interdite. Les
 destinataires consultent sans modifier. Désactiver une politique retire l'accès
 correspondant sans supprimer les listes du propriétaire.
 
-Le lecteur musical reste actif pendant la navigation : file des titres suivants,
-précédent/suivant, aléatoire, répétition, volume et commandes Media Session selon
-le navigateur. La file en mémoire contient au maximum 500 titres ; elle est
-effacée à la déconnexion et n'est pas une sauvegarde persistante. La lecture
-depuis Musique utilise la sélection affichée (100 titres maximum par page).
+La page **Musique** s'ouvre sur les albums ; artistes et morceaux sont les deux autres
+vues. La vue, l'album, l'artiste, la recherche et la bibliothèque sont dans l'adresse :
+« Précédent » retrouve la liste et sa position. Les listes se chargent au défilement.
+
+Le lecteur musical reste actif pendant la navigation : file des titres suivants
+(réordonnable), précédent/suivant, aléatoire réversible, répétition, volume et
+commandes Media Session selon le navigateur. La pochette ouvre le lecteur plein écran.
+Il se retire dans l'administration : le son est mis en pause et la file retrouvée au
+retour. La file en mémoire contient au maximum 500 titres ; elle est effacée à la
+déconnexion et n'est pas une sauvegarde persistante.
 La vidéo et la musique ne sont pas lancées simultanément intentionnellement.
 Le décodage reste natif, sans transcodage serveur ni conversion des canaux.
 
 Les paroles proviennent du scan : métadonnées intégrées reconnues, ou fichier
 UTF-8 `.lrc` puis `.txt` portant le même nom que le morceau. Limite : 32 Kio.
-Un nouveau scan actualise leur copie en base. Les paroles LRC sont synchronisées ;
-le texte simple est affiché sans synchronisation. Aucun fournisseur de paroles
+Un nouveau scan actualise leur copie en base. Les paroles LRC sont synchronisées : la
+ligne chantée reste centrée, toucher une ligne y déplace la lecture, et un défilement
+manuel suspend le suivi quelques secondes. Le texte simple est affiché sans
+synchronisation. Aucun fournisseur de paroles
 en ligne n'est ajouté ; l'absence de paroles est indiquée.
 
 ## Contrat HTTP

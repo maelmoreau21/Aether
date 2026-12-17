@@ -53,7 +53,9 @@
     | 'shuffle'
     | 'repeat'
     | 'chevron-up'
-    | 'chevron-down';
+    | 'chevron-down'
+    | 'lyrics'
+    | 'music';
 
   const paths: Record<IconName, string> = {
     menu: 'M4 6h16M4 12h16M4 18h16',
@@ -110,7 +112,9 @@
     shuffle: 'M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5',
     repeat: 'm17 2 4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3',
     'chevron-up': 'm18 15-6-6-6 6',
-    'chevron-down': 'm6 9 6 6 6-6'
+    'chevron-down': 'm6 9 6 6 6-6',
+    lyrics: 'M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM10 8.5v2.2c0 1-.6 1.7-1.6 2M15.5 8.5v2.2c0 1-.6 1.7-1.6 2',
+    music: 'M9 18V6l11-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm11-2a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z'
   };
 </script>
 <script lang="ts">

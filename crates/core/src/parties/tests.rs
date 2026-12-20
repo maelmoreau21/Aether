@@ -246,16 +246,38 @@ fn test_control_permissions() {
         current_epoch_s(),
     );
 
+    assert!(!room.can_user_control("host"));
+    assert!(!room.can_user_control("other"));
+
+    let now = current_epoch_s();
+    for (id, role) in [("host", "host"), ("other", "member")] {
+        room.participants.insert(
+            id.to_string(),
+            LiveParticipant {
+                user_id: id.to_string(),
+                display_name: id.to_string(),
+                role: role.to_string(),
+                is_ready: false,
+                is_buffering: false,
+                last_position: 0.0,
+                last_seen_ms: now * 1000,
+                joined_at: now,
+            },
+        );
+    }
+
     assert!(room.can_user_control("host"));
     assert!(!room.can_user_control("other"));
 
     room.control_mode = ControlMode::Shared;
     assert!(room.can_user_control("other"));
+    assert!(!room.can_user_control("outsider"));
 
     room.control_mode = ControlMode::Request;
     assert!(!room.can_user_control("other"));
     room.active_controllers.insert("other".to_string());
     assert!(room.can_user_control("other"));
+    assert!(!room.can_user_control("outsider"));
 }
 
 #[tokio::test]
@@ -278,6 +300,16 @@ async fn test_party_hub_lifecycle() {
     )
     .bind(party_id)
     .bind(now * 1000)
+    .bind(now)
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    query(
+        "INSERT INTO watch_party_members (party_id, user_id, role, is_ready, is_buffering, joined_at, last_seen_at) \
+         VALUES (?, 'host-user', 'host', 0, 0, ?, ?)",
+    )
+    .bind(party_id)
+    .bind(now)
     .bind(now)
     .execute(&store.pool)
     .await
@@ -520,6 +552,15 @@ async fn test_queue_reordering_and_playing_from_queue() {
         .execute(&store.pool)
         .await
         .unwrap();
+    query(
+        "INSERT INTO watch_party_members (party_id, user_id, role, is_ready, is_buffering, joined_at, last_seen_at) \
+         VALUES ('party-q', 'host-1', 'host', 0, 0, ?, ?)",
+    )
+    .bind(now)
+    .bind(now)
+    .execute(&store.pool)
+    .await
+    .unwrap();
 
     let room_arc = hub
         .get_or_load_room("party-q")

@@ -164,12 +164,12 @@ describe('segmented audio seek cancellation',()=>{
     await audio.fill();
     expect([...state.loaded]).toEqual([3]);
   });
-  it('keeps preparation away from startup and requests the next window eight seconds before the boundary',async()=>{
+  it('prefetches one upcoming window and requests two ahead eight seconds before the boundary',async()=>{
     const {audio}=harness();
     const fetcher=vi.fn().mockImplementation(()=>Promise.resolve(new Response(new Uint8Array([1,2,3]))));vi.stubGlobal('fetch',fetcher);
-    await audio.fill();expect(fetcher.mock.calls.map(c=>c[0])).toEqual(['/chunks/0']);
+    await audio.fill();expect(fetcher.mock.calls.map(c=>c[0])).toEqual(['/chunks/0','/chunks/1']);
     (audio as unknown as {element:{currentTime:number}}).element.currentTime=2;
-    await audio.fill();expect(fetcher.mock.calls.map(c=>c[0])).toEqual(['/chunks/0','/chunks/0','/chunks/1']);
+    await audio.fill();expect(fetcher.mock.calls.map(c=>c[0])).toEqual(['/chunks/0','/chunks/1','/chunks/0','/chunks/1','/chunks/2']);
   });
   it('loads only the saved-position window on a resumed session',async()=>{
     const {audio}=harness();

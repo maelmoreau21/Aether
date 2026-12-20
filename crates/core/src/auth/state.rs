@@ -174,9 +174,7 @@ impl AuthState {
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::OpenOptionsExt;
-                    if std::fs::symlink_metadata(p)
-                        .is_ok_and(|m| m.file_type().is_symlink())
-                    {
+                    if std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()) {
                         return None;
                     }
                     opts.mode(0o600);

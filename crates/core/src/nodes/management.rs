@@ -405,7 +405,12 @@ pub(super) async fn enroll_node(
             .bind(&final_node_id)
             .fetch_optional(&state.auth.store.pool)
             .await
-            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": "database_error" }))))?;
+            .map_err(|_| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": "database_error" })),
+                )
+            })?;
     if existing_node.is_some() {
         return Err((
             StatusCode::CONFLICT,

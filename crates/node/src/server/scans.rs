@@ -576,7 +576,8 @@ pub(super) async fn run_remote_scan_task(
                     .await
                     {
                         {
-                            let mut inv = state.inventory.write().unwrap_or_else(|e| e.into_inner());
+                            let mut inv =
+                                state.inventory.write().unwrap_or_else(|e| e.into_inner());
                             inv.apply_library_sync(complete_resp.inventory_sync);
                         }
                         let _ = state.persist_inventory().await;

@@ -406,10 +406,7 @@ async fn rotate_secret(
                 .into_response();
         }
     };
-    if req.node_id != identity.node_id
-        || req.new_key_id.is_empty()
-        || req.new_secret.is_empty()
-    {
+    if req.node_id != identity.node_id || req.new_key_id.is_empty() || req.new_secret.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": "invalid_rotation_request" })),

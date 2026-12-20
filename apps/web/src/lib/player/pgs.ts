@@ -119,7 +119,7 @@ export function parsePgs(bytes: Uint8Array): DisplaySet[] {
 const MAX_PGS_PIXELS = 4096 * 4096;
 export function decodeObject(object: PgsObject, palette: Uint32Array): Uint32Array<ArrayBuffer> {
   if (object.width <= 0 || object.height <= 0 || object.width * object.height > MAX_PGS_PIXELS) {
-    throw new RangeError('PGS object dimensions exceed limit');
+    throw new RangeError('pgs_object_dimensions_exceed_limit');
   }
   const pixels = new Uint32Array(new ArrayBuffer(object.width * object.height * 4));
   const data = object.data;

@@ -58,9 +58,7 @@ impl CacheDirectory {
             }
         }
         let lock_path = root.join("allocation.lock");
-        if fs::symlink_metadata(&lock_path)
-            .is_ok_and(|meta| meta.file_type().is_symlink())
-        {
+        if fs::symlink_metadata(&lock_path).is_ok_and(|meta| meta.file_type().is_symlink()) {
             return Err(io::Error::other("invalid cache lock"));
         }
         let global = OpenOptions::new()

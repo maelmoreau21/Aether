@@ -273,8 +273,10 @@ pub fn start_channel_worker(state: NodeServerState) -> tokio::task::JoinHandle<(
                                     // it then (two-phase rotation) and refuses the old one.
                                     // Roll back if persisting fails so the old key stays valid after restart.
                                     if changed && state.persist_identity().await.is_err() {
-                                        *state.identity.write().unwrap_or_else(|e| e.into_inner()) =
-                                            prev;
+                                        *state
+                                            .identity
+                                            .write()
+                                            .unwrap_or_else(|e| e.into_inner()) = prev;
                                     }
                                 }
                             }

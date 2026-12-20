@@ -9,25 +9,30 @@
 //! Client → Core:
 //! - `{"type":"hello","deviceId","name","kind"}` (`kind`: phone, tv, web, desktop)
 //! - `{"type":"state","playing":{"workId","title","position","duration","paused"}|null}`
-//! - `{"type":"command","to","action","position"?,"workId"?}`
+//! - `{"type":"command","to","action","position"?,"workId"?,"trackId"?}`
 //!   (`action`: play, pause, seek, stop, open)
 //!
 //! Core → client:
 //! - `{"type":"devices","devices":[{"deviceId","name","kind","playing"}]}`
-//! - `{"type":"command","from","fromName","action","position"?,"workId"?}`
+//! - `{"type":"command","from","fromName","action","position"?,"workId"?,"trackId"?}`
+//!
+//! REST (for integrations / MCP):
+//! - `GET /api/v1/remote/devices` lists the authenticated account's connected devices.
+//! - `POST /api/v1/remote/command` sends a command (`play`, `pause`, `seek`, `stop`, `open`)
+//!   to one of the account's connected devices (`to`, `action`, `position`?, `workId`?, `trackId`?).
 //!
 //! The registry lives in this Core's memory: devices connected to two different
 //! Cores of a multi-Core deployment do not see each other.
 use crate::auth::AuthState;
 use axum::{
-    Router,
+    Json, Router,
     extract::{
         State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
-    http::HeaderMap,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
@@ -89,15 +94,125 @@ impl Hub {
                 .send(json!({"type": "devices", "devices": others}).to_string());
         }
     }
+    fn list_devices(&self, user: &str) -> Vec<Value> {
+        let users = self.lock();
+        let Some(devices) = users.get(user) else {
+            return Vec::new();
+        };
+        devices
+            .iter()
+            .map(|(id, d)| {
+                json!({"deviceId": id, "name": d.name, "kind": d.kind, "playing": d.playing})
+            })
+            .collect()
+    }
+    fn send_command(&self, user: &str, target: &str, payload: &Value) -> Option<Value> {
+        let users = self.lock();
+        let to = users.get(user)?.get(target)?;
+        let _ = to.sender.send(payload.to_string());
+        Some(json!({
+            "deviceId": target,
+            "name": to.name,
+            "kind": to.kind,
+        }))
+    }
 }
 
 pub fn router(auth: AuthState) -> Router {
     Router::new()
         .route("/api/v1/remote/ws", get(upgrade))
+        .route("/api/v1/remote/devices", get(list_devices_http))
+        .route("/api/v1/remote/command", post(command_http))
         .with_state(RemoteState {
             auth,
             hub: Arc::new(Hub::default()),
         })
+}
+
+async fn ensure_enabled(state: &RemoteState) -> Result<(), Response> {
+    match crate::server_settings::load(&state.auth.store).await {
+        Ok(settings) if settings.remote_control_enabled => Ok(()),
+        Ok(_) => Err(crate::error(
+            StatusCode::FORBIDDEN,
+            "remote_control_disabled",
+        )),
+        Err(status) => Err(crate::error(status, "settings_unavailable")),
+    }
+}
+
+async fn list_devices_http(State(state): State<RemoteState>, headers: HeaderMap) -> Response {
+    if let Err(resp) = ensure_enabled(&state).await {
+        return resp;
+    }
+    let identity = match state.auth.authenticate(&headers).await {
+        Ok(id) => id,
+        Err(status) => return crate::error(status, "authentication_required"),
+    };
+    let devices = state.hub.list_devices(&identity.user.id);
+    (StatusCode::OK, Json(json!({ "devices": devices }))).into_response()
+}
+
+fn validate_command(
+    message: &Value,
+) -> Result<(String, String, Option<f64>, Option<String>, Option<String>), &'static str> {
+    let target = field(message, "to", 64, true).ok_or("invalid_target")?;
+    let action = field(message, "action", 8, true)
+        .filter(|a| matches!(a.as_str(), "play" | "pause" | "seek" | "stop" | "open"))
+        .ok_or("invalid_action")?;
+    let position = seconds(message, "position");
+    let work = field(message, "workId", 64, true);
+    let track = field(message, "trackId", 64, true);
+    if action == "seek" && position.is_none() {
+        return Err("position_required");
+    }
+    if action == "open" && work.is_none() && track.is_none() {
+        return Err("media_id_required");
+    }
+    Ok((target, action, position, work, track))
+}
+
+async fn command_http(
+    State(state): State<RemoteState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Err(resp) = ensure_enabled(&state).await {
+        return resp;
+    }
+    let identity = match state.auth.authenticate(&headers).await {
+        Ok(id) => id,
+        Err(status) => return crate::error(status, "authentication_required"),
+    };
+    let (target, action, position, work, track) = match validate_command(&body) {
+        Ok(parsed) => parsed,
+        Err(code) => return crate::error(StatusCode::BAD_REQUEST, code),
+    };
+    let from_name = field(&body, "fromName", 64, false).unwrap_or_else(|| "Assistant".to_owned());
+    let payload = json!({
+        "type": "command",
+        "from": "api",
+        "fromName": from_name,
+        "action": action,
+        "position": position,
+        "workId": work,
+        "trackId": track,
+    });
+    match state.hub.send_command(&identity.user.id, &target, &payload) {
+        Some(device) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "delivered": true,
+                "device": device,
+                "action": action,
+                "position": position,
+                "workId": work,
+                "trackId": track,
+            })),
+        )
+            .into_response(),
+        None => crate::error(StatusCode::NOT_FOUND, "device_not_found"),
+    }
 }
 
 async fn upgrade(
@@ -105,10 +220,8 @@ async fn upgrade(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    match crate::server_settings::load(&state.auth.store).await {
-        Ok(settings) if settings.remote_control_enabled => {}
-        Ok(_) => return crate::error(axum::http::StatusCode::FORBIDDEN, "remote_control_disabled"),
-        Err(status) => return crate::error(status, "settings_unavailable"),
+    if let Err(resp) = ensure_enabled(&state).await {
+        return resp;
     }
     match state.auth.authenticate(&headers).await {
         Ok(identity) => ws
@@ -272,30 +385,20 @@ async fn session(socket: WebSocket, state: RemoteState, user: String, token_hash
                 if commands > COMMANDS_PER_SECOND {
                     continue;
                 }
-                let Some(target) = field(&message, "to", 64, true) else {
+                let Ok((target, action, position, work, track)) = validate_command(&message) else {
                     continue;
                 };
-                let Some(action) = field(&message, "action", 8, true)
-                    .filter(|a| matches!(a.as_str(), "play" | "pause" | "seek" | "stop" | "open"))
-                else {
-                    continue;
-                };
-                let position = seconds(&message, "position");
-                let work = field(&message, "workId", 64, true);
-                // seek needs a position; open needs a work.
-                if (action == "seek" && position.is_none()) || (action == "open" && work.is_none())
-                {
-                    continue;
-                }
-                let users = state.hub.lock();
+                let payload = json!({
+                    "type": "command",
+                    "from": device,
+                    "fromName": name,
+                    "action": action,
+                    "position": position,
+                    "workId": work,
+                    "trackId": track,
+                });
                 // Only the same account's devices are reachable.
-                if let Some(to) = users.get(&user).and_then(|d| d.get(&target)) {
-                    let _ = to.sender.send(
-                        json!({"type": "command", "from": device, "fromName": name, "action": action,
-                               "position": position, "workId": work})
-                        .to_string(),
-                    );
-                }
+                let _ = state.hub.send_command(&user, &target, &payload);
             }
             _ => {}
         }
@@ -349,5 +452,27 @@ mod tests {
             field(&json!({"n":"  Salon  "}), "n", 64, false).as_deref(),
             Some("Salon")
         );
+    }
+
+    #[test]
+    fn validates_commands_for_works_and_tracks() {
+        assert!(
+            validate_command(&json!({"to":"tv-1","action":"open","workId":"w-1","position":12.0}))
+                .is_ok()
+        );
+        assert!(validate_command(&json!({"to":"tv-1","action":"open","trackId":"t-1"})).is_ok());
+        assert_eq!(
+            validate_command(&json!({"to":"tv-1","action":"open"})),
+            Err("media_id_required")
+        );
+        assert_eq!(
+            validate_command(&json!({"to":"tv-1","action":"seek"})),
+            Err("position_required")
+        );
+        assert_eq!(
+            validate_command(&json!({"to":"tv-1","action":"reboot"})),
+            Err("invalid_action")
+        );
+        assert!(validate_command(&json!({"to":"tv-1","action":"pause"})).is_ok());
     }
 }

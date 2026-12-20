@@ -41,12 +41,14 @@ describe('remote control client', () => {
     const received: RemoteCommand[] = [];
     const unsubscribe = remote.onCommand(command => received.push(command));
     socket.receive({ type: 'command', fromName: 'Téléphone', action: 'seek', position: 42 });
+    socket.receive({ type: 'command', fromName: 'Assistant', action: 'open', trackId: 't-1' });
     socket.receive({ type: 'command', fromName: 'x', action: 'format-disk' });
     socket.receive({ type: 'command', fromName: 'x', action: 'seek', position: -5 });
     unsubscribe();
     expect(received).toEqual([
-      { fromName: 'Téléphone', action: 'seek', position: 42, workId: undefined },
-      { fromName: 'x', action: 'seek', position: undefined, workId: undefined }
+      { fromName: 'Téléphone', action: 'seek', position: 42, workId: undefined, trackId: undefined },
+      { fromName: 'Assistant', action: 'open', position: undefined, workId: undefined, trackId: 't-1' },
+      { fromName: 'x', action: 'seek', position: undefined, workId: undefined, trackId: undefined }
     ]);
   });
 

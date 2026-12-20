@@ -7,7 +7,7 @@
 export type Playing = { workId: string; title: string | null; position: number; duration: number | null; paused: boolean };
 export type RemoteDevice = { deviceId: string; name: string; kind: string; playing: Playing | null };
 export type RemoteAction = 'play' | 'pause' | 'seek' | 'stop' | 'open';
-export type RemoteCommand = { fromName: string; action: RemoteAction; position?: number; workId?: string };
+export type RemoteCommand = { fromName: string; action: RemoteAction; position?: number; workId?: string; trackId?: string };
 
 import { tvActive } from '../tv/keys';
 
@@ -43,7 +43,8 @@ function parseCommand(raw: Record<string, unknown>): RemoteCommand | null {
   if (typeof raw.action !== 'string' || !ACTIONS.includes(raw.action)) return null;
   const position = typeof raw.position === 'number' && Number.isFinite(raw.position) && raw.position >= 0 ? raw.position : undefined;
   const workId = typeof raw.workId === 'string' && raw.workId ? raw.workId : undefined;
-  return { fromName: typeof raw.fromName === 'string' ? raw.fromName : '', action: raw.action as RemoteAction, position, workId };
+  const trackId = typeof raw.trackId === 'string' && raw.trackId ? raw.trackId : undefined;
+  return { fromName: typeof raw.fromName === 'string' ? raw.fromName : '', action: raw.action as RemoteAction, position, workId, trackId };
 }
 
 class RemoteControl {
@@ -118,10 +119,11 @@ class RemoteControl {
     if (this.#socket?.readyState === WebSocket.OPEN) this.#socket.send(this.#state);
   }
 
-  send(to: string, action: RemoteAction, position?: number, workId?: string) {
+  send(to: string, action: RemoteAction, position?: number, workId?: string, trackId?: string) {
     const message: Record<string, unknown> = { type: 'command', to, action };
     if (position !== undefined && Number.isFinite(position)) message.position = Math.max(0, position);
     if (workId) message.workId = workId;
+    if (trackId) message.trackId = trackId;
     if (this.#socket?.readyState === WebSocket.OPEN) this.#socket.send(JSON.stringify(message));
   }
 

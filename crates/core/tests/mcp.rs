@@ -3,7 +3,7 @@ use aether_core::{
     auth::{self, AuthState},
     groups,
     identity::IdentityStore,
-    libraries, local_security_with_store, mcp, playlists, product,
+    libraries, local_security_with_store, mcp, playlists, product, remote,
 };
 use axum::{
     Router,
@@ -81,6 +81,7 @@ async fn setup() -> (
             .merge(libraries::router(auth.clone(), root))
             .merge(playlists::router(auth.clone()))
             .merge(product::router(auth.clone()))
+            .merge(remote::router(auth.clone()))
             .merge(mcp::router(auth.clone(), mcp_dispatch.clone())),
         ORIGIN.to_owned(),
         Some(store.clone()),
@@ -423,4 +424,70 @@ async fn mcp_code_mode_search_execute_and_scope_enforcement() {
     assert_eq!(parsed["listOk"], true);
     assert_eq!(parsed["hasCreated"], true);
     assert_eq!(parsed["mintStatus"], 403);
+
+    // 10. Search exposes remote & real music endpoints, and execute can call remote REST API.
+    let search_remote = req(
+        &app,
+        "/mcp",
+        "POST",
+        "",
+        "",
+        &write_token,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {
+                "name": "search",
+                "arguments": {
+                    "code": "return { remote: spec.endpoints.filter(e => e.tag === 'remote').map(e => e.path), music: spec.endpoints.filter(e => e.tag === 'music').map(e => e.path) };"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(search_remote.status(), StatusCode::OK);
+    let sr_text = body_json(search_remote).await["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        sr_text.contains("/api/v1/remote/devices"),
+        "sr_text={sr_text}"
+    );
+    assert!(
+        sr_text.contains("/api/v1/remote/command"),
+        "sr_text={sr_text}"
+    );
+    assert!(sr_text.contains("\"/api/v1/music\""), "sr_text={sr_text}");
+
+    let exec_remote = req(
+        &app,
+        "/mcp",
+        "POST",
+        "",
+        "",
+        &write_token,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "execute",
+                "arguments": {
+                    "code": "const devs = aether.get('/api/v1/remote/devices'); const bad = aether.post('/api/v1/remote/command', { to: 'tv-1', action: 'open' }); const missing = aether.post('/api/v1/remote/command', { to: 'tv-1', action: 'open', workId: 'w-1' }); return { devicesStatus: devs.status, devices: devs.data.devices, badStatus: bad.status, missingStatus: missing.status };"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(exec_remote.status(), StatusCode::OK);
+    let er_json = body_json(exec_remote).await;
+    assert_eq!(er_json["result"]["isError"], false, "er_json={er_json}");
+    let er_parsed: Value =
+        serde_json::from_str(er_json["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(er_parsed["devicesStatus"], 200);
+    assert_eq!(er_parsed["devices"], json!([]));
+    assert_eq!(er_parsed["badStatus"], 400);
+    assert_eq!(er_parsed["missingStatus"], 404);
 }

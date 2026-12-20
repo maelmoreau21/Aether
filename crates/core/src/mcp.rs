@@ -147,7 +147,7 @@ async fn handle_mcp(
                         "name": "aether-mcp",
                         "version": env!("CARGO_PKG_VERSION")
                     },
-                    "instructions": "Aether Code Mode MCP server. Use `search` to discover Aether `/api/v1/*` endpoints and schemas, then use `execute` to run JavaScript calling `aether.get(path, query?)`, `aether.post(path, body?)`, `aether.put(path, body?)`, `aether.patch(path, body?)`, `aether.delete(path, body?)`, or `aether.request(method, path, { query?, body? })`."
+                    "instructions": "Aether Code Mode MCP server. Use `search` to discover Aether `/api/v1/*` endpoints and schemas, then use `execute` to run JavaScript calling `aether.get(path, query?)`, `aether.post(path, body?)`, `aether.put(path, body?)`, `aether.patch(path, body?)`, `aether.delete(path, body?)`, or `aether.request(method, path, { query?, body? })`.\nCommon flows:\n- Search films/series: `aether.get('/api/v1/catalog', { q: 'title' })`\n- Search music tracks: `aether.get('/api/v1/music', { q: 'title or artist' })`\n- List connected devices (TV, phone, web, desktop): `aether.get('/api/v1/remote/devices')`\n- Play a film/episode on a device: `aether.post('/api/v1/remote/command', { to: deviceId, action: 'open', workId })`\n- Play a music track on a device: `aether.post('/api/v1/remote/command', { to: deviceId, action: 'open', trackId })`\n- Control playback: `aether.post('/api/v1/remote/command', { to: deviceId, action: 'play' | 'pause' | 'stop' | 'seek', position? })`"
                 }),
             ))
         }
@@ -662,9 +662,12 @@ fn api_spec() -> Value {
         json!({ "tag": "catalog", "method": "GET", "path": "/api/v1/assets/{id}/details", "summary": "Get asset technical details (streams, codecs, chapters)", "scope": "api:read" }),
         json!({ "tag": "catalog", "method": "GET", "path": "/api/v1/works/{work}/images", "summary": "List images for a work", "scope": "api:read" }),
         json!({ "tag": "integrations", "method": "GET", "path": "/api/v1/integrations/catalog", "summary": "Paginated catalog export for API keys", "query": ["offset", "limit"], "scope": "catalog:read" }),
+        json!({ "tag": "music", "method": "GET", "path": "/api/v1/music", "summary": "List/search music tracks", "query": ["q", "album", "artist", "library", "favorite", "seed", "offset", "limit"], "scope": "api:read" }),
         json!({ "tag": "music", "method": "GET", "path": "/api/v1/music/albums", "summary": "List music albums", "query": ["q", "libraryId", "offset", "limit"], "scope": "api:read" }),
         json!({ "tag": "music", "method": "GET", "path": "/api/v1/music/artists", "summary": "List music artists", "query": ["q", "libraryId", "offset", "limit"], "scope": "api:read" }),
-        json!({ "tag": "music", "method": "GET", "path": "/api/v1/music/tracks", "summary": "List music tracks", "query": ["q", "album", "artist", "offset", "limit"], "scope": "api:read" }),
+        json!({ "tag": "music", "method": "GET", "path": "/api/v1/music/tracks/{id}", "summary": "Get music track details", "scope": "api:read" }),
+        json!({ "tag": "remote", "method": "GET", "path": "/api/v1/remote/devices", "summary": "List connected devices (TV, phone, web, desktop) and what they are playing", "scope": "api:read" }),
+        json!({ "tag": "remote", "method": "POST", "path": "/api/v1/remote/command", "summary": "Send a remote playback command to a connected device", "body": ["to", "action (play|pause|seek|stop|open)", "workId?", "trackId?", "position?", "fromName?"], "scope": "api:write" }),
         json!({ "tag": "playlists", "method": "GET", "path": "/api/v1/playlists", "summary": "List user playlists", "scope": "api:read" }),
         json!({ "tag": "playlists", "method": "POST", "path": "/api/v1/playlists", "summary": "Create a playlist", "body": ["name", "description"], "scope": "api:write" }),
         json!({ "tag": "playlists", "method": "GET", "path": "/api/v1/playlists/{id}", "summary": "Get playlist items", "scope": "api:read" }),

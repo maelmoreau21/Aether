@@ -7,6 +7,8 @@
   import { t } from '../i18n';
   import { remote, type RemoteDevice } from './remote.svelte';
   import { remoteControlEnabled } from '../config/presentation';
+  import { trackDetail } from '../music/library.svelte';
+  import { playMusic } from '../music/queue';
 
   let open = $state(false);
   const playing = $derived(remote.devices.filter(device => device.playing));
@@ -25,6 +27,14 @@
     remote.pendingOpen = { workId, position };
     if (remote.catalogs === 0) void goto(resolve('/'));
   }
+  async function playTrackHere(trackId: string) {
+    try {
+      const track = await trackDetail(trackId);
+      playMusic([track]);
+    } catch {
+      // Track unavailable or deleted: ignore cleanly.
+    }
+  }
   function resumeHere(device: RemoteDevice) {
     const now = device.playing;
     if (!now) return;
@@ -40,6 +50,7 @@
     // "Open" sent by another device: play it here.
     const unsubscribe = remote.onCommand(command => {
       if (command.action === 'open' && command.workId) playHere(command.workId, command.position);
+      else if (command.action === 'open' && command.trackId) void playTrackHere(command.trackId);
     });
     return () => { unsubscribe(); remote.stop(); };
   });

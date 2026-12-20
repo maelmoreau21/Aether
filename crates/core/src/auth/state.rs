@@ -168,10 +168,21 @@ impl AuthState {
                 .and_then(|p| p.parent().map(|d| d.join(".bootstrap_token")))
                 .or_else(|| Some(std::path::PathBuf::from(".bootstrap_token")));
 
-            if let Some(mut f) = token_path
-                .as_ref()
-                .and_then(|p| std::fs::File::create(p).ok())
-            {
+            if let Some(mut f) = token_path.as_ref().and_then(|p| {
+                let mut opts = std::fs::OpenOptions::new();
+                opts.write(true).create(true).truncate(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    if std::fs::symlink_metadata(p)
+                        .is_ok_and(|m| m.file_type().is_symlink())
+                    {
+                        return None;
+                    }
+                    opts.mode(0o600);
+                }
+                opts.open(p).ok()
+            }) {
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;

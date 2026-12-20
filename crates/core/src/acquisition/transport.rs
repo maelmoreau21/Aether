@@ -225,7 +225,12 @@ pub async fn request(
 
 /// Artwork hosts the interface may show for titles that are not in the library yet.
 /// The host is fixed here and the path is validated by the caller: no URL is client input.
-const IMAGE_HOSTS: [&str; 3] = ["image.tmdb.org", "artworks.thetvdb.com", "thetvdb.com"];
+const IMAGE_HOSTS: [&str; 4] = [
+    "image.tmdb.org",
+    "artworks.thetvdb.com",
+    "thetvdb.com",
+    "assets.fanart.tv",
+];
 static IMAGE_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(32);
 
 /// Unlike an administrator-configured connection, a public host must never resolve to a

@@ -158,6 +158,7 @@ pub(super) async fn handle_socket(
 
     // Task listening to broadcast channel and sending to client
     let out_tx_clone = out_tx.clone();
+    let bcast_user_id = user_id.clone();
     let bcast_task = tokio::spawn(async move {
         loop {
             let msg = match rx.recv().await {
@@ -170,6 +171,10 @@ pub(super) async fn handle_socket(
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
             };
+            let kicked_self = matches!(
+                &msg,
+                ServerMessage::Kicked { user_id: target, .. } if target == &bcast_user_id
+            );
             if let Ok(json_str) = serde_json::to_string(&msg) {
                 if out_tx_clone
                     .send(Message::Text(json_str.into()))
@@ -178,6 +183,10 @@ pub(super) async fn handle_socket(
                 {
                     break;
                 }
+            }
+            if kicked_self {
+                let _ = out_tx_clone.send(Message::Close(None)).await;
+                break;
             }
         }
     });
@@ -214,6 +223,12 @@ pub(super) async fn handle_socket(
             Err(_) => continue,
         };
 
+        let still_member = room_arc.read().await.participants.contains_key(&user_id);
+        if !still_member {
+            let _ = out_tx.send(Message::Close(None)).await;
+            break;
+        }
+        let is_leave = matches!(client_event, ClientMessage::LeaveParty);
         handle_client_event(
             client_event,
             &room_arc,
@@ -223,6 +238,10 @@ pub(super) async fn handle_socket(
             &hub,
         )
         .await;
+        if is_leave {
+            let _ = out_tx.send(Message::Close(None)).await;
+            break;
+        }
     }
 
     // Client disconnected: update online status

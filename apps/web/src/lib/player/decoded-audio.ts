@@ -39,10 +39,15 @@ export class DecodedAudio extends SegmentedAudio {
     this.requests.clear();
   }
   protected override convert(bytes: ArrayBuffer, start: number, length: number, signal: AbortSignal) {
+    if (signal.aborted) return Promise.reject(new Error(tr('audio_segment_preparation_cancelled_or_timed')));
     return new Promise<ArrayBuffer>((resolve, reject) => {
       const id = this.nextRequest++;
-      this.requests.set(id, { resolve, reject });
-      signal.addEventListener('abort', () => { this.requests.delete(id); reject(new Error(tr('audio_segment_preparation_cancelled_or_timed'))); }, { once: true });
+      const onAbort = () => { this.requests.delete(id); reject(new Error(tr('audio_segment_preparation_cancelled_or_timed'))); };
+      signal.addEventListener('abort', onAbort, { once: true });
+      this.requests.set(id, {
+        resolve: value => { signal.removeEventListener('abort', onAbort); resolve(value); },
+        reject: err => { signal.removeEventListener('abort', onAbort); reject(err); },
+      });
       this.worker.postMessage({ id, codec: this.codec, stereo: this.stereo, start, length: Math.min(length, this.film.duration - start), bytes }, [bytes]);
     });
   }

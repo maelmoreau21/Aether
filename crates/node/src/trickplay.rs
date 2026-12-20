@@ -503,6 +503,21 @@ impl TrickplayManager {
         request: &TrickplayRequest,
         key: &str,
     ) -> Result<(), &'static str> {
+        static GENERATION_LOCKS: LazyLock<
+            Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
+        > = LazyLock::new(|| Mutex::new(HashMap::new()));
+        let key_lock = {
+            let mut map = GENERATION_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+            map.retain(|_, weak| weak.strong_count() > 0);
+            if let Some(existing) = map.get(key).and_then(std::sync::Weak::upgrade) {
+                existing
+            } else {
+                let lock = Arc::new(tokio::sync::Mutex::new(()));
+                map.insert(key.to_owned(), Arc::downgrade(&lock));
+                lock
+            }
+        };
+        let _generation_guard = key_lock.lock().await;
         if key != self.fingerprint(request) {
             return Err("invalid_fingerprint");
         }

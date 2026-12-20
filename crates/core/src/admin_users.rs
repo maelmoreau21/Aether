@@ -186,7 +186,9 @@ async fn create(
     }
     let hash = hash_password(&auth, input.password).await?;
     let mut conn = auth.store.pool.acquire().await.map_err(db)?;
-    let mut tx = crate::database::begin_write(&mut conn).await.map_err(db)?;
+    let mut tx = crate::database::begin_write_scoped(&mut conn, "admin_users", "administrators")
+        .await
+        .map_err(db)?;
     recheck_actor(&mut tx, &actor).await?;
     let exists: i64 = query_scalar("SELECT COUNT(*) FROM local_credentials WHERE login=?")
         .bind(&input.login)
@@ -270,7 +272,9 @@ async fn update(
     let actor = administrator(&auth, &headers, true).await?;
     validate(&input.role, &input.display_name)?;
     let mut conn = auth.store.pool.acquire().await.map_err(db)?;
-    let mut tx = crate::database::begin_write(&mut conn).await.map_err(db)?;
+    let mut tx = crate::database::begin_write_scoped(&mut conn, "admin_users", "administrators")
+        .await
+        .map_err(db)?;
     recheck_actor(&mut tx, &actor).await?;
     let old: Option<(String, Option<i64>)> =
         query_as("SELECT role,disabled_at FROM users WHERE id=?")
@@ -345,7 +349,9 @@ async fn password(
     let actor = administrator(&auth, &headers, true).await?;
     let hash = hash_password(&auth, input.password).await?;
     let mut conn = auth.store.pool.acquire().await.map_err(db)?;
-    let mut tx = crate::database::begin_write(&mut conn).await.map_err(db)?;
+    let mut tx = crate::database::begin_write_scoped(&mut conn, "admin_users", "administrators")
+        .await
+        .map_err(db)?;
     recheck_actor(&mut tx, &actor).await?;
     let changed = query(
         "UPDATE local_credentials SET password_hash=?,updated_at=unixepoch() WHERE user_id=?",
@@ -358,6 +364,11 @@ async fn password(
     if changed.rows_affected() != 1 {
         return Err(error(StatusCode::CONFLICT, "local_credentials_required"));
     }
+    query("DELETE FROM auth_challenges WHERE user_id=?")
+        .bind(&id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
     query("DELETE FROM sessions WHERE user_id=?")
         .bind(&id)
         .execute(&mut *tx)

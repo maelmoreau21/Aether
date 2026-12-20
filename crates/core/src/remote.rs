@@ -152,9 +152,16 @@ async fn list_devices_http(State(state): State<RemoteState>, headers: HeaderMap)
     (StatusCode::OK, Json(json!({ "devices": devices }))).into_response()
 }
 
-fn validate_command(
-    message: &Value,
-) -> Result<(String, String, Option<f64>, Option<String>, Option<String>), &'static str> {
+#[derive(Debug, PartialEq)]
+struct ValidatedCommand {
+    target: String,
+    action: String,
+    position: Option<f64>,
+    work: Option<String>,
+    track: Option<String>,
+}
+
+fn validate_command(message: &Value) -> Result<ValidatedCommand, &'static str> {
     let target = field(message, "to", 64, true).ok_or("invalid_target")?;
     let action = field(message, "action", 8, true)
         .filter(|a| matches!(a.as_str(), "play" | "pause" | "seek" | "stop" | "open"))
@@ -168,7 +175,13 @@ fn validate_command(
     if action == "open" && work.is_none() && track.is_none() {
         return Err("media_id_required");
     }
-    Ok((target, action, position, work, track))
+    Ok(ValidatedCommand {
+        target,
+        action,
+        position,
+        work,
+        track,
+    })
 }
 
 async fn command_http(
@@ -183,7 +196,13 @@ async fn command_http(
         Ok(id) => id,
         Err(status) => return crate::error(status, "authentication_required"),
     };
-    let (target, action, position, work, track) = match validate_command(&body) {
+    let ValidatedCommand {
+        target,
+        action,
+        position,
+        work,
+        track,
+    } = match validate_command(&body) {
         Ok(parsed) => parsed,
         Err(code) => return crate::error(StatusCode::BAD_REQUEST, code),
     };
@@ -385,7 +404,14 @@ async fn session(socket: WebSocket, state: RemoteState, user: String, token_hash
                 if commands > COMMANDS_PER_SECOND {
                     continue;
                 }
-                let Ok((target, action, position, work, track)) = validate_command(&message) else {
+                let Ok(ValidatedCommand {
+                    target,
+                    action,
+                    position,
+                    work,
+                    track,
+                }) = validate_command(&message)
+                else {
                     continue;
                 };
                 let payload = json!({

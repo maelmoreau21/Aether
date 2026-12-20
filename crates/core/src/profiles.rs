@@ -310,6 +310,15 @@ async fn switch(
     Json(input): Json<SwitchInput>,
 ) -> Result<Response, Error> {
     let identity = actor(&auth, &headers, true).await?;
+    let has_session: i64 =
+        query_scalar("SELECT COUNT(*) FROM sessions WHERE token_hash=? AND expires_at>unixepoch()")
+            .bind(&identity.token_hash)
+            .fetch_one(&auth.store.pool)
+            .await
+            .map_err(db)?;
+    if has_session == 0 {
+        return Err(failure(StatusCode::FORBIDDEN, "session_required"));
+    }
     let owner = owner_of(&auth, &identity.user.id).await?;
     if !in_account(&auth, &owner, &id).await? {
         return Err(failure(StatusCode::NOT_FOUND, "profile_not_found"));

@@ -314,7 +314,6 @@ export class NativePlayer implements Player {
       throw new Error(unsupported);
     }
     if (source.transcodeOnly && !source.clientAudio && !plan) throw new Error(tr('this_track_needs_transcoding_unavailable'));
-    this.busy = true;
     const previous = this.source;
     const segmented = Boolean(source.audioSegmentUrl && (source.clientAudio || SegmentedAudio.supported()));
     const audioUrl = segmented ? source.audioSegmentUrl! : source.externalAudioUrl;
@@ -324,6 +323,7 @@ export class NativePlayer implements Player {
     let replacementPauseRevision: number | undefined;
     const canTryProgressive = Boolean(source.videoStreamUrl && source.videoMime && Number.isFinite(source.durationSeconds) && source.durationSeconds! > 0 && ProgressiveVideo.supported(source.videoMime));
     if (audioUrl) assertSafeMediaUrl(audioUrl);
+    this.busy = true;
     const createAudio = () => source.clientAudio
       ? new DecodedAudio(this.video, this.audioOffset, this.audioError, {duration: source.durationSeconds!, trackId: source.audioTrackId}, source.clientAudio, this.streamOptions.audioChannels === 'stereo')
       : segmented ? new SegmentedAudio(this.video, (source.audioOffsetSeconds ?? 0) + this.audioOffset, this.audioError, {mode: source.audioSegmentMode, duration: source.durationSeconds, trackId: source.audioTrackId})

@@ -353,7 +353,8 @@ async fn upload(
     let _lock = MUTATIONS.lock().await;
     admin(&auth, &headers, true).await?;
     check(&auth, &id).await?;
-    let mut tx = auth.store.pool().begin().await.map_err(db)?;
+    let mut conn = auth.store.pool().acquire().await.map_err(db)?;
+    let mut tx = crate::database::begin_write(&mut conn).await.map_err(db)?;
     let pack = if let Some(pack) = pack_id {
         let exists: i64 = if id.is_native() {
             query_scalar("SELECT COUNT(*) FROM avatar_packs WHERE id=?").bind(&pack).fetch_one(&mut *tx).await.map_err(db)?
@@ -556,7 +557,8 @@ async fn assign_missing(
     if images.is_empty() {
         return Err(err(StatusCode::BAD_REQUEST, "avatar_gallery_empty"));
     }
-    let mut tx = auth.store.pool().begin().await.map_err(db)?;
+    let mut conn = auth.store.pool().acquire().await.map_err(db)?;
+    let mut tx = crate::database::begin_write(&mut conn).await.map_err(db)?;
     let users: Vec<String> = query_scalar("SELECT id FROM users WHERE disabled_at IS NULL AND NOT EXISTS(SELECT 1 FROM user_avatars a WHERE a.user_id=users.id) LIMIT 10000").fetch_all(&mut *tx).await.map_err(db)?;
     let mut count = 0;
     for user in users {

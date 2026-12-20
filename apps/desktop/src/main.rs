@@ -49,7 +49,11 @@ enum UserEvent {
         startup: bool,
     },
     /// The browser came back from a single sign-on.
-    SignedIn(sso::Outcome),
+    SignedIn {
+        number: u64,
+        server: String,
+        outcome: sso::Outcome,
+    },
 }
 
 fn main() {
@@ -263,6 +267,7 @@ impl App {
                 }
             }
             UserEvent::Page(shell::Request::ChangeServer) => {
+                self.sign_in.fetch_add(1, Ordering::SeqCst);
                 self.window.set_fullscreen(None);
                 self.open(&shell::url(true));
             }
@@ -287,7 +292,11 @@ impl App {
                     self.open(&store::downloads_url(&server));
                 }
             }
-            UserEvent::SignedIn(outcome) => self.signed_in(outcome),
+            UserEvent::SignedIn {
+                number,
+                server,
+                outcome,
+            } => self.signed_in(number, &server, outcome),
             UserEvent::Checked {
                 startup: true,
                 result: Ok(()),
@@ -302,6 +311,9 @@ impl App {
             } => self.open(&shell::url(false)),
             UserEvent::Checked { server, result, .. } => match result {
                 Ok(()) => {
+                    if self.settings.server.as_deref() != Some(server.as_str()) {
+                        self.sign_in.fetch_add(1, Ordering::SeqCst);
+                    }
                     self.settings.server = Some(server.clone());
                     self.save_settings();
                     self.open(&store::app_url(&server));
@@ -379,15 +391,21 @@ impl App {
                 )),
             };
             if let Some(outcome) = outcome {
-                let _ = proxy.send_event(UserEvent::SignedIn(outcome));
+                let _ = proxy.send_event(UserEvent::SignedIn {
+                    number,
+                    server,
+                    outcome,
+                });
             }
         });
     }
 
     /// Back from the browser: the sign-in page of the Core redeems the code
     /// for its session, and the window comes back to the front.
-    fn signed_in(&self, outcome: sso::Outcome) {
-        if self.server_on_screen().is_none() {
+    fn signed_in(&self, number: u64, origin_server: &str, outcome: sso::Outcome) {
+        if self.sign_in.load(Ordering::SeqCst) != number
+            || self.server_on_screen().as_deref() != Some(origin_server)
+        {
             return;
         }
         let script = match &outcome {

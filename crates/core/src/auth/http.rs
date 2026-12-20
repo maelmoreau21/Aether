@@ -493,21 +493,36 @@ async fn refresh(State(state): State<AuthState>, headers: HeaderMap) -> Response
     let rotated: Result<bool, sqlx::Error> = async {
         let mut conn = state.store.pool.acquire().await?;
         let mut tx = crate::database::begin_write(&mut conn).await?;
-        let created = crate::database::query("INSERT INTO sessions(token_hash,user_id,device_label,created_at,last_seen_at,expires_at) SELECT ?,s.user_id,s.device_label,unixepoch(),unixepoch(),unixepoch()+? \
-                FROM sessions s \
-                JOIN users u ON u.id=s.user_id \
-                WHERE s.token_hash=? AND s.expires_at>unixepoch()+? \
-                AND s.last_seen_at>unixepoch()-? AND u.disabled_at IS NULL")
-            .bind(hash(&raw)).bind(ABSOLUTE_SECONDS).bind(&identity.token_hash).bind(REFRESH_GRACE_SECONDS).bind(IDLE_SECONDS)
-            .execute(&mut *tx).await?;
+        // Expire the old session first so concurrent refreshes under PostgreSQL READ COMMITTED
+        // serialize on this row and cannot fork the session.
+        let expired = crate::database::query(
+            "UPDATE sessions SET expires_at=unixepoch()+? \
+             WHERE token_hash=? AND expires_at>unixepoch()+? \
+             AND last_seen_at>unixepoch()-? \
+             AND EXISTS (SELECT 1 FROM users u WHERE u.id=sessions.user_id AND u.disabled_at IS NULL)",
+        )
+        .bind(REFRESH_GRACE_SECONDS)
+        .bind(&identity.token_hash)
+        .bind(REFRESH_GRACE_SECONDS)
+        .bind(IDLE_SECONDS)
+        .execute(&mut *tx)
+        .await?;
+        if expired.rows_affected() != 1 {
+            return Ok(false);
+        }
+        let created = crate::database::query(
+            "INSERT INTO sessions(token_hash,user_id,device_label,created_at,last_seen_at,expires_at) \
+             SELECT ?,s.user_id,s.device_label,unixepoch(),unixepoch(),unixepoch()+? \
+             FROM sessions s WHERE s.token_hash=?",
+        )
+        .bind(hash(&raw))
+        .bind(ABSOLUTE_SECONDS)
+        .bind(&identity.token_hash)
+        .execute(&mut *tx)
+        .await?;
         if created.rows_affected() != 1 {
             return Ok(false);
         }
-        crate::database::query("UPDATE sessions SET expires_at=unixepoch()+? WHERE token_hash=?")
-            .bind(REFRESH_GRACE_SECONDS)
-            .bind(&identity.token_hash)
-            .execute(&mut *tx)
-            .await?;
         // A cast in progress keeps playing across the rotation.
         crate::database::query("UPDATE playback_grants SET session_hash=? WHERE session_hash=?")
             .bind(hash(&raw))

@@ -132,6 +132,7 @@ struct QRCodeView: View {
 
     var body: some View {
         Canvas { context, size in
+            guard width > 0 else { return }
             let quiet = 4
             let cell = min(size.width, size.height) / CGFloat(width + 2 * quiet)
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))

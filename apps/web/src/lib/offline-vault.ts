@@ -8,9 +8,9 @@ export interface OfflineDetails { title:string; mime:string; size:number }
 export interface EncryptedChunk { iv:Uint8Array; data:ArrayBuffer }
 let database:Promise<IDBDatabase>|undefined;
 let deviceDatabase:Promise<IDBDatabase>|undefined;
-function open(name:string,upgrade:(database:IDBDatabase)=>void):Promise<IDBDatabase>{return new Promise((resolve,reject)=>{const request=indexedDB.open(name,1);request.onupgradeneeded=()=>upgrade(request.result);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});}
-function db(){return database??=open('media-offline-v1',database=>{database.createObjectStore('items',{keyPath:'id'});database.createObjectStore('chunks');});}
-function keyDb(){return deviceDatabase??=open('media-offline-device-keys-v1',database=>database.createObjectStore('keys'));}
+function open(name:string,upgrade:(database:IDBDatabase)=>void,clear:()=>void):Promise<IDBDatabase>{return new Promise((resolve,reject)=>{const request=indexedDB.open(name,1);request.onupgradeneeded=()=>upgrade(request.result);request.onsuccess=()=>{const opened=request.result;opened.onclose=clear;opened.onversionchange=()=>{opened.close();clear();};resolve(opened);};request.onerror=()=>{clear();reject(request.error);};request.onblocked=()=>{clear();reject(new Error('offline_database_blocked'));};});}
+function db(){return database??=open('media-offline-v1',database=>{database.createObjectStore('items',{keyPath:'id'});database.createObjectStore('chunks');},()=>{database=undefined;});}
+function keyDb(){return deviceDatabase??=open('media-offline-device-keys-v1',database=>database.createObjectStore('keys'),()=>{deviceDatabase=undefined;});}
 async function access<T>(store:string,mode:IDBTransactionMode,action:(store:IDBObjectStore)=>IDBRequest<T>):Promise<T>{const database=await(store==='keys'?keyDb():db());return new Promise((resolve,reject)=>{const transaction=database.transaction(store,mode);const request=action(transaction.objectStore(store));transaction.oncomplete=()=>resolve(request.result);transaction.onerror=()=>reject(transaction.error);transaction.onabort=()=>reject(transaction.error);});}
 export async function offlineItems():Promise<OfflineItem[]>{return access('items','readonly',store=>store.getAll());}
 export async function offlineItem(id:string):Promise<OfflineItem|undefined>{return access('items','readonly',store=>store.get(id));}

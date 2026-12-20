@@ -223,10 +223,11 @@ fn disk_cache_path(key: &Key) -> PathBuf {
 
 fn read_disk_cache(key: &Key) -> Option<Preview> {
     let path = disk_cache_path(key);
-    let mut file = std::fs::File::open(&path).ok()?;
-    if file.metadata().ok()?.len() > (MAX_ENCODED + 2) as u64 {
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > (MAX_ENCODED + 2) as u64 {
         return None;
     }
+    let mut file = std::fs::File::open(&path).ok()?;
     let mut bytes = Vec::new();
     file.by_ref()
         .take((MAX_ENCODED + 3) as u64)

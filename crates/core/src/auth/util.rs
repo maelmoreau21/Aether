@@ -102,7 +102,7 @@ pub(super) enum TokenType {
 /// A single `Authorization: Bearer <session token>` header. Anything else (another
 /// scheme, a reverse proxy's JWT, repeated headers) is ignored rather than rejected,
 /// so it can never break cookie authentication behind such a proxy.
-pub(super) fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     let mut values = headers.get_all(header::AUTHORIZATION).iter();
     let value = values.next()?;
     if values.next().is_some() {

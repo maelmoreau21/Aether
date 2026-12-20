@@ -612,8 +612,21 @@ async fn admin_reset(
     if actor.user.role != Role::Administrator {
         return Err(fail(StatusCode::FORBIDDEN, "admin_required"));
     }
+    if id == actor.user.id {
+        return Err(fail(StatusCode::CONFLICT, "self_protection"));
+    }
     let mut conn = state.store.pool.acquire().await.map_err(db)?;
     let mut tx = crate::database::begin_write(&mut conn).await.map_err(db)?;
+    let still_admin: i64 = query_scalar(
+        "SELECT COUNT(*) FROM users WHERE id=? AND role='administrator' AND disabled_at IS NULL",
+    )
+    .bind(&actor.user.id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
+    if still_admin == 0 {
+        return Err(fail(StatusCode::FORBIDDEN, "admin_required"));
+    }
     for sql in [
         "DELETE FROM user_totp WHERE user_id=?",
         "DELETE FROM user_recovery_codes WHERE user_id=?",
@@ -622,13 +635,11 @@ async fn admin_reset(
     ] {
         query(sql).bind(&id).execute(&mut *tx).await.map_err(db)?;
     }
-    if id != actor.user.id {
-        query("DELETE FROM sessions WHERE user_id=?")
-            .bind(&id)
-            .execute(&mut *tx)
-            .await
-            .map_err(db)?;
-    }
+    query("DELETE FROM sessions WHERE user_id=?")
+        .bind(&id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
     tx.commit().await.map_err(db)?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -259,6 +259,11 @@ async fn password(
     if changed.rows_affected() != 1 {
         return Err(failure(StatusCode::CONFLICT, "credentials_changed"));
     }
+    query("DELETE FROM auth_challenges WHERE user_id=?")
+        .bind(&actor.user.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
     query("DELETE FROM sessions WHERE user_id=?")
         .bind(&actor.user.id)
         .execute(&mut *tx)

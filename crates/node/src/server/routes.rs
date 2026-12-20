@@ -177,6 +177,22 @@ async fn pair_node(
         .unwrap_or_else(|e| e.into_inner())
         .clone();
 
+    if current.revoked {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "node_revoked" })),
+        )
+            .into_response();
+    }
+
+    if crate::transport::validate_url(&req.core_origin).is_err() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "invalid_core_origin" })),
+        )
+            .into_response();
+    }
+
     let mut candidate_tokens = Vec::new();
     if let Some(tok) = &state.config.bootstrap_token
         && !tok.is_empty()
@@ -187,6 +203,7 @@ async fn pair_node(
     }
     if let Some(sec) = &current.shared_secret
         && !sec.is_empty()
+        && !current.revoked
     {
         candidate_tokens.push(sec.clone());
     }
@@ -243,14 +260,17 @@ async fn pair_node(
         &res_nonce,
     );
 
-    {
+    let prev_identity = {
         let mut guard = state.identity.write().unwrap_or_else(|e| e.into_inner());
+        let prev = guard.clone();
         guard.core_internal_url = Some(req.core_origin);
         guard.shared_secret = Some(derived_secret.clone());
         guard.key_id = req.key_id.clone();
         guard.revoked = false;
-    }
+        prev
+    };
     if let Err(err) = state.persist_identity().await {
+        *state.identity.write().unwrap_or_else(|e| e.into_inner()) = prev_identity;
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "error": err.to_string() })),
@@ -386,13 +406,26 @@ async fn rotate_secret(
                 .into_response();
         }
     };
+    if req.node_id != identity.node_id
+        || req.new_key_id.is_empty()
+        || req.new_secret.is_empty()
     {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "invalid_rotation_request" })),
+        )
+            .into_response();
+    }
+    let prev_identity = {
         let mut guard = state.identity.write().unwrap_or_else(|e| e.into_inner());
+        let prev = guard.clone();
         guard.shared_secret = Some(req.new_secret.clone());
         guard.key_id = req.new_key_id.clone();
         guard.revoked = false;
-    }
+        prev
+    };
     if state.persist_identity().await.is_err() {
+        *state.identity.write().unwrap_or_else(|e| e.into_inner()) = prev_identity;
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     let res_ts = unix_now();

@@ -79,7 +79,7 @@ export class ExternalAudio {
     if (this.holdingVideo || this.stopped || this.failed) return;
     this.holdingVideo = true;
     this.video.pause(); this.audio.pause();
-    this.stallTimer = setTimeout(this.error, 10000);
+    this.stallTimer = setTimeout(this.error, 20000);
   }
   private audioWaiting = () => {
     if (this.naturalTail()) { this.audio.pause(); this.recover(); return; }

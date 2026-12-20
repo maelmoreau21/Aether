@@ -23,10 +23,28 @@
 
   const VOLUME_KEY='aether.music.volume';
   const PANE_KEY='aether.music.pane';
-  function loadVolume(){if(typeof localStorage==='undefined')return 1;const stored=localStorage.getItem(VOLUME_KEY);if(stored===null||stored==='')return 1;const raw=Number(stored);return Number.isFinite(raw)&&raw>=0&&raw<=1?raw:1;}
+  function loadVolume(){if(typeof localStorage==='undefined')return 1;try{const stored=localStorage.getItem(VOLUME_KEY);if(stored===null||stored==='')return 1;const raw=Number(stored);return Number.isFinite(raw)&&raw>=0&&raw<=1?raw:1;}catch{return 1;}}
   function setVolume(next:number){volume=Math.max(0,Math.min(1,next));if(audio)audio.volume=volume;if(volume>0)audible=volume;if(typeof localStorage!=='undefined'){try{localStorage.setItem(VOLUME_KEY,String(volume));}catch{/* Ignore storage errors. */}}}
   function cycleRepeat(){musicQueue.update(q=>({...q,repeat:q.repeat==='off'?'all':q.repeat==='all'?'one':'off'}));}
   let audio:HTMLAudioElement;let position=$state(0);let duration=$state(0);let paused=$state(true);let error=$state('');let lyrics=$state<LyricLine[]>([]);let lyricsLoading=$state(false);let volume=$state(loadVolume());
+  let retryCount=0;let retryTimer:ReturnType<typeof setTimeout>|undefined;
+  function clearRetry(){if(retryTimer!==undefined){clearTimeout(retryTimer);retryTimer=undefined;}}
+  function handleAudioError(){
+    if(!current)return;
+    if($musicQueue.playing&&retryCount<2){
+      const trackId=current.id;const resumeAt=Number.isFinite(audio.currentTime)&&audio.currentTime>0?audio.currentTime:position;
+      const delay=retryCount===0?800:2000;retryCount++;clearRetry();
+      retryTimer=setTimeout(()=>{
+        retryTimer=undefined;
+        if(!current||current.id!==trackId||!$musicQueue.playing)return;
+        audio.src=`/api/v1/music/tracks/${encodeURIComponent(trackId)}/content`;audio.load();
+        if(resumeAt>0)audio.addEventListener('loadedmetadata',()=>{try{audio.currentTime=Math.min(resumeAt,Number.isFinite(audio.duration)?audio.duration:resumeAt);}catch{/* ignore */}},{once:true});
+        void audio.play().catch(()=>{error=$t('playback_unavailable_undecodable_format');musicQueue.update(q=>({...q,playing:false}));});
+      },delay);
+      return;
+    }
+    error=$t('playback_unavailable_undecodable_format');musicQueue.update(q=>({...q,playing:false}));
+  }
   let audible=1;
   /** Position under the finger while the timeline is dragged; the sound only jumps on release. */
   let scrub=$state<number|null>(null);
@@ -41,7 +59,7 @@
     collector?.stop();
     collector=track?new PlaybackCollector(audio,{mediaId:track.id,music:true,info:()=>({method:'direct',audio:{id:track.id,language:'und',codec:track.codec}})}):undefined;
   }
-  function musicSeek(value:number){const from=audio.currentTime;audio.currentTime=value;collector?.seek(value,from);position=audio.currentTime;}
+  function musicSeek(value:number){if(!Number.isFinite(value))return;const limit=Number.isFinite(audio.duration)?audio.duration:Math.max(0,value);const clamped=Math.max(0,Math.min(limit,value));const from=audio.currentTime;audio.currentTime=clamped;collector?.seek(clamped,from);position=audio.currentTime;}
   function lyricsSeek(value:number){musicSeek(value);musicQueue.update(q=>({...q,playing:true}));}
   function musicEnded(){
     collector?.stop(true);collector=undefined;
@@ -51,7 +69,7 @@
   function skipMusic(){collector?.stop(false,'next');collector=undefined;nextMusic();}
   function openFullScreen(next?:Pane){
     if(next)pane=next;
-    else{const stored=localStorage.getItem(PANE_KEY);pane=stored==='lyrics'||stored==='queue'?stored:'cover';}
+    else{let stored:string|null=null;if(typeof localStorage!=='undefined'){try{stored=localStorage.getItem(PANE_KEY);}catch{/* Ignore storage errors. */}}pane=stored==='lyrics'||stored==='queue'?stored:'cover';}
     queueOpen=false;fullScreen=true;
   }
   function closeFullScreen(){fullScreen=false;try{localStorage.setItem(PANE_KEY,pane);}catch{/* Ignore storage errors. */}}
@@ -71,6 +89,7 @@
       const changed=track.id!==loaded||(q.tracks===priorTracks&&q.index!==priorIndex);
       priorTracks=q.tracks;priorIndex=q.index;
       if(changed){
+        clearRetry();retryCount=0;
         beginStatistics(track);
         const generation=++epoch;loaded=track.id;error='';position=0;duration=track.duration??0;lyrics=[];
         pending?.abort();const controller=new AbortController();pending=controller;lyricsLoading=true;
@@ -94,11 +113,11 @@
     const videoPlay=(event:Event)=>{if(event.target instanceof HTMLVideoElement)musicQueue.update(q=>({...q,playing:false}));};
     document.addEventListener('play',videoPlay,true);
     if('mediaSession' in navigator){for(const [action,handler] of Object.entries({play:()=>musicQueue.update(q=>({...q,playing:true})),pause:()=>musicQueue.update(q=>({...q,playing:false})),nexttrack:skipMusic,previoustrack:previous,seekto:(details:MediaSessionActionDetails)=>{if(details.seekTime!==undefined)musicSeek(details.seekTime);}})){try{navigator.mediaSession.setActionHandler(action as MediaSessionAction,handler);}catch{/* Optional platform controls. */}}}
-    return()=>{collector?.stop();unsubscribe();logout();pending?.abort();epoch++;audio.pause();audio.removeAttribute('src');audio.load();if(preloadAudio){preloadAudio.removeAttribute('src');preloadAudio.load();}document.removeEventListener('play',videoPlay,true);if('mediaSession' in navigator){navigator.mediaSession.metadata=null;for(const action of ['play','pause','nexttrack','previoustrack','seekto'] as MediaSessionAction[])navigator.mediaSession.setActionHandler(action,null);}};
+    return()=>{clearRetry();collector?.stop();unsubscribe();logout();pending?.abort();epoch++;audio.pause();audio.removeAttribute('src');audio.load();if(preloadAudio){preloadAudio.removeAttribute('src');preloadAudio.load();}document.removeEventListener('play',videoPlay,true);if('mediaSession' in navigator){navigator.mediaSession.metadata=null;for(const action of ['play','pause','nexttrack','previoustrack','seekto'] as MediaSessionAction[])navigator.mediaSession.setActionHandler(action,null);}};
   });
 </script>
 <svelte:window onkeydown={event=>{if(event.key==='Escape'&&queueOpen&&!event.defaultPrevented)queueOpen=false;}} />
-<audio bind:this={audio} ontimeupdate={()=>position=audio.currentTime} ondurationchange={()=>duration=Number.isFinite(audio.duration)?audio.duration:0} onplay={()=>{if(!$musicQueue.playing){audio.pause();return;}paused=false;document.querySelectorAll('video').forEach(video=>video.pause());}} onpause={()=>paused=true} onended={musicEnded} onerror={()=>{if(current){error=$t('playback_unavailable_undecodable_format');musicQueue.update(q=>({...q,playing:false}));}}}></audio>
+<audio bind:this={audio} preload="auto" ontimeupdate={()=>position=audio.currentTime} ondurationchange={()=>duration=Number.isFinite(audio.duration)?audio.duration:0} onplaying={()=>{retryCount=0;error='';}} onplay={()=>{if(!$musicQueue.playing){audio.pause();return;}paused=false;document.querySelectorAll('video').forEach(video=>video.pause());}} onpause={()=>paused=true} onended={musicEnded} onerror={handleAudioError}></audio>
 {#snippet transport()}
   <div class="transport">
     <button type="button" class="mode" aria-pressed={Boolean($musicQueue.order)} onclick={toggleShuffle} aria-label={$t('shuffle_the_queue')} title={$t('shuffle_the_queue')}><Icon name="shuffle" size={18} /></button>

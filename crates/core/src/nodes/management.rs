@@ -213,6 +213,18 @@ pub(super) async fn pair_node_admin(
     let roots_json = serde_json::to_string(&pair_res.roots).unwrap_or_else(|_| "[]".to_owned());
     let now = unix_now();
 
+    let existing_status: Option<(String, Option<i64>)> =
+        crate::database::query_as("SELECT status, revoked_at FROM media_nodes WHERE id=?")
+            .bind(pair_res.node_id.as_str())
+            .fetch_optional(&state.auth.store.pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if let Some((status, revoked_at)) = existing_status
+        && (status == "revoked" || revoked_at.is_some())
+    {
+        return Err(StatusCode::CONFLICT);
+    }
+
     crate::database::query(
         "INSERT INTO media_nodes(id, name, kind, base_url, public_url, status, key_id, shared_secret, roots_json, paired_at, last_seen_at, revoked_at, version, connection_mode)
          VALUES(?, ?, 'remote', ?, ?, 'connected', ?, ?, ?, ?, ?, NULL, ?, 'inbound')
@@ -231,7 +243,8 @@ pub(super) async fn pair_node_admin(
             roots_json=excluded.roots_json,
             last_seen_at=excluded.last_seen_at,
             version=excluded.version,
-            revoked_at=NULL",
+            revoked_at=NULL
+         WHERE media_nodes.status != 'revoked' AND media_nodes.revoked_at IS NULL",
     )
     .bind(pair_res.node_id.as_str())
     .bind(&name)
@@ -387,6 +400,19 @@ pub(super) async fn enroll_node(
     let final_node_id =
         requested_id.unwrap_or_else(|| format!("node-{}", uuid::Uuid::new_v4().simple()));
 
+    let existing_node: Option<String> =
+        crate::database::query_scalar("SELECT id FROM media_nodes WHERE id=?")
+            .bind(&final_node_id)
+            .fetch_optional(&state.auth.store.pool)
+            .await
+            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": "database_error" }))))?;
+    if existing_node.is_some() {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": "node_already_exists" })),
+        ));
+    }
+
     // Atomically claim the single-use token:
     let update_res = crate::database::query(
         "UPDATE node_enrollment_tokens SET used_at=?, used_by_node_id=? WHERE token_hash=? AND used_at IS NULL AND expires_at > ?",
@@ -433,24 +459,10 @@ pub(super) async fn enroll_node(
     };
     let roots_json = serde_json::to_string(&req.roots).unwrap_or_else(|_| "[]".to_owned());
 
-    crate::database::query(
+    let inserted = crate::database::query(
         "INSERT INTO media_nodes (id, name, kind, base_url, public_url, status, version, connection_mode, key_id, shared_secret, roots_json, paired_at, last_seen_at, revoked_at)
          VALUES (?, ?, 'remote', NULL, ?, 'connected', ?, ?, ?, ?, ?, ?, ?, NULL)
-         ON CONFLICT(id) DO UPDATE SET
-            name=excluded.name,
-            kind='remote',
-            public_url=excluded.public_url,
-            status='connected',
-            version=excluded.version,
-            connection_mode=excluded.connection_mode,
-            key_id=excluded.key_id,
-            shared_secret=excluded.shared_secret,
-            pending_key_id=NULL,
-            pending_secret=NULL,
-            pending_since=NULL,
-            roots_json=excluded.roots_json,
-            last_seen_at=excluded.last_seen_at,
-            revoked_at=NULL",
+         ON CONFLICT(id) DO NOTHING",
     )
     .bind(&final_node_id)
     .bind(&final_name)
@@ -465,6 +477,12 @@ pub(super) async fn enroll_node(
     .execute(&state.auth.store.pool)
     .await
     .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": "database_error" }))))?;
+    if inserted.rows_affected() == 0 {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": "node_already_exists" })),
+        ));
+    }
 
     let _ = refresh_node_in_registry(&state.auth.store, &final_node_id).await;
     state

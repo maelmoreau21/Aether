@@ -301,7 +301,7 @@ try {
     assert.equal(await queue.locator('.item').count(), 8);
     await page.keyboard.press('Escape');
     await queue.waitFor({ state: 'detached' });
-    const order = () => page.evaluate(() => JSON.parse(localStorage.getItem('aether.music.queue')).tracks.map(track => track.id));
+    const order = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('aether.music.queue')).tracks.map(track => track.id));
     const before = await order();
     await bar.getByRole('button', { name: 'Lecture aléatoire', exact: true }).click();
     assert.deepEqual([...await order()].sort(), [...before].sort());

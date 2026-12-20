@@ -4,6 +4,7 @@ use super::control_transport::post_signed_to_core;
 use super::control_transport::post_signed_to_core_raw;
 use super::control_transport::signed_json_response;
 use super::control_transport::verify_signed_core_call;
+use super::routes::validate_inventory_sync_roots;
 use super::state::NodeServerState;
 use axum::Json;
 use axum::extract::Path as AxumPath;
@@ -275,15 +276,34 @@ pub(super) fn task_grant(
         return Err(denied());
     };
     if grant.library_id != req.library_id
-        || !state
-            .config
-            .allowed_roots
-            .iter()
-            .any(|root| Path::new(&grant.root_snapshot).starts_with(root))
+        || !super::state::root_within_allowed(&grant.root_snapshot, &state.config.allowed_roots)
     {
         return Err(denied());
     }
     Ok((grant, size, mtime))
+}
+
+struct SlotGuard {
+    state: NodeServerState,
+    id: String,
+    trickplay: bool,
+}
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        self.state
+            .active_scans
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.id);
+        if self.trickplay {
+            self.state
+                .concurrent_trickplay_runs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&self.id);
+        }
+    }
 }
 
 pub(super) async fn run_node_task(
@@ -291,6 +311,11 @@ pub(super) async fn run_node_task(
     req: NodeTaskRequest,
     cancel: Arc<AtomicBool>,
 ) {
+    let slot_guard = SlotGuard {
+        state: state.clone(),
+        id: req.run_id.clone(),
+        trickplay: true,
+    };
     let result = async {
         let (grant, size, mtime) = task_grant(&state, &req)?;
         crate::tasks::run_task_with_trickplay_options(
@@ -308,16 +333,7 @@ pub(super) async fn run_node_task(
         .await
     };
     let result = scan_with_playback_priority(&state, &cancel, result).await;
-    state
-        .active_scans
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&req.run_id);
-    state
-        .concurrent_trickplay_runs
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&req.run_id);
+    drop(slot_guard);
     let (success, result_json, error) = match result {
         Ok(value) => (true, value, String::new()),
         Err(error) => (
@@ -523,12 +539,13 @@ pub(super) async fn run_remote_scan_task(
                 .await
         }
     };
+    let slot_guard = SlotGuard {
+        state: state.clone(),
+        id: scan_id_str.clone(),
+        trickplay: false,
+    };
     let result = scan_with_playback_priority(&state, &cancel, scan).await;
-
-    {
-        let mut scans = state.active_scans.lock().unwrap_or_else(|e| e.into_inner());
-        scans.remove(&scan_id_str);
-    }
+    drop(slot_guard);
 
     match result {
         Ok(report) => {
@@ -552,12 +569,20 @@ pub(super) async fn run_remote_scan_task(
                 if let Ok(complete_resp) =
                     serde_json::from_slice::<RemoteScanCompleteResponse>(&sync_bytes)
                 {
+                    if validate_inventory_sync_roots(
+                        &complete_resp.inventory_sync,
+                        &state.config.allowed_roots,
+                    )
+                    .await
                     {
-                        let mut inv = state.inventory.write().unwrap_or_else(|e| e.into_inner());
-                        inv.apply_library_sync(complete_resp.inventory_sync);
+                        {
+                            let mut inv = state.inventory.write().unwrap_or_else(|e| e.into_inner());
+                            inv.apply_library_sync(complete_resp.inventory_sync);
+                        }
+                        let _ = state.persist_inventory().await;
                     }
-                    let _ = state.persist_inventory().await;
                 } else if let Ok(sync) = serde_json::from_slice::<LibraryInventorySync>(&sync_bytes)
+                    && validate_inventory_sync_roots(&sync, &state.config.allowed_roots).await
                 {
                     {
                         let mut inv = state.inventory.write().unwrap_or_else(|e| e.into_inner());

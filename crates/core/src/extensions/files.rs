@@ -18,15 +18,16 @@ struct Publisher {
 }
 async fn read(root: &Path, path: &Path) -> io::Result<Vec<u8>> {
     let opened = media_node::OpenedFile::open_in_root(root, path).await?;
-    if opened.size() > 400000 {
+    const MAX_IMPORT_BYTES: u64 = 2 * 1024 * 1024;
+    if opened.size() > MAX_IMPORT_BYTES {
         return Err(io::Error::other("extension import file too large"));
     }
     let mut bytes = Vec::new();
     tokio::fs::File::from_std(opened.try_clone_std()?)
-        .take(400001)
+        .take(MAX_IMPORT_BYTES + 1)
         .read_to_end(&mut bytes)
         .await?;
-    if bytes.len() > 400000 {
+    if bytes.len() > MAX_IMPORT_BYTES as usize {
         return Err(io::Error::other("extension import file too large"));
     }
     opened.verify_unchanged_sync()?;

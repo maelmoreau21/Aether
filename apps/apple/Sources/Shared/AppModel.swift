@@ -385,7 +385,11 @@ final class AppModel {
     /// The bearer token, sent to this server's own URLs only (images, socket).
     func authorization(for url: URL) -> String? {
         guard let serverAddress, let server = URL(string: serverAddress),
-              url.host == server.host, url.port == server.port,
+              let urlScheme = url.scheme?.lowercased(),
+              let serverScheme = server.scheme?.lowercased(),
+              urlScheme == serverScheme,
+              url.host?.lowercased() == server.host?.lowercased(),
+              (url.port ?? (urlScheme == "https" ? 443 : 80)) == (server.port ?? (serverScheme == "https" ? 443 : 80)),
               let token = client?.token()
         else { return nil }
         return "Bearer \(token.access)"

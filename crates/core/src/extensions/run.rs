@@ -83,10 +83,12 @@ pub(super) async fn apply_metadata(
 
     let mut normalized = adapters::catalogue_metadata(input.metadata)?;
     normalized.insert("provenance".into(), json!(format!("extension:{id}")));
+    let mut conn = auth.store.pool().acquire().await.map_err(db)?;
+    let mut tx = crate::database::begin_write(&mut conn).await.map_err(db)?;
     let previous: Option<String> =
         query_scalar("SELECT manual_json FROM inventory_works WHERE id=?")
             .bind(&input.work_id)
-            .fetch_one(auth.store.pool())
+            .fetch_one(&mut *tx)
             .await
             .map_err(db)?;
     let merged = adapters::merge_metadata(previous, normalized);
@@ -95,7 +97,6 @@ pub(super) async fn apply_metadata(
         return Err(err(StatusCode::BAD_REQUEST, "metadata_too_large"));
     }
 
-    let mut tx = auth.store.pool().begin().await.map_err(db)?;
     query("UPDATE inventory_works SET manual_json=? WHERE id=?")
         .bind(&meta_str)
         .bind(&input.work_id)

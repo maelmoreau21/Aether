@@ -222,9 +222,15 @@ fn mp4(file: &mut File, video_index: u32) -> io::Result<(Vec<u64>, u64, bool)> {
     let mut wanted = next_sync()?;
     let mut offsets = ctts.map(|(signed, table)| (signed, table.as_chunks::<8>().0.iter()));
     let (mut offset_left, mut offset) = (0u64, 0i128);
+    const MAX_SAMPLES: u64 = 4_000_000;
+    let mut total_samples = 0u64;
     let (mut sample, mut decode) = (1u64, 0i128);
     for run in stts.as_chunks::<8>().0 {
         let (count, delta) = (be(run, 0, 4)?, i128::from(be(run, 4, 4)? as u32));
+        total_samples = total_samples
+            .checked_add(count)
+            .filter(|&n| n <= MAX_SAMPLES)
+            .ok_or_else(|| unsupported("too many samples"))?;
         for _ in 0..count {
             if let Some((signed, table)) = offsets.as_mut() {
                 if offset_left == 0 {

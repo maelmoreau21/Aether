@@ -1008,11 +1008,7 @@ pub fn local_security_with_store(
         .layer(middleware::from_fn(move |req: Request, next: Next| {
             let store = store_for_scopes.clone();
             async move {
-                let bearer = req
-                    .headers()
-                    .get(header::AUTHORIZATION)
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.strip_prefix("Bearer "))
+                let bearer = auth::bearer_token(req.headers())
                     .filter(|t| api_keys::is_api_key_token(t))
                     .map(str::to_owned);
                 if let (Some(token), Some(store)) = (bearer, store) {

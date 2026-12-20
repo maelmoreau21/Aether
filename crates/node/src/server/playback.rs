@@ -106,12 +106,7 @@ pub(super) async fn prepare_asset(
     let Some(entry) = entry else {
         return cors_error_response(StatusCode::NOT_FOUND, "asset_unknown");
     };
-    if !state
-        .config
-        .allowed_roots
-        .iter()
-        .any(|root| Path::new(&entry.root_snapshot).starts_with(root))
-    {
+    if !super::state::root_within_allowed(&entry.root_snapshot, &state.config.allowed_roots) {
         return cors_error_response(StatusCode::FORBIDDEN, "root_denied");
     }
     let native_audio = Component::opus_chunk(component);
@@ -382,6 +377,9 @@ pub(super) fn chapter_request(
     let (time, duration, width, quality) = crate::chapter_images::parameters(query)?;
     let inv = state.inventory.read().unwrap_or_else(|e| e.into_inner());
     let asset = inv.assets.get(id)?;
+    if !super::state::root_within_allowed(&asset.root_snapshot, &state.config.allowed_roots) {
+        return None;
+    }
     Some(crate::trickplay::TrickplayRequest {
         asset_id: id.into(),
         media_root: PathBuf::from(&asset.root_snapshot),
@@ -407,6 +405,9 @@ pub(super) fn trickplay_request(
     let (columns, rows) = crate::trickplay::grid_parameters(query)?;
     let inv = state.inventory.read().unwrap_or_else(|e| e.into_inner());
     let asset = inv.assets.get(id)?;
+    if !super::state::root_within_allowed(&asset.root_snapshot, &state.config.allowed_roots) {
+        return None;
+    }
     Some(crate::trickplay::TrickplayRequest {
         asset_id: id.into(),
         media_root: PathBuf::from(&asset.root_snapshot),

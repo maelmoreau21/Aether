@@ -33,6 +33,7 @@ export function readPackets(bytes: Uint8Array): Packet[] {
   const mdhd = find(bytes, ['moov', 'trak', 'mdia', 'mdhd']);
   if (!mdhd) throw new Error('invalid MP4 header');
   const scale = view.getUint32(mdhd.body + (view.getUint8(mdhd.body) === 1 ? 20 : 12));
+  if (!scale) throw new Error('invalid MP4 timescale');
   const packets: Packet[] = [];
   for (const moof of fragments) {
     const traf = find(bytes, ['traf'], moof.body, moof.end);
@@ -58,7 +59,7 @@ export function readPackets(bytes: Uint8Array): Packet[] {
         if (flags & 0x200) { sampleSize = view.getUint32(entry); entry += 4; }
         if (flags & 0x400) entry += 4;
         if (flags & 0x800) entry += 4;
-        if (data + sampleSize > bytes.length) throw new Error('truncated MP4 fragment');
+        if (data < 0 || data + sampleSize > bytes.length) throw new Error('truncated MP4 fragment');
         packets.push({ time: time / scale - TIMELINE_OFFSET, data: bytes.subarray(data, data + sampleSize) });
         data += sampleSize; time += sampleDuration;
       }

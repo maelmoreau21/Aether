@@ -29,7 +29,7 @@ impl CacheDirectory {
                 }
                 path
             }
-            None => std::env::temp_dir().join("media-preparation-v2"),
+            None => crate::data_subdir("MEDIA_PREPARATION_CACHE_DIR", "cache/preparation"),
         };
         Self::in_root(&root)
     }
@@ -55,7 +55,9 @@ impl CacheDirectory {
             }
         }
         let lock_path = root.join("allocation.lock");
-        if lock_path.exists() && fs::symlink_metadata(&lock_path)?.file_type().is_symlink() {
+        if fs::symlink_metadata(&lock_path)
+            .is_ok_and(|meta| meta.file_type().is_symlink())
+        {
             return Err(io::Error::other("invalid cache lock"));
         }
         let global = OpenOptions::new()
@@ -99,7 +101,7 @@ impl CacheDirectory {
             if lease.try_lock().is_ok() {
                 drop(lease);
                 // Root is private, allocation serialized, and active entries hold their lease.
-                fs::remove_dir_all(entry.path())?;
+                let _ = fs::remove_dir_all(entry.path());
             }
         }
         let directory = tempfile::Builder::new().prefix("entry-").tempdir_in(root)?;

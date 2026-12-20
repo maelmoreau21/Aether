@@ -79,7 +79,7 @@ fn strip_windows_verbatim(path: &std::path::Path) -> &std::path::Path {
     path
 }
 
-fn root_within_allowed(root_snapshot: &str, allowed_roots: &[PathBuf]) -> bool {
+pub(super) fn root_within_allowed(root_snapshot: &str, allowed_roots: &[PathBuf]) -> bool {
     let path = std::path::Path::new(root_snapshot);
     if !path.is_absolute()
         || path

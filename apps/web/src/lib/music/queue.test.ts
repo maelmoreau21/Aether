@@ -1,5 +1,5 @@
 import {get} from 'svelte/store';
-import {afterEach,describe,it,expect} from 'vitest';
+import {afterEach,describe,it,expect,vi} from 'vitest';
 import {musicQueue,playMusic,nextMusic,removeMusic,moveMusic,toggleShuffle,clearMusic,enqueueMusic,playNext,shuffleTracks} from './queue';
 const tracks=Array.from({length:3},(_,i)=>({id:String(i),title:`Track ${i}`,artist:'Artist',album:'Album',mime:'audio/ogg',codec:'opus',duration:12}));
 afterEach(clearMusic);
@@ -29,5 +29,20 @@ describe('music queue',()=>{
   it('bounds the queue and clears private titles on session teardown',()=>{
     playMusic(Array.from({length:1000},(_,i)=>({...tracks[0],id:String(i)})),800);expect(get(musicQueue).tracks).toHaveLength(300);expect(get(musicQueue).tracks[get(musicQueue).index].id).toBe('800');
     playMusic(Array.from({length:700},()=>tracks[0]));enqueueMusic(tracks[1]);expect(get(musicQueue).tracks).toHaveLength(500);clearMusic();expect(get(musicQueue).tracks).toEqual([]);
+  });
+  it('stores the queue in sessionStorage rather than localStorage',async()=>{
+    const makeStorage=()=>{const data=new Map<string,string>();return{getItem:(k:string)=>data.get(k)??null,setItem:(k:string,v:string)=>{data.set(k,v);},removeItem:(k:string)=>{data.delete(k);}};};
+    const local=makeStorage();const session=makeStorage();
+    local.setItem('aether.music.queue',JSON.stringify({tracks:[tracks[0]],index:0,repeat:'off'}));
+    vi.stubGlobal('localStorage',local);vi.stubGlobal('sessionStorage',session);
+    try{
+      vi.resetModules();
+      const mod=await import('./queue');
+      expect(get(mod.musicQueue).tracks).toEqual([]);
+      expect(local.getItem('aether.music.queue')).toBeNull();
+      mod.playMusic([tracks[0]]);
+      expect(local.getItem('aether.music.queue')).toBeNull();
+      expect(JSON.parse(session.getItem('aether.music.queue')??'{}').tracks).toHaveLength(1);
+    }finally{vi.unstubAllGlobals();}
   });
 });

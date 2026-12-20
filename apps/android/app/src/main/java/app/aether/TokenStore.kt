@@ -70,9 +70,9 @@ class TokenStore(context: Context) {
         return Token(access, expiresAt.toLongOrNull() ?: return null)
     }
 
-    private fun open(name: String): String? {
+    private fun open(name: String): String? = synchronized(LOCK) {
         val sealed = prefs.getString(name, null) ?: return null
-        return runCatching {
+        runCatching {
             val bytes = Base64.decode(sealed, Base64.NO_WRAP)
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, IV_BYTES))
@@ -80,15 +80,17 @@ class TokenStore(context: Context) {
         }.getOrNull()
     }
 
-    private fun seal(name: String, text: String?) {
+    private fun seal(name: String, text: String?) = synchronized(LOCK) {
         if (text == null) {
             prefs.edit().remove(name).apply()
             return
         }
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        val sealed = cipher.iv + cipher.doFinal(text.toByteArray())
-        prefs.edit().putString(name, Base64.encodeToString(sealed, Base64.NO_WRAP)).apply()
+        runCatching {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, key())
+            val sealed = cipher.iv + cipher.doFinal(text.toByteArray())
+            prefs.edit().putString(name, Base64.encodeToString(sealed, Base64.NO_WRAP)).apply()
+        }
     }
 
     private fun key(): SecretKey {
@@ -105,6 +107,7 @@ class TokenStore(context: Context) {
     }
 
     private companion object {
+        val LOCK = Any()
         const val KEYSTORE = "AndroidKeyStore"
         const val ALIAS = "aether-device-token"
         const val TRANSFORMATION = "AES/GCM/NoPadding"

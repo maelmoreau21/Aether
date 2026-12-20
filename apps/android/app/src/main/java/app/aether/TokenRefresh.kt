@@ -23,8 +23,8 @@ class TokenRefresh(context: Context, params: WorkerParameters) : CoroutineWorker
         val store = TokenStore(applicationContext)
         val server = store.server ?: return Result.success()
         val device = "${Build.MANUFACTURER} ${Build.MODEL}"
-        // The accounts set aside stay signed in too; one that was revoked leaves the list.
-        store.setParked(store.parked().mapNotNull { account ->
+        val initialParked = store.parked()
+        val refreshedParked = initialParked.mapNotNull { account ->
             try {
                 val other = AetherClient(server, device, account.token)
                 other.me()
@@ -35,17 +35,25 @@ class TokenRefresh(context: Context, params: WorkerParameters) : CoroutineWorker
             } catch (e: ClientException) {
                 account
             }
-        })
+        }
+        // Only persist if the server and parked list were not modified while refreshing.
+        if (store.server == server && store.parked() == initialParked) {
+            store.setParked(refreshedParked)
+        }
         val token = store.load() ?: return Result.success()
         return try {
             val client = AetherClient(server, device, token)
             // `me` also counts as activity for the idle limit; refresh rotates before the absolute one.
             client.me()
             client.refreshIfDue(MARGIN_SECONDS)
-            store.save(client.token())
+            if (store.server == server && store.load()?.access == token.access) {
+                store.save(client.token())
+            }
             Result.success()
         } catch (e: ClientException.Unauthorized) {
-            store.save(null) // revoked or expired: the app will ask to sign in
+            if (store.server == server && store.load()?.access == token.access) {
+                store.save(null) // revoked or expired: the app will ask to sign in
+            }
             Result.success()
         } catch (e: ClientException) {
             Result.retry()

@@ -67,6 +67,7 @@ export class AudioEnhancer {
       this.chains.set(element, chain);
       this.elements.add(element);
     }
+    this.pruneDisconnected();
     const settings = enhancementSettings(mode);
     const now = this.context!.currentTime;
     chain.compressor.threshold.setValueAtTime(settings.threshold, now);
@@ -80,12 +81,23 @@ export class AudioEnhancer {
     return true;
   }
 
+  /** Disconnects and forgets elements that are no longer attached to the document. */
+  private pruneDisconnected() {
+    for (const element of this.elements) {
+      if (element.isConnected) continue;
+      const chain = this.chains.get(element);
+      if (chain) {
+        try { chain.source.disconnect(); chain.compressor.disconnect(); chain.gain.disconnect(); } catch { /* Already disconnected. */ }
+        this.chains.delete(element);
+      }
+      this.elements.delete(element);
+    }
+  }
+
   /** Re-applies the current mode to every element still attached to the page. */
   refresh() {
-    for (const element of this.elements) {
-      if (!element.isConnected) { this.elements.delete(element); continue; }
-      this.apply(element, this.mode);
-    }
+    this.pruneDisconnected();
+    for (const element of this.elements) this.apply(element, this.mode);
   }
 
   resume() { if (this.context?.state === 'suspended') void this.context.resume().catch(() => {}); }

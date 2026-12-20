@@ -126,6 +126,7 @@ fun WebScreen(model: AetherViewModel) {
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     if (sameOrigin(request.url)) return false
+                    if (!request.isForMainFrame) return true
                     // Links to other sites (trailers, providers, help) open in the browser.
                     // Web addresses only: a page must not hand an intent:, file:, content: or
                     // aether: address (this application's own sign-in return) to the system.

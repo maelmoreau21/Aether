@@ -4,9 +4,10 @@ export interface MusicQueueState {tracks:MusicTrack[];index:number;playing:boole
 const STORAGE_KEY='aether.music.queue';
 function loadInitialQueue():MusicQueueState{
   const empty:MusicQueueState={tracks:[],index:0,playing:false,repeat:'off'};
-  if(typeof localStorage==='undefined')return empty;
+  if(typeof localStorage!=='undefined'){try{localStorage.removeItem(STORAGE_KEY);}catch{/* Ignore storage errors. */}}
+  if(typeof sessionStorage==='undefined')return empty;
   try{
-    const raw=localStorage.getItem(STORAGE_KEY);
+    const raw=sessionStorage.getItem(STORAGE_KEY);
     if(!raw)return empty;
     const parsed=JSON.parse(raw) as Partial<MusicQueueState>;
     if(!Array.isArray(parsed.tracks))return empty;
@@ -20,10 +21,10 @@ function loadInitialQueue():MusicQueueState{
 }
 export const musicQueue=writable<MusicQueueState>(loadInitialQueue());
 musicQueue.subscribe(q=>{
-  if(typeof localStorage==='undefined')return;
+  if(typeof sessionStorage==='undefined')return;
   try{
-    if(!q.tracks.length)localStorage.removeItem(STORAGE_KEY);
-    else localStorage.setItem(STORAGE_KEY,JSON.stringify({tracks:q.tracks,index:q.index,repeat:q.repeat,order:q.order}));
+    if(!q.tracks.length)sessionStorage.removeItem(STORAGE_KEY);
+    else sessionStorage.setItem(STORAGE_KEY,JSON.stringify({tracks:q.tracks,index:q.index,repeat:q.repeat,order:q.order}));
   }catch{/* Ignore storage quota errors. */}
 });
 export function playMusic(tracks:MusicTrack[],index=0){if(!tracks.length)return;const start=Math.max(0,Math.min(index,tracks.length-1));const first=Math.max(0,start-100);musicQueue.set({tracks:tracks.slice(first,first+500),index:start-first,playing:true,repeat:get(musicQueue).repeat});}

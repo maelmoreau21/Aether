@@ -145,11 +145,13 @@ export class SegmentedAudio extends ExternalAudio {
       // Keep ordinary startup dedicated to the current window. Close to its
       // end, the decoder may need packets from the next window to complete a
       // seek/HAVE_FUTURE_DATA; waiting for load() first would deadlock startup.
-      // Give the Node and a mobile connection more time to prepare the next
-      // window during playback. Neither path loads more than two windows.
+      // Give the Node and a mobile connection (4G handoffs) enough headroom to
+      // prepare upcoming windows during playback without starving the buffer.
       const remaining = (current + 1) * SECONDS - target;
-      const needsFollowingWindow = remaining <= (onlyCurrent ? .5 : 8);
-      for (const chunk of needsFollowingWindow ? [current, current + 1] : [current]) {
+      const chunks = onlyCurrent
+        ? (remaining <= .5 ? [current, current + 1] : [current])
+        : (remaining <= 8 ? [current, current + 1, current + 2] : [current, current + 1]);
+      for (const chunk of chunks) {
         if (this.closed || epoch !== this.seekEpoch) return;
         // No window starts after the end; the last one must not pass for it below.
         if (chunk * SECONDS >= this.duration()) continue;
@@ -164,21 +166,40 @@ export class SegmentedAudio extends ExternalAudio {
         const started=performance.now();
         let bytes: ArrayBuffer;
         try {
-          const response = await fetch(`${this.prefix}${chunk}`, {signal:controller.signal});
-          if (!response.ok) throw new Error(`Préparation audio segment ${chunk} : HTTP ${response.status} (${response.headers.get('x-media-preparation-error') ?? 'source indisponible'}).`);
-          const length = response.headers.get('content-length');
-          const size = length === null ? undefined : Number(length);
-          if (size !== undefined && (!Number.isFinite(size) || size <= 0 || size > this.maxBytes)) throw new Error(tr('invalid_audio_segment_size'));
-          const reader=response.body?.getReader();if(!reader)throw new Error(tr('empty_audio_segment'));
-          const parts:Uint8Array[]=[];let total=0;
-          try {
-            while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;
-              if(total>this.maxBytes){await reader.cancel();throw new Error(tr('audio_segment_too_large'));}parts.push(value);}
-          } finally {reader.releaseLock();}
-          if(total===0 || (size!==undefined && total!==size))throw new Error(tr('audio_segment_truncated'));
-          const data=new Uint8Array(total);let cursor=0;for(const part of parts){data.set(part,cursor);cursor+=part.byteLength;}
+          let data: Uint8Array | undefined;
+          let lastError: unknown;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            if (this.closed || epoch !== this.seekEpoch) return;
+            try {
+              const response = await fetch(`${this.prefix}${chunk}`, {signal:controller.signal});
+              if (!response.ok) {
+                const retryable = response.status === 429 || response.status === 502 || response.status === 503 || response.status === 504;
+                const err = new Error(`Préparation audio segment ${chunk} : HTTP ${response.status} (${response.headers.get('x-media-preparation-error') ?? 'source indisponible'}).`);
+                if (retryable && attempt < 2) { lastError = err; await new Promise(r => setTimeout(r, attempt === 0 ? 400 : 900)); continue; }
+                throw err;
+              }
+              const length = response.headers.get('content-length');
+              const size = length === null ? undefined : Number(length);
+              if (size !== undefined && (!Number.isFinite(size) || size <= 0 || size > this.maxBytes)) throw new Error(tr('invalid_audio_segment_size'));
+              const reader=response.body?.getReader();if(!reader)throw new Error(tr('empty_audio_segment'));
+              const parts:Uint8Array[]=[];let total=0;
+              try {
+                while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;
+                  if(total>this.maxBytes){await reader.cancel();throw new Error(tr('audio_segment_too_large'));}parts.push(value);}
+              } finally {reader.releaseLock();}
+              if(total===0 || (size!==undefined && total!==size))throw new Error(tr('audio_segment_truncated'));
+              data=new Uint8Array(total);let cursor=0;for(const part of parts){data.set(part,cursor);cursor+=part.byteLength;}
+              break;
+            } catch (err) {
+              if (this.closed || epoch !== this.seekEpoch || controller.signal.aborted) throw err;
+              lastError = err;
+              if (attempt < 2) { await new Promise(r => setTimeout(r, attempt === 0 ? 400 : 900)); continue; }
+              throw err;
+            }
+          }
+          if (!data) throw lastError ?? new Error(tr('empty_audio_segment'));
           bytes=this.convert ? await this.convert(data.buffer,chunk*SECONDS,SECONDS,controller.signal) : data.buffer;
-          console.info('[media audio]', {stage:'segment-ready',chunk,bytes:total,elapsedMs:Math.round(performance.now()-started)});
+          console.info('[media audio]', {stage:'segment-ready',chunk,bytes:data.byteLength,elapsedMs:Math.round(performance.now()-started)});
         } catch (error) {
           if(this.closed || epoch!==this.seekEpoch)return;
           if(controller.signal.aborted) throw new Error(tr('audio_segment_preparation_cancelled_or_timed'));

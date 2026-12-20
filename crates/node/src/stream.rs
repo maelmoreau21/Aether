@@ -249,7 +249,13 @@ impl http_body::Body for ChunkedFileBody {
             std::task::Poll::Ready(Ok(())) => {
                 let n = read_buf.filled().len();
                 if n == 0 {
-                    this.remaining = 0;
+                    if this.remaining > 0 {
+                        this.remaining = 0;
+                        return std::task::Poll::Ready(Some(Err(std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            "media file truncated during streaming",
+                        ))));
+                    }
                     std::task::Poll::Ready(None)
                 } else {
                     // SAFETY: `read_buf` initialized `n` bytes in `this.buf`'s spare capacity.

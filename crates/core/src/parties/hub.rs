@@ -105,6 +105,9 @@ impl PartyRoom {
     }
 
     pub fn can_user_control(&self, user_id: &str) -> bool {
+        if !self.participants.contains_key(user_id) {
+            return false;
+        }
         if user_id == self.host_user_id {
             return true;
         }

@@ -113,8 +113,10 @@ async fn active(
     headers: &HeaderMap,
 ) -> Result<Option<super::Authenticated>, (StatusCode, &'static str)> {
     state.check_origin(headers).map_err(|s| (s, "forbidden"))?;
-    let Ok(identity) = state.authenticate(headers).await else {
-        return Ok(None);
+    let identity = match state.authenticate(headers).await {
+        Ok(identity) => identity,
+        Err(StatusCode::UNAUTHORIZED) => return Ok(None),
+        Err(status) => return Err((status, "forbidden")),
     };
     if identity.bearer {
         return Err((StatusCode::BAD_REQUEST, "cookie_required"));

@@ -261,17 +261,20 @@ pub fn start_channel_worker(state: NodeServerState) -> tokio::task::JoinHandle<(
                                     serde_json::from_value::<RotateSecretRequest>(cmd.payload)
                                 {
                                     let _identity_change = state.identity_changes.lock().await;
-                                    let changed = {
+                                    let (changed, prev) = {
                                         let mut guard = state
                                             .identity
                                             .write()
                                             .unwrap_or_else(|e| e.into_inner());
-                                        apply_channel_rotation(&mut guard, rot)
+                                        let prev = guard.clone();
+                                        (apply_channel_rotation(&mut guard, rot), prev)
                                     };
                                     // The next poll signs with the new key: the Core promotes
                                     // it then (two-phase rotation) and refuses the old one.
-                                    if changed {
-                                        let _ = state.persist_identity().await;
+                                    // Roll back if persisting fails so the old key stays valid after restart.
+                                    if changed && state.persist_identity().await.is_err() {
+                                        *state.identity.write().unwrap_or_else(|e| e.into_inner()) =
+                                            prev;
                                     }
                                 }
                             }
@@ -460,7 +463,17 @@ async fn handle_channel_stream_relay(state: NodeServerState, req: StreamRelayReq
             builder = builder.header(header::IF_NONE_MATCH, etag);
         }
     }
-    let synthetic_req = builder.body(Body::empty()).unwrap_or_default();
+    let Ok(synthetic_req) = builder.body(Body::empty()) else {
+        let _ = send_stream_uplink_error(
+            &state,
+            core_url,
+            &identity,
+            &req.stream_id,
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+        return;
+    };
 
     if let Some(parameters) = req.target_kind.strip_prefix("chapter-image:") {
         let query = parameters

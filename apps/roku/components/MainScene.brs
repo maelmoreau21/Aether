@@ -197,7 +197,9 @@ sub onCatalog(kind as String, status as Integer, json as Dynamic)
             item.id = work.id
             item.title = work.title
             item.addFields({ kind: work.kind })
-            if work.posterUrl <> invalid then item.HDPosterUrl = m.server + work.posterUrl
+            if type(work.posterUrl) = "roString" and Left(work.posterUrl, 1) = "/" and Left(work.posterUrl, 2) <> "//" and Instr(1, work.posterUrl, "@") = 0 and Instr(1, work.posterUrl, "://") = 0 then
+                item.HDPosterUrl = m.server + work.posterUrl
+            end if
         end for
     end if
     m.rows[kind] = row

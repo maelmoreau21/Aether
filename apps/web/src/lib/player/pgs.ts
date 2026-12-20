@@ -116,7 +116,11 @@ export function parsePgs(bytes: Uint8Array): DisplaySet[] {
 }
 
 /** Run-length decoding of one object into RGBA pixels (as 32-bit words). */
+const MAX_PGS_PIXELS = 4096 * 4096;
 export function decodeObject(object: PgsObject, palette: Uint32Array): Uint32Array<ArrayBuffer> {
+  if (object.width <= 0 || object.height <= 0 || object.width * object.height > MAX_PGS_PIXELS) {
+    throw new RangeError('PGS object dimensions exceed limit');
+  }
   const pixels = new Uint32Array(new ArrayBuffer(object.width * object.height * 4));
   const data = object.data;
   let x = 0, y = 0, index = 0;
@@ -234,18 +238,25 @@ export class PgsRenderer {
     for (const composition of set.compositions) {
       const object = set.objects.get(composition.object);
       if (!object || !object.width || !object.height) continue;
-      const pixels = decodeObject(object, set.palette);
-      const image = new ImageData(new Uint8ClampedArray(pixels.buffer), object.width, object.height);
-      const crop = composition.crop;
-      if (crop) this.context.putImageData(image, composition.x - crop.x, composition.y - crop.y, crop.x, crop.y, crop.width, crop.height);
-      else this.context.putImageData(image, composition.x, composition.y);
+      try {
+        const pixels = decodeObject(object, set.palette);
+        const image = new ImageData(new Uint8ClampedArray(pixels.buffer), object.width, object.height);
+        const crop = composition.crop;
+        if (crop) this.context.putImageData(image, composition.x - crop.x, composition.y - crop.y, crop.x, crop.y, crop.width, crop.height);
+        else this.context.putImageData(image, composition.x, composition.y);
+      } catch {
+        // Ignore malformed subtitle objects instead of crashing the render loop.
+      }
     }
   }
 
   async destroy() {
     this.disposed = true;
-    const video = this.video as HTMLVideoElement & { cancelVideoFrameCallback?: (handle: number) => void };
-    if (this.frame !== undefined) { video.cancelVideoFrameCallback?.(this.frame); cancelAnimationFrame(this.frame); }
+    const video = this.video as HTMLVideoElement & { requestVideoFrameCallback?: unknown; cancelVideoFrameCallback?: (handle: number) => void };
+    if (this.frame !== undefined) {
+      if (video.requestVideoFrameCallback && video.cancelVideoFrameCallback) video.cancelVideoFrameCallback(this.frame);
+      else cancelAnimationFrame(this.frame);
+    }
     for (const event of ['timeupdate', 'seeked', 'play', 'loadedmetadata']) this.video.removeEventListener(event, this.schedule);
     this.observer?.disconnect();
     this.canvas.remove();

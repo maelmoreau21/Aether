@@ -750,6 +750,11 @@ pub async fn merge_works_tx(
             ids.push(trimmed.to_owned());
         }
     }
+    if ids.is_empty() {
+        return Err(sqlx::Error::Protocol(
+            "merge_works_tx requires at least one work id".into(),
+        ));
+    }
     // Check existing group memberships to capture snapshot for undo
     let mut previous_memberships: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut existing_group_id: Option<String> = None;

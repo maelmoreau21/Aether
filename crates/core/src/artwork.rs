@@ -420,10 +420,12 @@ async fn lock_artwork(
     Json(input): Json<LockInput>,
 ) -> Result<StatusCode, StatusCode> {
     allowed(&auth, &headers, &work, true).await?;
+    let mut conn = auth.store.pool().acquire().await.map_err(db)?;
+    let mut tx = crate::database::begin_write(&mut conn).await.map_err(db)?;
     let existing: Option<Option<String>> =
         query_scalar("SELECT manual_json FROM inventory_works WHERE id=?")
             .bind(&work)
-            .fetch_optional(auth.store.pool())
+            .fetch_optional(&mut *tx)
             .await
             .map_err(db)?;
     let Some(manual_raw) = existing else {
@@ -437,9 +439,10 @@ async fn lock_artwork(
     query("UPDATE inventory_works SET manual_json=? WHERE id=?")
         .bind(manual.to_string())
         .bind(&work)
-        .execute(auth.store.pool())
+        .execute(&mut *tx)
         .await
         .map_err(db)?;
+    tx.commit().await.map_err(db)?;
     crate::inventory::catalogue_changed(&auth.store).await;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -527,11 +527,13 @@ private fun codeText(code: String) = if (code.length > 4) "${code.take(4)}–${c
 private fun PairingCode(pairing: Pairing) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
         val width = pairing.qrWidth.toInt()
-        Canvas(Modifier.size(220.dp).clip(SquircleShape(12.dp)).background(Color.White).padding(12.dp)) {
-            val cell = size.minDimension / width
-            pairing.qrModules.forEachIndexed { index, dark ->
-                if (dark) {
-                    drawRect(Color.Black, Offset((index % width) * cell, (index / width) * cell), Size(cell, cell))
+        if (width > 0) {
+            Canvas(Modifier.size(220.dp).clip(SquircleShape(12.dp)).background(Color.White).padding(12.dp)) {
+                val cell = size.minDimension / width
+                pairing.qrModules.forEachIndexed { index, dark ->
+                    if (dark) {
+                        drawRect(Color.Black, Offset((index % width) * cell, (index / width) * cell), Size(cell, cell))
+                    }
                 }
             }
         }
@@ -564,7 +566,14 @@ private fun rememberPosterLoader(model: AetherViewModel): ImageLoader {
             .addInterceptor { chain ->
                 val request = chain.request()
                 val token = model.client?.token()?.access
-                val ours = token != null && request.url.host == model.serverHost()
+                val server = model.serverAddress?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() }
+                val serverScheme = server?.scheme?.lowercase()
+                val serverPort = server?.port?.takeIf { it > 0 } ?: if (serverScheme == "https") 443 else 80
+                val ours = token != null &&
+                    server != null &&
+                    request.url.scheme.equals(serverScheme, ignoreCase = true) &&
+                    request.url.host.equals(server.host, ignoreCase = true) &&
+                    request.url.port == serverPort
                 chain.proceed(if (ours) request.newBuilder().header("Authorization", "Bearer $token").build() else request)
             }
             .build()
@@ -958,7 +967,10 @@ private fun PlayerScreen(model: AetherViewModel, work: Work, startAt: Double?) {
             Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.send_to), color = Color.White)
                 others.forEach { device ->
-                    TextButton(onClick = { model.sendTo(device, progressId!!, player.currentPosition / 1000.0) }) { Text(device.name) }
+                    val currentId = progressId
+                    if (currentId != null) {
+                        TextButton(onClick = { model.sendTo(device, currentId, player.currentPosition / 1000.0) }) { Text(device.name) }
+                    }
                 }
             }
         }

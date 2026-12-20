@@ -62,6 +62,7 @@ export function getAdjacentSheets(currentSheet: number, sheetCount: number): num
 
 /** Temps (s) correspondant à la position horizontale du pointeur sur la barre. */
 export function clampHoverPosition(clientX: number, rect: { left: number; width: number }, duration: number): number {
+  if (!(rect.width > 0) || !Number.isFinite(duration) || duration <= 0) return 0;
   return Math.max(0, Math.min(duration, ((clientX - rect.left) / rect.width) * duration));
 }
 

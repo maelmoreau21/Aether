@@ -178,7 +178,8 @@ struct EpisodeRow: View {
 
 /// `1:02:03` or `12:34`.
 func clock(_ seconds: Double) -> String {
-    let total = Int(max(0, seconds))
+    guard seconds.isFinite else { return "0:00" }
+    let total = Int(min(max(0, seconds), Double(Int.max / 2)))
     let (h, m, s) = (total / 3600, total / 60 % 60, total % 60)
     return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
 }

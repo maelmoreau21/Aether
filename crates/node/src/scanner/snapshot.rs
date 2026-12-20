@@ -93,7 +93,7 @@ pub fn snapshot(
             if is_excluded(&relative, &text, excluded_patterns) {
                 continue;
             }
-            let Ok(metadata) = entry.metadata() else {
+            let Ok(metadata) = std::fs::symlink_metadata(entry.path()) else {
                 continue;
             };
             if is_linked(&metadata) {

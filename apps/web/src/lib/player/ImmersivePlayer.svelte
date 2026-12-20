@@ -481,7 +481,8 @@
       // Legacy audio windows share the Node's single FFmpeg worker with
       // subtitle extraction. Keep their existing ordering so an extraction
       // cannot starve the next audio window during playback.
-      if (source.audioSegmentUrl && source.audioSegmentMode !== 'absolute') await subtitleLoading;
+      const requiresBurnIn = activeSubtitleTrack?.image === 'burn' || activeSubtitleTrack?.image === 'pgs';
+      if ((source.audioSegmentUrl && source.audioSegmentMode !== 'absolute') || requiresBurnIn) await subtitleLoading.catch(() => {});
       if (restore) { engine.setVolume(restore.volume); engine.setSpeed(restore.speed); }
       if (current !== generation) return;
       hasAutoSkippedIntro = false;

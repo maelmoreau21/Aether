@@ -84,7 +84,9 @@ pub(crate) async fn playable_asset_for_work(
          JOIN inventory_versions v ON v.id=s.version_id \
          JOIN inventory_editions e ON e.id=v.edition_id \
          JOIN libraries l ON l.id=s.library_id \
+         JOIN media_nodes n ON n.id=l.node_id \
          WHERE a.available=1 AND s.root_snapshot=l.root AND l.enabled=1 \
+           AND l.kind IN ('films', 'series') AND n.status != 'revoked' \
            AND e.work_id=COALESCE((SELECT work_id FROM inventory_episodes WHERE id=?), ?) \
          ORDER BY a.id LIMIT 1",
     )
@@ -103,7 +105,9 @@ pub(crate) async fn playable_asset_for_work(
          JOIN inventory_sources s ON s.version_id=v.id \
          JOIN inventory_assets a ON a.source_id=s.id \
          JOIN libraries l ON l.id=s.library_id \
+         JOIN media_nodes n ON n.id=l.node_id \
          WHERE se.series_id=? AND a.available=1 AND s.root_snapshot=l.root AND l.enabled=1 \
+           AND l.kind IN ('films', 'series') AND n.status != 'revoked' \
          ORDER BY CASE WHEN se.season_number=0 THEN 1 ELSE 0 END, se.season_number, ep.episode_number, a.id \
          LIMIT 1",
     )

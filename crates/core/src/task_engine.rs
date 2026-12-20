@@ -762,29 +762,73 @@ async fn filter_automation_claims(
             (task_id, (extension, provider, operation))
         })
         .collect();
+    let mut pending_providers: std::collections::HashMap<String, i64> =
+        std::collections::HashMap::new();
+    let mut pending_extensions: std::collections::HashMap<String, i64> =
+        std::collections::HashMap::new();
+    let mut pending_libraries: std::collections::HashMap<String, i64> =
+        std::collections::HashMap::new();
+    let mut root_library: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    for job in &claimed {
+        let root = if let Some(cached) = root_library.get(&job.library_id) {
+            cached.clone()
+        } else {
+            let resolved: String = query_scalar(
+                "SELECT COALESCE((SELECT parent_id FROM library_folders WHERE library_id=? AND active=1),?)",
+            )
+            .bind(&job.library_id)
+            .bind(&job.library_id)
+            .fetch_one(&mut **tx)
+            .await?;
+            root_library.insert(job.library_id.clone(), resolved.clone());
+            resolved
+        };
+        *pending_libraries.entry(root).or_default() += 1;
+        if let Some((extension, provider, _)) = links.get(&job.id) {
+            *pending_providers.entry(provider.clone()).or_default() += 1;
+            *pending_extensions.entry(extension.clone()).or_default() += 1;
+        }
+    }
     let mut accepted = Vec::with_capacity(claimed.len());
     for job in claimed {
+        let root = root_library
+            .get(&job.library_id)
+            .cloned()
+            .unwrap_or_else(|| job.library_id.clone());
+        if let Some(count) = pending_libraries.get_mut(&root) {
+            *count = (*count - 1).max(0);
+        }
         let Some((extension, provider, operation)) = links.get(&job.id) else {
             accepted.push(job);
             continue;
         };
+        if let Some(count) = pending_providers.get_mut(provider) {
+            *count = (*count - 1).max(0);
+        }
+        if let Some(count) = pending_extensions.get_mut(extension) {
+            *count = (*count - 1).max(0);
+        }
         query("INSERT INTO automation_provider_limits(provider) VALUES(?) ON CONFLICT(provider) DO NOTHING")
             .bind(provider).execute(&mut **tx).await?;
         let (next, interval, provider_limit): (i64,i64,i64) = query_as("SELECT next_allowed_at,min_interval_seconds,max_concurrent FROM automation_provider_limits WHERE provider=?")
             .bind(provider).fetch_one(&mut **tx).await?;
         let extension_limit: i64 = query_scalar("SELECT COALESCE((SELECT max_concurrent FROM automation_policies WHERE extension_id=? AND library_id=COALESCE((SELECT parent_id FROM library_folders WHERE library_id=? AND active=1),?)),1)")
             .bind(extension).bind(&job.library_id).bind(&job.library_id).fetch_one(&mut **tx).await?;
-        let provider_active: i64 = query_scalar("SELECT COUNT(*) FROM automation_task_links a JOIN durable_tasks t ON t.id=a.task_id WHERE a.provider=? AND t.lease_until IS NOT NULL")
-            .bind(provider).fetch_one(&mut **tx).await?;
-        let extension_active: i64 = query_scalar("SELECT COUNT(*) FROM automation_task_links a JOIN durable_tasks t ON t.id=a.task_id WHERE a.extension_id=? AND t.lease_until IS NOT NULL")
-            .bind(extension).fetch_one(&mut **tx).await?;
-        let library_active: i64 = query_scalar("SELECT COUNT(*) \
+        let provider_active: i64 = query_scalar::<_, i64>("SELECT COUNT(*) FROM automation_task_links a JOIN durable_tasks t ON t.id=a.task_id WHERE a.provider=? AND t.lease_until IS NOT NULL")
+            .bind(provider).fetch_one(&mut **tx).await?
+            - pending_providers.get(provider).copied().unwrap_or(0);
+        let extension_active: i64 = query_scalar::<_, i64>("SELECT COUNT(*) FROM automation_task_links a JOIN durable_tasks t ON t.id=a.task_id WHERE a.extension_id=? AND t.lease_until IS NOT NULL")
+            .bind(extension).fetch_one(&mut **tx).await?
+            - pending_extensions.get(extension).copied().unwrap_or(0);
+        let library_active: i64 = query_scalar::<_, i64>("SELECT COUNT(*) \
                 FROM durable_tasks t \
                 WHERE t.lease_until IS NOT NULL AND COALESCE((SELECT parent_id FROM library_folders \
                 WHERE library_id=t.library_id \
                 AND active=1),t.library_id)=COALESCE((SELECT parent_id FROM library_folders \
                 WHERE library_id=? AND active=1),?)")
-            .bind(&job.library_id).bind(&job.library_id).fetch_one(&mut **tx).await?;
+            .bind(&job.library_id).bind(&job.library_id).fetch_one(&mut **tx).await?
+            - pending_libraries.get(&root).copied().unwrap_or(0);
         let max_library_active =
             if !operation.starts_with("intro.") && operation != "metadata.images" {
                 3

@@ -42,17 +42,5 @@ pub(super) fn resolve_allowed_origins(primary_origin: &str) -> Vec<String> {
         }
     }
 
-    if let Ok(issuer) = std::env::var("MEDIA_OIDC_ISSUER")
-        && let Ok(parsed) = url::Url::parse(issuer.trim())
-    {
-        let issuer_origin = parsed.origin().ascii_serialization();
-        if issuer_origin != "null"
-            && issuer_origin != primary_origin
-            && !origins.iter().any(|o| o == &issuer_origin)
-        {
-            origins.push(issuer_origin);
-        }
-    }
-
     origins
 }

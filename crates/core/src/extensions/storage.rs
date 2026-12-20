@@ -148,7 +148,7 @@ pub async fn backup_package(store: &IdentityStore, package: &Package) -> io::Res
             Ok(())
         }
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-            if read(store.plugins_path(), &path, 400_000).await? == bytes {
+            if read(store.plugins_path(), &path, 2 * 1024 * 1024).await? == bytes {
                 Ok(())
             } else {
                 Err(io::Error::other("revision package mismatch"))
@@ -187,7 +187,7 @@ async fn persist_internal(
         let manifest_file = destination.join("manifest.json");
         let module_file = destination.join("module.wasm");
 
-        let stored_package = match read(store.plugins_path(), &package_file, 400000).await {
+        let stored_package = match read(store.plugins_path(), &package_file, 2 * 1024 * 1024).await {
             Ok(stored_bytes) => serde_json::from_slice::<Package>(&stored_bytes).ok(),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) if e.kind() == io::ErrorKind::InvalidData => None,
@@ -424,7 +424,7 @@ pub async fn check_health(store: &IdentityStore) -> PluginStorageHealth {
             missing_count += 1;
             continue;
         }
-        let pkg_ok = read(store.plugins_path(), &dest.join("package.json"), 400000)
+        let pkg_ok = read(store.plugins_path(), &dest.join("package.json"), 2 * 1024 * 1024)
             .await
             .is_ok();
         let manifest_ok = tokio::fs::try_exists(&dest.join("manifest.json"))

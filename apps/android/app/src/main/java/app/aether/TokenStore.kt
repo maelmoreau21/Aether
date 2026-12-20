@@ -80,16 +80,18 @@ class TokenStore(context: Context) {
         }.getOrNull()
     }
 
-    private fun seal(name: String, text: String?) = synchronized(LOCK) {
-        if (text == null) {
-            prefs.edit().remove(name).apply()
-            return
-        }
-        runCatching {
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, key())
-            val sealed = cipher.iv + cipher.doFinal(text.toByteArray())
-            prefs.edit().putString(name, Base64.encodeToString(sealed, Base64.NO_WRAP)).apply()
+    private fun seal(name: String, text: String?) {
+        synchronized(LOCK) {
+            if (text == null) {
+                prefs.edit().remove(name).apply()
+                return
+            }
+            runCatching {
+                val cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(Cipher.ENCRYPT_MODE, key())
+                val sealed = cipher.iv + cipher.doFinal(text.toByteArray())
+                prefs.edit().putString(name, Base64.encodeToString(sealed, Base64.NO_WRAP)).apply()
+            }
         }
     }
 

@@ -72,7 +72,7 @@ class RemoteControl(context: Context, private val scope: CoroutineScope) {
         val (server, token) = target ?: return
         val access = token() ?: return
         socket?.cancel()
-        val url = server.trimEnd('/').replaceFirst(Regex("^https?", RegexOption.IGNORE_CASE)) {
+        val url = Regex("^https?", RegexOption.IGNORE_CASE).replaceFirst(server.trimEnd('/')) {
             if (it.value.equals("https", ignoreCase = true)) "wss" else "ws"
         } + "/api/v1/remote/ws"
         val request = Request.Builder().url(url).header("Authorization", "Bearer $access").build()

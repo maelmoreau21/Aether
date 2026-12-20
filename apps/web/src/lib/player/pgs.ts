@@ -254,7 +254,7 @@ export class PgsRenderer {
     this.disposed = true;
     const video = this.video as HTMLVideoElement & { requestVideoFrameCallback?: unknown; cancelVideoFrameCallback?: (handle: number) => void };
     if (this.frame !== undefined) {
-      if (video.requestVideoFrameCallback && video.cancelVideoFrameCallback) video.cancelVideoFrameCallback(this.frame);
+      if (typeof video.requestVideoFrameCallback === 'function' && typeof video.cancelVideoFrameCallback === 'function') video.cancelVideoFrameCallback(this.frame);
       else cancelAnimationFrame(this.frame);
     }
     for (const event of ['timeupdate', 'seeked', 'play', 'loadedmetadata']) this.video.removeEventListener(event, this.schedule);

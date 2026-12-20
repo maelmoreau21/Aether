@@ -166,7 +166,7 @@ export class SegmentedAudio extends ExternalAudio {
         const started=performance.now();
         let bytes: ArrayBuffer;
         try {
-          let data: Uint8Array | undefined;
+          let data: Uint8Array<ArrayBuffer> | undefined;
           let lastError: unknown;
           for (let attempt = 0; attempt < 3; attempt++) {
             if (this.closed || epoch !== this.seekEpoch) return;

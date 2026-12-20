@@ -34,6 +34,9 @@ impl CacheDirectory {
         Self::in_root(&root)
     }
     fn in_root(root: &Path) -> io::Result<Self> {
+        if let Some(parent) = root.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)?;
+        }
         match fs::create_dir(root) {
             Ok(()) => {
                 #[cfg(unix)]

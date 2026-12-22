@@ -49,6 +49,10 @@ aws-lc-rs = "1"
 wasmi = "=2.0.6"
 boa_engine = "0.22.0"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Memory limit of the MCP script sandbox.
+rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
+
 [dev-dependencies]
 tempfile = "3"
 wat = "1"

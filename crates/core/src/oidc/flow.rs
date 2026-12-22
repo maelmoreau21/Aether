@@ -227,7 +227,8 @@ impl Oidc {
                 .fetch_optional(&self.auth.store.pool)
                 .await
                 {
-                    let _ = crate::database::query("DELETE FROM sessions WHERE user_id=?")
+                    let _ = crate::database::query(crate::profiles::END_ACCOUNT_SESSIONS)
+                        .bind(&existing_id)
                         .bind(&existing_id)
                         .execute(&self.auth.store.pool)
                         .await;
@@ -317,7 +318,8 @@ impl Oidc {
                     .map_err(db)?;
 
                     // Immediately revoke all existing sessions to invalidate stale administrator privileges.
-                    crate::database::query("DELETE FROM sessions WHERE user_id=?")
+                    crate::database::query(crate::profiles::END_ACCOUNT_SESSIONS)
+                        .bind(&id)
                         .bind(&id)
                         .execute(&mut *tx)
                         .await

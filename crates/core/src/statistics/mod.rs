@@ -241,7 +241,7 @@ async fn resolve(auth: &AuthState, actor: &Authenticated, id: &str, music: bool)
                 WHERE t.id=? AND t.available=1 AND t.root_snapshot=l.root AND l.enabled=1 \
                 AND n.status!='revoked' AND (?='administrator' OR EXISTS(SELECT 1 \
                 FROM effective_library_permissions p WHERE p.library_id=l.id AND p.user_id=?)) \
-                AND NOT EXISTS(SELECT 1 FROM parental_policies p WHERE p.user_id=? \
+                AND NOT EXISTS(SELECT 1 FROM effective_parental_policies p WHERE p.user_id=? \
                 AND p.allow_unrated=0)",
         )
         .bind(id)

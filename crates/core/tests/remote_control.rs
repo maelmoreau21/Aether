@@ -219,3 +219,65 @@ async fn a_socket_without_credentials_or_hello_gets_nothing() {
     let first = next(&mut phone, "devices", |_| true).await.unwrap();
     assert_eq!(first["devices"], json!([]));
 }
+
+/// Another site cannot use the browser's cookie: neither to send a command nor to open the
+/// socket, even when an administrator opened the public API to every origin.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_site_cannot_ride_the_session_cookie() {
+    let (temp, origin) = serve().await;
+    let store = IdentityStore::open(&temp.path().join("core.sqlite3"))
+        .await
+        .unwrap();
+    query("INSERT INTO server_settings(singleton,settings_json) VALUES(1,'{\"serverName\":\"Aether\",\"welcomeMessage\":\"\",\"corsHosts\":[\"*\"]}')")
+        .execute(store.pool())
+        .await
+        .unwrap();
+    let http = reqwest::Client::new();
+    let login = http
+        .post(format!("{origin}/api/v1/auth/login"))
+        .header("origin", &origin)
+        .json(&json!({"login": "admin", "password": PASSWORD}))
+        .send()
+        .await
+        .unwrap();
+    let cookie = login.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let csrf = login.json::<Value>().await.unwrap()["csrfToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let command = |csrf: Option<String>| {
+        let mut request = http
+            .post(format!("{origin}/api/v1/remote/command"))
+            .header("origin", &origin)
+            .header("cookie", &cookie)
+            .json(&json!({"to": "tv-1", "action": "pause"}));
+        if let Some(csrf) = csrf {
+            request = request.header("x-csrf-token", csrf);
+        }
+        async move { request.send().await.unwrap().status().as_u16() }
+    };
+    assert_eq!(command(None).await, 403);
+    // With its token the page is heard; no such device is connected.
+    assert_eq!(command(Some(csrf)).await, 404);
+
+    let open = |from: String| {
+        let mut request = format!("{}/api/v1/remote/ws", origin.replace("http", "ws"))
+            .into_client_request()
+            .unwrap();
+        request
+            .headers_mut()
+            .insert("cookie", cookie.parse().unwrap());
+        request
+            .headers_mut()
+            .insert("origin", from.parse().unwrap());
+        async move { tokio_tungstenite::connect_async(request).await.is_ok() }
+    };
+    assert!(open(origin.clone()).await);
+    assert!(!open("https://evil.example".into()).await);
+}

@@ -462,3 +462,30 @@ async fn totp_recovery_and_passkey_ceremonies() {
     assert_eq!(status, StatusCode::OK);
     assert!(cookie.is_some());
 }
+
+#[tokio::test]
+async fn second_factor_guesses_are_bounded_per_account_across_addresses() {
+    let (_temp, state) = setup().await;
+    crate::database::query("INSERT INTO user_totp(user_id,secret,confirmed_at,last_step,created_at) SELECT id,'3132333435363738393031323334353637383930',unixepoch(),0,unixepoch() FROM users")
+        .execute(&state.store.pool)
+        .await
+        .unwrap();
+    // Someone who knows the password changes address and token between guesses.
+    let mut answers = Vec::new();
+    for attempt in 0..12 {
+        let ip = format!("203.0.113.{attempt}");
+        let (_, _, challenge) = password_login(&state, &ip).await;
+        let (status, _, _) = call(
+            &state,
+            "POST",
+            "/api/v1/auth/login/mfa",
+            None,
+            &ip,
+            json!({"mfaToken":challenge["mfaToken"],"code":"000001"}),
+        )
+        .await;
+        answers.push(status);
+    }
+    assert_eq!(answers[..10], [StatusCode::UNAUTHORIZED; 10]);
+    assert_eq!(answers[10..], [StatusCode::TOO_MANY_REQUESTS; 2]);
+}

@@ -28,6 +28,9 @@ pub(super) async fn ws_handler(
     ws: WebSocketUpgrade,
 ) -> Result<impl IntoResponse, Error> {
     let actor = auth.authenticate(&headers).await?;
+    if !auth.socket_origin_allowed(&headers, &actor) {
+        return Err(StatusCode::FORBIDDEN);
+    }
 
     let room_arc = hub
         .get_or_load_room(&id)
@@ -54,7 +57,9 @@ pub(super) async fn ws_handler(
         }
     }
 
-    Ok(ws.on_upgrade(move |socket| handle_socket(socket, room_arc, actor, hub, auth)))
+    Ok(ws
+        .max_message_size(MAX_SOCKET_MESSAGE_BYTES)
+        .on_upgrade(move |socket| handle_socket(socket, room_arc, actor, hub, auth)))
 }
 
 pub(super) async fn handle_socket(
@@ -194,6 +199,8 @@ pub(super) async fn handle_socket(
     // Process incoming client messages; a revoked session closes the socket.
     let mut recheck = tokio::time::interval(crate::auth::LIVE_SESSION_RECHECK);
     recheck.tick().await;
+    let mut window = tokio::time::Instant::now();
+    let mut events = 0u32;
     loop {
         let raw_msg = tokio::select! {
             message = receiver.next() => match message {
@@ -208,6 +215,14 @@ pub(super) async fn handle_socket(
                 break;
             }
         };
+        if window.elapsed() >= std::time::Duration::from_secs(1) {
+            window = tokio::time::Instant::now();
+            events = 0;
+        }
+        events += 1;
+        if events > MAX_EVENTS_PER_SECOND {
+            continue;
+        }
         let text = match raw_msg {
             Message::Text(t) => t,
             Message::Ping(p) => {
@@ -1004,7 +1019,12 @@ pub(super) async fn handle_client_event(
 
         ClientMessage::CreatePoll { question, options } => {
             let clean_q = question.trim();
-            if clean_q.is_empty() || options.len() < 2 || options.len() > 6 {
+            if clean_q.is_empty()
+                || clean_q.chars().count() > MAX_CHAT_LENGTH
+                || options.len() < 2
+                || options.len() > 6
+                || options.iter().any(|o| o.chars().count() > MAX_PARTY_NAME)
+            {
                 return;
             }
 

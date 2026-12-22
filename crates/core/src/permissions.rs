@@ -610,7 +610,7 @@ async fn resolve_visible_libraries(
             // A library with `adminAccess: false` reaches administrators only through an explicit grant.
             let rows = crate::database::query_as::<_, (i64, String, String, String, i64)>(
                 "SELECT CAST(0 AS BIGINT), CAST('' AS TEXT), CAST('' AS TEXT), CAST('' AS TEXT), \
-                 CAST(CASE WHEN EXISTS(SELECT 1 FROM parental_policies WHERE user_id=?) THEN 1 ELSE 0 END AS BIGINT) \
+                 CAST(CASE WHEN EXISTS(SELECT 1 FROM effective_parental_policies WHERE user_id=?) THEN 1 ELSE 0 END AS BIGINT) \
                  UNION ALL \
                  SELECT CAST(1 AS BIGINT), id, root, kind, CAST(0 AS BIGINT) \
                  FROM libraries \

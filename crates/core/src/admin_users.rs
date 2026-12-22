@@ -302,7 +302,8 @@ async fn update(
     }
     query("UPDATE users SET role=?,display_name=?,disabled_at=CASE WHEN ?=1 THEN COALESCE(disabled_at,unixepoch()) ELSE NULL END WHERE id=?").bind(&input.role).bind(input.display_name).bind(i64::from(input.disabled)).bind(&id).execute(&mut *tx).await.map_err(db)?;
     if role != input.role || disabled.is_some() != input.disabled {
-        query("DELETE FROM sessions WHERE user_id=?")
+        query(crate::profiles::END_ACCOUNT_SESSIONS)
+            .bind(&id)
             .bind(&id)
             .execute(&mut *tx)
             .await
@@ -369,7 +370,8 @@ async fn password(
         .execute(&mut *tx)
         .await
         .map_err(db)?;
-    query("DELETE FROM sessions WHERE user_id=?")
+    query(crate::profiles::END_ACCOUNT_SESSIONS)
+        .bind(&id)
         .bind(&id)
         .execute(&mut *tx)
         .await

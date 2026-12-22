@@ -44,6 +44,9 @@ const RECOVERY_CODES: usize = 10;
 /// Wrong second factors accepted per `mfaToken` before it is spent.
 const MFA_ATTEMPTS: i64 = 5;
 const CHALLENGE_SECONDS: i64 = 300;
+/// Second-factor attempts per account and minute, all addresses and `mfaToken`s together: a
+/// known password must not let rotating addresses walk through the million TOTP codes.
+const MFA_ATTEMPTS_PER_ACCOUNT: i64 = 10;
 
 pub(super) fn router() -> Router<AuthState> {
     Router::new()
@@ -388,6 +391,8 @@ async fn login_mfa(
     let Some((user_id, webauthn_hash, bearer)) = row else {
         return Err(fail(StatusCode::UNAUTHORIZED, "mfa_expired"));
     };
+    let account_budget = format!("mfa:{user_id}");
+    throttle(&state, &account_budget, MFA_ATTEMPTS_PER_ACCOUNT).await?;
     let bearer = bearer != 0;
     let origin = if bearer {
         state.check_origin_or_native(&headers)
@@ -438,6 +443,12 @@ async fn login_mfa(
     if spent.rows_affected() != 1 {
         return Err(fail(StatusCode::UNAUTHORIZED, "mfa_expired"));
     }
+    // The owner got in: earlier mistakes no longer count.
+    query("DELETE FROM login_throttle WHERE throttle_key=?")
+        .bind(&account_budget)
+        .execute(&state.store.pool)
+        .await
+        .map_err(db)?;
     Ok(issue_session(&state, &headers, &user_id, bearer).await)
 }
 
@@ -635,7 +646,8 @@ async fn admin_reset(
     ] {
         query(sql).bind(&id).execute(&mut *tx).await.map_err(db)?;
     }
-    query("DELETE FROM sessions WHERE user_id=?")
+    query(crate::profiles::END_ACCOUNT_SESSIONS)
+        .bind(&id)
         .bind(&id)
         .execute(&mut *tx)
         .await

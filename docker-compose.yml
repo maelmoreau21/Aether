@@ -78,7 +78,10 @@ services:
       - MEDIA_PREPARATION_SECONDS=${MEDIA_PREPARATION_SECONDS:-900}
       - MEDIA_DB_ENGINE=${MEDIA_DB_ENGINE:-sqlite}
       - MEDIA_DB_URL=${MEDIA_DB_URL:-}
-      # Backup archives are not encrypted; restrict access to the backup volume.
+      # Backup archives are encrypted: without a key, none is created. 64 hex characters
+      # (openssl rand -hex 32), kept outside this server: an archive is useless without it.
+      - MEDIA_BACKUP_KEY=${MEDIA_BACKUP_KEY:-}
+      - MEDIA_BACKUP_KEY_FILE=${MEDIA_BACKUP_KEY_FILE:-}
       - MEDIA_OIDC_ENABLED=${MEDIA_OIDC_ENABLED:-false}
       - MEDIA_OIDC_ISSUER=${MEDIA_OIDC_ISSUER:-}
       - MEDIA_OIDC_CLIENT_ID=${MEDIA_OIDC_CLIENT_ID:-}

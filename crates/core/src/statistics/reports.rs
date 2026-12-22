@@ -141,7 +141,7 @@ pub(super) async fn select(
         sql.push_str(" AND s.user_id=? AND l.enabled=1 AND n.status!='revoked' AND (?='administrator' \
                 OR EXISTS(SELECT 1 FROM effective_library_permissions p WHERE p.library_id=l.id \
                 AND p.user_id=?)) AND ((s.kind='music' AND t.id IS NOT NULL AND NOT EXISTS(SELECT 1 \
-                FROM parental_policies p WHERE p.user_id=? AND p.allow_unrated=0)) \
+                FROM effective_parental_policies p WHERE p.user_id=? AND p.allow_unrated=0)) \
                 OR (s.kind!='music' AND w.id IS NOT NULL AND ");
         sql.push_str(&crate::product::policy_sql());
         sql.push_str("))");

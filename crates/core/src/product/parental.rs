@@ -34,20 +34,31 @@ pub(crate) async fn access_now(
     user: &str,
     epoch: i64,
 ) -> Result<bool, Error> {
-    let encoded: Option<String> =
-        query_scalar("SELECT access_schedule_json FROM parental_policies WHERE user_id=?")
-            .bind(user)
-            .fetch_optional(&store.pool)
-            .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    match encoded {
-        None => Ok(true),
-        Some(encoded) => {
-            let windows: Vec<AccessWindow> =
-                serde_json::from_str(&encoded).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            Ok(schedule_allows(&windows, epoch))
+    let schedules: Vec<String> = query_scalar(ACCESS_SCHEDULES_SQL)
+        .bind(user)
+        .fetch_all(&store.pool)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    schedules_allow(schedules.iter().map(String::as_str), epoch)
+}
+
+/// Schedules binding a user: its own and, for a profile, its owner's.
+pub(crate) const ACCESS_SCHEDULES_SQL: &str =
+    "SELECT access_schedule_json FROM effective_parental_policies WHERE user_id=?";
+
+/// Whether every schedule is open at `epoch`; an unreadable one is an error, never an access.
+pub(crate) fn schedules_allow<'a>(
+    schedules: impl IntoIterator<Item = &'a str>,
+    epoch: i64,
+) -> Result<bool, Error> {
+    for encoded in schedules {
+        let windows: Vec<AccessWindow> =
+            serde_json::from_str(encoded).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        if !schedule_allows(&windows, epoch) {
+            return Ok(false);
         }
     }
+    Ok(true)
 }
 
 pub(crate) async fn parental(
@@ -182,11 +193,11 @@ pub const AGE_SQL: &str = concat!(
 
 pub fn policy_sql() -> String {
     format!(
-        "NOT EXISTS(SELECT 1 FROM parental_policies policy WHERE policy.user_id=? AND (({AGE_SQL})>policy.maximum_age OR (({AGE_SQL}) IS NULL AND policy.allow_unrated=0) OR {BLOCKED_TAGS_SQL}))"
+        "NOT EXISTS(SELECT 1 FROM effective_parental_policies policy WHERE policy.user_id=? AND (({AGE_SQL})>policy.maximum_age OR (({AGE_SQL}) IS NULL AND policy.allow_unrated=0) OR {BLOCKED_TAGS_SQL}))"
     )
 }
 
-pub const BLOCKED_TAGS_SQL: &str = "EXISTS(SELECT 1 FROM parental_blocked_tags bt WHERE bt.user_id=policy.user_id \
+pub const BLOCKED_TAGS_SQL: &str = "EXISTS(SELECT 1 FROM parental_blocked_tags bt WHERE bt.user_id=policy.subject_id \
         AND (instr(lower(COALESCE(json_extract(w.manual_json,'$.tags'),\
         json_extract(w.editorial_json,'$.tags'),'[]')),bt.tag_json)>0 OR EXISTS(SELECT 1 \
         FROM inventory_episodes te JOIN inventory_seasons ts ON ts.id=te.season_id \
@@ -215,7 +226,7 @@ pub async fn retain_parental_allowed(
         bound.push_bind(id.to_string());
     }
     bound.push_unseparated(
-        ") AND NOT EXISTS(SELECT 1 FROM parental_policies policy WHERE policy.user_id=",
+        ") AND NOT EXISTS(SELECT 1 FROM effective_parental_policies policy WHERE policy.user_id=",
     );
     builder
         .push_bind(user.to_owned())
@@ -266,11 +277,12 @@ pub async fn target_allowed(
     kind: &str,
     target: &str,
 ) -> Result<bool, Error> {
-    let policies: i64 = query_scalar("SELECT COUNT(*) FROM parental_policies WHERE user_id=?")
-        .bind(user)
-        .fetch_one(&store.pool)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let policies: i64 =
+        query_scalar("SELECT COUNT(*) FROM effective_parental_policies WHERE user_id=?")
+            .bind(user)
+            .fetch_one(&store.pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     if policies == 0 {
         return Ok(true);
     }

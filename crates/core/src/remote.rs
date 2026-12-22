@@ -196,6 +196,9 @@ async fn command_http(
         Ok(id) => id,
         Err(status) => return crate::error(status, "authentication_required"),
     };
+    if let Err(status) = state.auth.require_csrf(&headers, &identity) {
+        return crate::error(status, "csrf_required");
+    }
     let ValidatedCommand {
         target,
         action,
@@ -243,6 +246,9 @@ async fn upgrade(
         return resp;
     }
     match state.auth.authenticate(&headers).await {
+        Ok(identity) if !state.auth.socket_origin_allowed(&headers, &identity) => {
+            crate::error(StatusCode::FORBIDDEN, "forbidden")
+        }
         Ok(identity) => ws
             .max_message_size(MAX_MESSAGE_BYTES)
             .on_upgrade(move |socket| session(socket, state, identity.user.id, identity.token_hash))

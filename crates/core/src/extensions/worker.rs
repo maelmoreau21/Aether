@@ -38,8 +38,14 @@ fn binary() -> Option<std::path::PathBuf> {
 
 /// Start one isolated worker. `None` means the worker is unavailable.
 pub(crate) fn spawn() -> Option<Child> {
+    spawn_with(&[])
+}
+
+/// Same isolation, with arguments choosing what the worker runs.
+pub(crate) fn spawn_with(arguments: &[&str]) -> Option<Child> {
     let mut command = Command::new(binary()?);
     command
+        .args(arguments)
         .env_clear()
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -72,7 +78,8 @@ pub(crate) async fn read_frame(stdout: &mut ChildStdout) -> Result<Vec<u8>, Fram
     read_bounded(stdout, MAX_FRAME).await
 }
 
-async fn read_bounded(
+/// Read one length-prefixed frame of at most `maximum` bytes.
+pub(crate) async fn read_bounded(
     reader: &mut (impl AsyncReadExt + Unpin),
     maximum: usize,
 ) -> Result<Vec<u8>, FrameError> {

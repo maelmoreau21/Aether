@@ -420,7 +420,7 @@ fn push_catalogue_filters(
     }
     if has_parental_policy && let Some(user) = &filter.user_id {
         builder
-            .push(" AND NOT EXISTS(SELECT 1 FROM parental_policies policy WHERE policy.user_id=")
+            .push(" AND NOT EXISTS(SELECT 1 FROM effective_parental_policies policy WHERE policy.user_id=")
             .push_bind(user)
             .push(" AND ((")
             .push(crate::product::AGE_SQL)
@@ -592,8 +592,8 @@ async fn compute_state_fingerprints(
     let mut stmt = query(
         "SELECT
            CAST(COALESCE((SELECT gen FROM inventory_cache_generation WHERE id = 1), 0) AS BIGINT),
-           (SELECT COUNT(*) FROM parental_policies WHERE user_id = ?),
-           CAST(COALESCE((SELECT SUM(maximum_age * 7 + allow_unrated * 3 + length(blocked_tags_json) * 19) FROM parental_policies WHERE user_id = ?), 0) AS BIGINT),
+           (SELECT COUNT(*) FROM effective_parental_policies WHERE user_id = ?),
+           CAST(COALESCE((SELECT SUM(maximum_age * 7 + allow_unrated * 3 + length(blocked_tags_json) * 19) FROM effective_parental_policies WHERE user_id = ?), 0) AS BIGINT),
            (SELECT COUNT(*) FROM parental_blocked_tags WHERE user_id = ?),
            CAST(COALESCE((SELECT SUM(length(tag_json)) FROM parental_blocked_tags WHERE user_id = ?), 0) AS BIGINT),
            CAST(COALESCE((SELECT CASE role WHEN 'administrator' THEN 2 ELSE 1 END FROM users WHERE id = ?), 0) AS BIGINT),
@@ -772,7 +772,7 @@ async fn resolve_meta_flags<'a>(
         sqlx::AssertSqlSafe(crate::database::normalize_sql(
             "SELECT \
                CAST(CASE WHEN EXISTS(SELECT 1 FROM media_group_members) THEN 1 ELSE 0 END AS BIGINT), \
-               CAST(CASE WHEN ? = 1 AND EXISTS(SELECT 1 FROM parental_policies WHERE user_id=?) THEN 1 ELSE 0 END AS BIGINT), \
+               CAST(CASE WHEN ? = 1 AND EXISTS(SELECT 1 FROM effective_parental_policies WHERE user_id=?) THEN 1 ELSE 0 END AS BIGINT), \
                CAST(CASE WHEN ? = 1 AND EXISTS(SELECT 1 FROM work_translations WHERE language=?) THEN 1 ELSE 0 END AS BIGINT)",
         )),
     )

@@ -16,6 +16,8 @@
     { id: 'api:write', labelKey: 'scope_api_write' as const },
   ];
   const needsLibraries = $derived(scopes.length === 1 && scopes[0] === 'catalog:read');
+  /** The other scopes act with all of the owner's rights: a library choice would not bound them. */
+  const wholeAccount = $derived(scopes.some(scope => scope !== 'catalog:read'));
   async function load() { try { keys = (await adminRequest<{ keys: Key[] }>('/api/v1/admin/api-keys')).keys; loaded = true; } catch (e) { error = e instanceof Error ? e.message : $t('loading_impossible'); } }
   onMount(() => { void load(); });
   async function create(event: SubmitEvent) {
@@ -61,7 +63,7 @@
     <label><input type="checkbox" bind:checked={neverExpires} disabled={busy} /> {$t('no_expiry_until_revoked')}</label>
     <p>{$t('a_key_without_expiry_can_still')}</p>
     <label>{$t('expiry_in_days')} <input type="number" min="1" max="365" required={!neverExpires} bind:value={days} disabled={busy || neverExpires} /></label>
-    <fieldset disabled={busy}><legend>{$t('libraries_rights_checked_by_the_server')}</legend>{#each libraries.filter(l => l.enabled) as library (library.id)}<label><input type="checkbox" value={library.id} bind:group={libraryIds} /> {library.name}</label>{/each}</fieldset>
+    <fieldset disabled={busy}><legend>{$t('libraries_rights_checked_by_the_server')}</legend>{#if wholeAccount}<p role="note">{$t('api_key_libraries_catalogue_only')}</p>{/if}{#each libraries.filter(l => l.enabled) as library (library.id)}<label><input type="checkbox" value={library.id} bind:group={libraryIds} /> {library.name}</label>{/each}</fieldset>
     <button type="submit" disabled={busy || !scopes.length || (needsLibraries && !libraryIds.length)}>{busy ? 'Création…' : $t('create_the_key')}</button>
   </form>
 </section>

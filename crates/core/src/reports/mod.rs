@@ -84,12 +84,13 @@ fn valid_id(value: &str) -> bool {
     !value.is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
 }
 async fn music_allowed(store: &IdentityStore, user: &str) -> Result<(), Error> {
-    let denied: i64 =
-        query_scalar("SELECT COUNT(*) FROM parental_policies WHERE user_id=? AND allow_unrated=0")
-            .bind(user)
-            .fetch_one(store.pool())
-            .await
-            .map_err(db)?;
+    let denied: i64 = query_scalar(
+        "SELECT COUNT(*) FROM effective_parental_policies WHERE user_id=? AND allow_unrated=0",
+    )
+    .bind(user)
+    .fetch_one(store.pool())
+    .await
+    .map_err(db)?;
     if denied != 0 {
         return Err(err(StatusCode::FORBIDDEN, "parental_restriction"));
     }
@@ -234,11 +235,12 @@ async fn read(store: &IdentityStore, actor: &Authenticated, id: &str) -> Result<
             return Err(err(StatusCode::FORBIDDEN, "parental_restriction"));
         }
     } else if actor.user.role != Role::Administrator {
-        let policies: i64 = query_scalar("SELECT COUNT(*) FROM parental_policies WHERE user_id=?")
-            .bind(&actor.user.id)
-            .fetch_one(store.pool())
-            .await
-            .map_err(db)?;
+        let policies: i64 =
+            query_scalar("SELECT COUNT(*) FROM effective_parental_policies WHERE user_id=?")
+                .bind(&actor.user.id)
+                .fetch_one(store.pool())
+                .await
+                .map_err(db)?;
         if policies != 0 {
             return Err(err(StatusCode::FORBIDDEN, "parental_restriction"));
         }

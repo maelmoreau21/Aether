@@ -491,3 +491,62 @@ async fn mcp_code_mode_search_execute_and_scope_enforcement() {
     assert_eq!(er_parsed["badStatus"], 400);
     assert_eq!(er_parsed["missingStatus"], 404);
 }
+
+/// A script can only end its own process: the Core answers, and keeps answering.
+#[tokio::test]
+async fn hostile_scripts_never_reach_the_core_process() {
+    let (_dir, _store, app, cookie, csrf, user) = setup().await;
+    let created = req(
+        &app,
+        "/api/v1/admin/api-keys",
+        "POST",
+        &cookie,
+        &csrf,
+        "",
+        json!({"name":"MCP","userId":user,"libraryIds":[],"scopes":["mcp","api:read"],"neverExpires":true}),
+    )
+    .await;
+    let token = body_json(created).await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let nested = "[".repeat(100_000);
+    let scripts = [
+        // Overflows the parser, then the JSON conversion of the result.
+        nested.as_str(),
+        "let o = {}; for (let i = 0; i < 90000; i++) { o = { o }; } return o;",
+        // Memory exhaustion by doubling.
+        "let s = 'xxxxxxxxxxxxxxxx'; for (let i = 0; i < 40; i++) { s += s; } return s.length;",
+        // Larger than any script.
+        &" ".repeat(300 * 1024),
+    ];
+    for tool in ["execute", "search"] {
+        for code in &scripts {
+            let answer = req(
+                &app,
+                "/mcp",
+                "POST",
+                "",
+                "",
+                &token,
+                json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":tool,"arguments":{"code":code}}}),
+            )
+            .await;
+            assert_eq!(answer.status(), StatusCode::OK);
+            let blank = tool == "search" && code.trim().is_empty();
+            assert_eq!(body_json(answer).await["result"]["isError"], !blank);
+        }
+    }
+    let answer = req(
+        &app,
+        "/mcp",
+        "POST",
+        "",
+        "",
+        &token,
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute","arguments":{"code":"let n = 0; for (let i = 0; i < 60; i++) { try { aether.get('/api/v1/auth/me'); n++; } catch (e) { break; } } return n;"}}}),
+    )
+    .await;
+    let answer = body_json(answer).await;
+    assert_eq!(answer["result"]["content"][0]["text"], "50", "{answer}");
+}

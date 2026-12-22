@@ -81,10 +81,11 @@ pub(super) async fn allowed(
             return Ok(false);
         }
     } else {
-        let policies: i64 = query_scalar("SELECT COUNT(*) FROM parental_policies WHERE user_id=?")
-            .bind(&channel.recipient_id)
-            .fetch_one(store.pool())
-            .await?;
+        let policies: i64 =
+            query_scalar("SELECT COUNT(*) FROM effective_parental_policies WHERE user_id=?")
+                .bind(&channel.recipient_id)
+                .fetch_one(store.pool())
+                .await?;
         if policies != 0 {
             return Ok(false);
         }

@@ -904,6 +904,7 @@ export const admin = {
   no_expiry: 'Sans expiration',
   create_the_key: 'Créer la clé',
   api_key_scopes_legend: 'Permissions (scopes)',
+  api_key_libraries_catalogue_only: 'Ce choix ne limite que catalog:read. Avec mcp, api:read ou api:write, la clé atteint tout ce que son propriétaire peut voir ou modifier.',
   scope_catalog_read: 'catalog:read — Intégration catalogue en lecture seule',
   scope_mcp: 'mcp — Serveur MCP en mode Code Mode (/mcp)',
   scope_api_read: 'api:read — Accès API en lecture seule (GET /api/v1/*)',

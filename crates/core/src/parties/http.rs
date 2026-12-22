@@ -134,10 +134,11 @@ pub(super) async fn create_party(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     .unwrap_or_else(|| "Séance".to_string());
 
-    let party_name = match input.name {
-        Some(ref n) if !n.trim().is_empty() => n.trim().to_string(),
-        _ => format!("Séance : {media_title}"),
-    };
+    let party_name = input
+        .name
+        .as_deref()
+        .and_then(party_name)
+        .unwrap_or_else(|| format!("Séance : {media_title}"));
 
     let control_mode = input
         .control_mode
@@ -694,10 +695,8 @@ pub(super) async fn update_party_settings(
         return Err(StatusCode::FORBIDDEN);
     }
 
-    if let Some(name) = input.name {
-        if !name.trim().is_empty() {
-            room.name = name.trim().to_string();
-        }
+    if let Some(name) = input.name.as_deref().and_then(party_name) {
+        room.name = name;
     }
     if let Some(mode) = input.control_mode {
         room.control_mode = ControlMode::from_str(&mode);

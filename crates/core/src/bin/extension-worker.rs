@@ -1,4 +1,11 @@
 fn main() {
+    // One script of an MCP client instead of an extension (`aether_core::mcp`).
+    if std::env::args().nth(1).as_deref() == Some(aether_core::mcp::SANDBOX_ARGUMENT) {
+        if aether_core::mcp::sandbox_main().is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
     use aether_core::extensions::runtime::{execute_brokered, last_trap, read_frame, write_frame};
     // Release the initial input lock before guest host-calls read broker replies.
     let invocation = {

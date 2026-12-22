@@ -906,6 +906,7 @@ export const admin: Readonly<Record<keyof typeof source, string>> = {
   no_expiry: 'No expiry',
   create_the_key: 'Create the key',
   api_key_scopes_legend: 'Scopes',
+  api_key_libraries_catalogue_only: 'This choice only limits catalog:read. With mcp, api:read or api:write, the key reaches everything its owner can see or change.',
   scope_catalog_read: 'catalog:read — Read-only catalog integration',
   scope_mcp: 'mcp — Code Mode MCP server (/mcp)',
   scope_api_read: 'api:read — Read-only API access (GET /api/v1/*)',

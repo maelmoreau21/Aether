@@ -1,7 +1,14 @@
 //! Code Mode MCP server (`search` + `execute` over Aether's `/api/v1` API).
+//!
+//! The JavaScript a client sends never runs in the Core: a deeply nested expression overflows
+//! the interpreter's stack and a doubling string exhausts memory, and either would end the
+//! whole server. It runs in the disposable worker process of the extensions (empty
+//! environment, bounded memory, killed at the deadline), which can only ask the Core, over its
+//! pipes, for API calls. The Core makes them with the client's own key and counts them.
 use crate::{
     api_keys::{SCOPE_MCP, has_scope, resolve_bearer},
     auth::AuthState,
+    extensions::{runtime, worker},
 };
 use axum::{
     Json, Router,
@@ -15,7 +22,7 @@ use boa_engine::{
     builtins::promise::PromiseState, js_string, object::ObjectInitializer, property::Attribute,
 };
 use http_body_util::BodyExt;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     cell::RefCell,
@@ -30,6 +37,19 @@ const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 const MAX_LOOP_ITERATIONS: u64 = 100_000;
 const MAX_RECURSION_DEPTH: usize = 128;
 const EXECUTE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Longest script, and largest message on the worker's pipes (an API response is at most
+/// `MAX_RESPONSE_BYTES`, a result several of them once pretty-printed).
+const MAX_CODE_BYTES: usize = 256 * 1024;
+const MAX_SANDBOX_FRAME: usize = 8 * 1024 * 1024;
+/// Scripts running at once, all keys together: each one is a process.
+const MAX_SANDBOXES: usize = 2;
+/// Argument that makes the extension worker run one script instead of a Wasm module.
+pub const SANDBOX_ARGUMENT: &str = "javascript";
+/// Memory a script may use (Linux, the deployed platform; elsewhere only the deadline applies).
+#[cfg(target_os = "linux")]
+const SANDBOX_MEMORY_BYTES: u64 = 256 * 1024 * 1024;
+
+static SANDBOXES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_SANDBOXES);
 
 #[derive(Clone)]
 pub struct McpState {
@@ -202,7 +222,7 @@ async fn handle_mcp(
                 .cloned()
                 .unwrap_or_else(|| json!({}));
             match name {
-                "search" => Ok(rpc_ok(id, run_search(&args))),
+                "search" => Ok(rpc_ok(id, run_search(&args).await)),
                 "execute" => {
                     let Some(code) = args.get("code").and_then(|v| v.as_str()) else {
                         return Ok(rpc_err(id, -32602, "Missing required argument `code`"));
@@ -213,7 +233,6 @@ async fn handle_mcp(
                             tool_error("Internal API dispatcher is not ready"),
                         ));
                     };
-                    let bearer = token.to_owned();
                     let origin_host = state
                         .auth
                         .origin()
@@ -221,22 +240,12 @@ async fn handle_mcp(
                         .ok()
                         .and_then(|u| u.authority().map(|a| a.as_str().to_owned()))
                         .unwrap_or_else(|| "127.0.0.1".to_owned());
-                    let code_owned = code.to_owned();
-                    let result = tokio::time::timeout(
-                        EXECUTE_TIMEOUT,
-                        tokio::task::spawn_blocking(move || {
-                            run_execute(&code_owned, &router, &bearer, &origin_host)
-                        }),
-                    )
-                    .await;
-                    match result {
-                        Ok(Ok(payload)) => Ok(rpc_ok(id, payload)),
-                        Ok(Err(join_err)) => Ok(rpc_ok(
-                            id,
-                            tool_error(&format!("Sandbox task failed: {join_err}")),
-                        )),
-                        Err(_) => Ok(rpc_ok(id, tool_error("Execution timed out after 10s"))),
-                    }
+                    let api = LocalApi {
+                        router,
+                        bearer: token.to_owned(),
+                        origin_host,
+                    };
+                    Ok(rpc_ok(id, sandboxed(Mode::Execute, code, Some(&api)).await))
                 }
                 _ => Ok(rpc_err(id, -32601, &format!("Unknown tool: {name}"))),
             }
@@ -260,17 +269,14 @@ fn tool_error(message: &str) -> Value {
     })
 }
 
-fn run_search(args: &Value) -> Value {
-    let spec = api_spec();
+async fn run_search(args: &Value) -> Value {
     if let Some(code) = args.get("code").and_then(|v| v.as_str()) {
         let code = code.trim();
         if !code.is_empty() {
-            return match eval_search_js(code, &spec) {
-                Ok(val) => tool_ok(val),
-                Err(err) => tool_error(&err),
-            };
+            return sandboxed(Mode::Search, code, None).await;
         }
     }
+    let spec = api_spec();
 
     if let Some(query) = args.get("query").and_then(|v| v.as_str()) {
         let q = query.trim().to_ascii_lowercase();
@@ -306,6 +312,123 @@ fn run_search(args: &Value) -> Value {
         "tags": tags,
         "hint": "Pass `query` (e.g. 'catalog') or `code` (e.g. `spec.endpoints.filter(e => e.tag === 'catalog')`) to inspect endpoints."
     }))
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    Search,
+    Execute,
+}
+
+/// First frame, Core to worker.
+#[derive(Serialize, Deserialize)]
+struct Job {
+    mode: Mode,
+    code: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ApiCall {
+    method: String,
+    path: String,
+    query: Option<Value>,
+    body: Option<Value>,
+}
+
+/// Worker to Core. Each `Call` is answered by one `Result<Value, String>` frame.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum FromSandbox {
+    Call(ApiCall),
+    /// The tool result, ready for the client.
+    Finished(Value),
+}
+
+/// Runs one script in its own process and serves the API calls it asks for.
+async fn sandboxed(mode: Mode, code: &str, api: Option<&LocalApi>) -> Value {
+    if code.len() > MAX_CODE_BYTES {
+        return tool_error("Script too large");
+    }
+    let job = Job {
+        mode,
+        code: code.to_owned(),
+    };
+    let run = async {
+        let _slot = SANDBOXES.acquire().await.ok()?;
+        serve_sandbox(&job, api).await
+    };
+    match tokio::time::timeout(EXECUTE_TIMEOUT, run).await {
+        Ok(Some(result)) => result,
+        Ok(None) => tool_error("Sandbox stopped: the script exceeded its limits"),
+        Err(_) => tool_error("Execution timed out after 10s"),
+    }
+}
+
+/// `None` when the worker could not start or died; dropping it kills the process.
+async fn serve_sandbox(job: &Job, api: Option<&LocalApi>) -> Option<Value> {
+    let mut child = worker::spawn_with(&[SANDBOX_ARGUMENT])?;
+    let mut stdin = child.stdin.take()?;
+    let mut stdout = child.stdout.take()?;
+    let job = serde_json::to_vec(job).ok()?;
+    worker::write_frame(&mut stdin, &job).await.ok()?;
+    let mut calls = 0;
+    loop {
+        let frame = worker::read_bounded(&mut stdout, MAX_SANDBOX_FRAME)
+            .await
+            .ok()?;
+        let call = match serde_json::from_slice(&frame).ok()? {
+            FromSandbox::Finished(result) => return Some(result),
+            FromSandbox::Call(call) => call,
+        };
+        calls += 1;
+        let answer = match api {
+            _ if calls > MAX_API_CALLS_PER_RUN => {
+                Err("API call limit (50) exceeded in single execute call".to_owned())
+            }
+            Some(api) => api.call(call).await,
+            None => Err("API calls are not available here".to_owned()),
+        };
+        let answer = serde_json::to_vec(&answer).ok()?;
+        worker::write_frame(&mut stdin, &answer).await.ok()?;
+    }
+}
+
+/// The worker process: one script read from standard input, its result on standard output.
+pub fn sandbox_main() -> Result<(), &'static str> {
+    limit_memory()?;
+    let job: Job = runtime::read_frame(&mut std::io::stdin().lock(), MAX_SANDBOX_FRAME)?;
+    let result = match job.mode {
+        Mode::Search => match eval_search_js(&job.code, &api_spec()) {
+            Ok(value) => tool_ok(value),
+            Err(error) => tool_error(&error),
+        },
+        Mode::Execute => run_execute(&job.code),
+    };
+    runtime::write_frame(
+        &mut std::io::stdout().lock(),
+        &FromSandbox::Finished(result),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn limit_memory() -> Result<(), &'static str> {
+    use rustix::process::{Resource, Rlimit, setrlimit};
+    let limit = Rlimit {
+        current: Some(SANDBOX_MEMORY_BYTES),
+        maximum: Some(SANDBOX_MEMORY_BYTES),
+    };
+    setrlimit(Resource::Data, limit).map_err(|_| "memory_limit")
+}
+#[cfg(not(target_os = "linux"))]
+fn limit_memory() -> Result<(), &'static str> {
+    Ok(())
+}
+
+/// Asks the Core for one API call and waits for its answer.
+fn ask_core(call: ApiCall) -> Result<Value, String> {
+    runtime::write_frame(&mut std::io::stdout().lock(), &FromSandbox::Call(call))?;
+    runtime::read_frame::<Result<Value, String>>(&mut std::io::stdin().lock(), MAX_SANDBOX_FRAME)?
 }
 
 fn new_sandbox_context() -> Context {
@@ -381,10 +504,9 @@ fn eval_search_js(code: &str, spec: &Value) -> Result<Value, String> {
     js_to_json(&result, &mut context)
 }
 
-fn run_execute(code: &str, router: &Router, bearer: &str, origin_host: &str) -> Value {
+fn run_execute(code: &str) -> Value {
     let mut context = new_sandbox_context();
     let logs: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
-    let call_count: Rc<RefCell<usize>> = Rc::new(RefCell::new(0));
 
     // Register console.{log,warn,error}
     let logs_log = logs.clone();
@@ -417,13 +539,8 @@ fn run_execute(code: &str, router: &Router, bearer: &str, origin_host: &str) -> 
     }
 
     // Register aether.{request,get,post,put,patch,delete}
-    let router_rc = router.clone();
-    let bearer_str = bearer.to_owned();
-    let host_str = origin_host.to_owned();
-    let count_rc = call_count.clone();
-
     let request_fn = unsafe {
-        NativeFunction::from_closure(move |_this, args, ctx| {
+        NativeFunction::from_closure(|_this, args, ctx| {
             let method_str = args
                 .get_or_undefined(0)
                 .to_string(ctx)?
@@ -453,24 +570,12 @@ fn run_execute(code: &str, router: &Router, bearer: &str, origin_host: &str) -> 
                 (None, None)
             };
 
-            let mut count = count_rc.borrow_mut();
-            if *count >= MAX_API_CALLS_PER_RUN {
-                return Err(JsError::from_opaque(JsValue::from(js_string!(
-                    "API call limit (50) exceeded in single execute call"
-                ))));
-            }
-            *count += 1;
-            drop(count);
-
-            let resp_json = dispatch_local_api(
-                &router_rc,
-                &bearer_str,
-                &host_str,
-                &method_str,
-                &path_str,
-                query_val,
-                body_val,
-            )
+            let resp_json = ask_core(ApiCall {
+                method: method_str,
+                path: path_str,
+                query: query_val,
+                body: body_val,
+            })
             .map_err(|msg| JsError::from_opaque(JsValue::from(JsString::from(msg))))?;
 
             json_to_js(&resp_json, ctx)
@@ -557,98 +662,101 @@ fn build_aether_client(context: &mut Context, request_fn: NativeFunction) -> JsO
         .build()
 }
 
-fn dispatch_local_api(
-    router: &Router,
-    bearer: &str,
-    origin_host: &str,
-    method: &str,
-    path: &str,
-    query: Option<Value>,
-    body: Option<Value>,
-) -> Result<Value, String> {
-    if !path.starts_with("/api/v1/") || path.starts_with("/api/v1/mcp") || path.contains("..") {
-        return Err("Only /api/v1/* paths (excluding /api/v1/mcp) are allowed".to_owned());
-    }
-    let http_method = Method::from_bytes(method.as_bytes())
-        .map_err(|_| format!("Invalid HTTP method: {method}"))?;
+/// This server's own API, called with the client's key: its scopes and its owner's rights apply.
+struct LocalApi {
+    router: Router,
+    bearer: String,
+    origin_host: String,
+}
 
-    let mut uri = path.to_owned();
-    if let Some(Value::Object(map)) = query {
-        let mut pairs = url::form_urlencoded::Serializer::new(String::new());
-        for (k, v) in map {
-            match v {
-                Value::Null => {}
-                Value::String(s) => {
-                    pairs.append_pair(&k, &s);
-                }
-                Value::Number(n) => {
-                    pairs.append_pair(&k, &n.to_string());
-                }
-                Value::Bool(b) => {
-                    pairs.append_pair(&k, if b { "true" } else { "false" });
-                }
-                other => {
-                    pairs.append_pair(&k, &other.to_string());
+impl LocalApi {
+    async fn call(&self, call: ApiCall) -> Result<Value, String> {
+        let ApiCall {
+            method,
+            path,
+            query,
+            body,
+        } = call;
+        if !path.starts_with("/api/v1/") || path.starts_with("/api/v1/mcp") || path.contains("..") {
+            return Err("Only /api/v1/* paths (excluding /api/v1/mcp) are allowed".to_owned());
+        }
+        let http_method = Method::from_bytes(method.as_bytes())
+            .map_err(|_| format!("Invalid HTTP method: {method}"))?;
+
+        let mut uri = path;
+        if let Some(Value::Object(map)) = query {
+            let mut pairs = url::form_urlencoded::Serializer::new(String::new());
+            for (k, v) in map {
+                match v {
+                    Value::Null => {}
+                    Value::String(s) => {
+                        pairs.append_pair(&k, &s);
+                    }
+                    Value::Number(n) => {
+                        pairs.append_pair(&k, &n.to_string());
+                    }
+                    Value::Bool(b) => {
+                        pairs.append_pair(&k, if b { "true" } else { "false" });
+                    }
+                    other => {
+                        pairs.append_pair(&k, &other.to_string());
+                    }
                 }
             }
+            let qs = pairs.finish();
+            if !qs.is_empty() {
+                uri.push(if uri.contains('?') { '&' } else { '?' });
+                uri.push_str(&qs);
+            }
         }
-        let qs = pairs.finish();
-        if !qs.is_empty() {
-            uri.push(if uri.contains('?') { '&' } else { '?' });
-            uri.push_str(&qs);
-        }
-    }
 
-    let mut builder = Request::builder()
-        .method(http_method)
-        .uri(&uri)
-        .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
-        .header(header::HOST, origin_host);
+        let mut builder = Request::builder()
+            .method(http_method)
+            .uri(&uri)
+            .header(header::AUTHORIZATION, format!("Bearer {}", self.bearer))
+            .header(header::HOST, &self.origin_host);
 
-    let req_body = if let Some(b) = body {
-        builder = builder.header(header::CONTENT_TYPE, "application/json");
-        Body::from(serde_json::to_vec(&b).map_err(|e| e.to_string())?)
-    } else {
-        Body::empty()
-    };
+        let req_body = if let Some(b) = body {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            Body::from(serde_json::to_vec(&b).map_err(|e| e.to_string())?)
+        } else {
+            Body::empty()
+        };
 
-    let req = builder.body(req_body).map_err(|e| e.to_string())?;
-    let router_clone = router.clone();
-
-    let (status, bytes) = tokio::runtime::Handle::current().block_on(async move {
-        let resp = router_clone
+        let req = builder.body(req_body).map_err(|e| e.to_string())?;
+        let response = self
+            .router
+            .clone()
             .oneshot(req)
             .await
             .map_err(|e| format!("Router dispatch error: {e}"))?;
-        let status = resp.status();
-        let collected = resp
-            .into_body()
+        let status = response.status();
+        // Stops reading at the limit: the path may name a whole film.
+        let bytes = http_body_util::Limited::new(response.into_body(), MAX_RESPONSE_BYTES)
             .collect()
             .await
-            .map_err(|e| format!("Response read error: {e}"))?
+            .map_err(|e| {
+                if e.is::<http_body_util::LengthLimitError>() {
+                    format!("Response exceeded {MAX_RESPONSE_BYTES} bytes limit")
+                } else {
+                    format!("Response read error: {e}")
+                }
+            })?
             .to_bytes();
-        Ok::<_, String>((status, collected))
-    })?;
 
-    if bytes.len() > MAX_RESPONSE_BYTES {
-        return Err(format!(
-            "Response exceeded {} bytes limit",
-            MAX_RESPONSE_BYTES
-        ));
+        let data = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice::<Value>(&bytes)
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
+        };
+
+        Ok(json!({
+            "status": status.as_u16(),
+            "ok": status.is_success(),
+            "data": data
+        }))
     }
-
-    let data = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice::<Value>(&bytes)
-            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
-    };
-
-    Ok(json!({
-        "status": status.as_u16(),
-        "ok": status.is_success(),
-        "data": data
-    }))
 }
 
 fn api_spec() -> Value {

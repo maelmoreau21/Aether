@@ -169,7 +169,8 @@ async fn revoke_all(
     headers: HeaderMap,
 ) -> Result<StatusCode, Error> {
     let actor = actor(&auth, &headers, true).await?;
-    query("DELETE FROM sessions WHERE user_id=?")
+    query(crate::profiles::END_ACCOUNT_SESSIONS)
+        .bind(&actor.user.id)
         .bind(&actor.user.id)
         .execute(&auth.store.pool)
         .await
@@ -264,7 +265,8 @@ async fn password(
         .execute(&mut *tx)
         .await
         .map_err(db)?;
-    query("DELETE FROM sessions WHERE user_id=?")
+    query(crate::profiles::END_ACCOUNT_SESSIONS)
+        .bind(&actor.user.id)
         .bind(&actor.user.id)
         .execute(&mut *tx)
         .await

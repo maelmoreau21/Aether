@@ -5,6 +5,15 @@
 
 DROP VIEW IF EXISTS effective_library_permissions;
 DROP VIEW IF EXISTS effective_user_group_members;
+DROP VIEW IF EXISTS effective_parental_policies;
+
+-- Parental rules an account must obey: its own and, for a profile, those an administrator
+-- set on the account that owns it. A profile never sees more than its owner may.
+-- subject_id names the account whose blocked tags go with the rule.
+CREATE VIEW effective_parental_policies AS
+SELECT user_id,user_id AS subject_id,maximum_age,allow_unrated,blocked_tags_json,access_schedule_json FROM parental_policies
+UNION ALL SELECT p.user_id,o.user_id AS subject_id,o.maximum_age,o.allow_unrated,o.blocked_tags_json,o.access_schedule_json
+FROM account_profiles p JOIN parental_policies o ON o.user_id=p.owner_id WHERE p.user_id<>p.owner_id;
 
 CREATE VIEW effective_user_group_members AS
 SELECT group_id,user_id FROM user_group_members
@@ -32,8 +41,9 @@ WITH account_grants AS NOT MATERIALIZED (
     UNION SELECT f.library_id,d.user_id FROM direct_grants d JOIN library_folders f ON f.parent_id=d.library_id AND f.active=1
 )
 SELECT g.library_id,g.user_id FROM granted g JOIN libraries lib ON lib.id=g.library_id
-WHERE NOT EXISTS(SELECT 1 FROM user_media_kind_denials x WHERE x.user_id=g.user_id AND x.kind=lib.kind)
-AND NOT EXISTS(SELECT 1 FROM group_media_kind_denials x JOIN effective_user_group_members m ON m.group_id=x.group_id WHERE m.user_id=g.user_id AND x.kind=lib.kind)
+-- Media types denied to an account are denied to its profiles too.
+WHERE NOT EXISTS(SELECT 1 FROM user_media_kind_denials x WHERE x.kind=lib.kind AND (x.user_id=g.user_id OR x.user_id IN (SELECT ap.owner_id FROM account_profiles ap WHERE ap.user_id=g.user_id)))
+AND NOT EXISTS(SELECT 1 FROM group_media_kind_denials x JOIN effective_user_group_members m ON m.group_id=x.group_id WHERE x.kind=lib.kind AND (m.user_id=g.user_id OR m.user_id IN (SELECT ap.owner_id FROM account_profiles ap WHERE ap.user_id=g.user_id)))
 AND NOT EXISTS(SELECT 1 FROM group_media_kind_denials x JOIN user_groups dg ON dg.id=x.group_id WHERE dg.is_default=1 AND x.kind=lib.kind);
 
 -- Catalogue ordering indexes for fast index-only scans on `added-desc` and `year-desc`.

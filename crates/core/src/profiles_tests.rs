@@ -262,3 +262,139 @@ async fn profiles_are_owned_pin_protected_and_inherit_library_access() {
         StatusCode::NOT_FOUND
     );
 }
+
+/// An administrator's rules bind the account's profiles, and ending the account's sessions
+/// ends theirs: a profile is never a way around either.
+#[tokio::test]
+async fn profiles_obey_the_rules_and_the_sessions_of_their_owner() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = crate::identity::IdentityStore::open(&temp.path().join("rules.sqlite"))
+        .await
+        .unwrap();
+    for sql in [
+        "INSERT INTO users(id,role) VALUES('teen','user')",
+        "INSERT INTO libraries(id,name,kind,node_id,root,enabled) VALUES('films','films','films','local','/read-only/films',1)",
+        "INSERT INTO libraries(id,name,kind,node_id,root,enabled) VALUES('music','music','music','local','/read-only/music',1)",
+        "INSERT INTO library_permissions(library_id,user_id) VALUES('films','teen')",
+        "INSERT INTO library_permissions(library_id,user_id) VALUES('music','teen')",
+        "INSERT INTO inventory_works(id,library_id,identity_key,title,kind,external_ids_json,minimum_age) VALUES('adult','films','adult','Adult','film','{}',18)",
+        "INSERT INTO inventory_works(id,library_id,identity_key,title,kind,external_ids_json,minimum_age,manual_json) VALUES('tagged','films','tagged','Tagged','film','{}',10,'{\"tags\":[\"gore\"]}')",
+        "INSERT INTO inventory_works(id,library_id,identity_key,title,kind,external_ids_json,minimum_age) VALUES('family','films','family','Family','film','{}',10)",
+    ] {
+        query(sql).execute(store.pool()).await.unwrap();
+    }
+    let auth = AuthState::new(store.clone(), ORIGIN.into()).await.unwrap();
+    let app = router(auth.clone()).merge(crate::account::router(auth.clone()));
+    let teen = session(&auth, "teen", &"a".repeat(64)).await;
+    let base = "/api/v1/account/profiles";
+    let (status, created, _) = call(&app, "POST", base, &teen, json!({"name":"Free"})).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let free = created["id"].as_str().unwrap().to_owned();
+    let watches = |work: &'static str| {
+        let (store, free) = (store.clone(), free.clone());
+        async move {
+            crate::product::parental_allowed(&store, &free, work)
+                .await
+                .unwrap()
+        }
+    };
+    assert!(watches("adult").await, "the owner itself is not restricted");
+    assert!(
+        crate::user_media_policy::can_download(&store, &free)
+            .await
+            .unwrap()
+    );
+
+    // The administrator restricts the account after the profile was created.
+    for sql in [
+        "INSERT INTO parental_policies(user_id,maximum_age,allow_unrated,blocked_tags_json,access_schedule_json) VALUES('teen',12,0,'[\"gore\"]','[]')",
+        "INSERT INTO parental_blocked_tags(user_id,tag_json) VALUES('teen','\"gore\"')",
+        "INSERT INTO user_media_kind_denials(user_id,kind) VALUES('teen','music')",
+        "INSERT INTO user_media_policies(user_id,allow_media_download) VALUES('teen',0)",
+    ] {
+        query(sql).execute(store.pool()).await.unwrap();
+    }
+    assert!(!watches("adult").await);
+    assert!(!watches("tagged").await);
+    assert!(watches("family").await);
+    assert!(
+        !crate::product::target_allowed(&store, &free, "work", "adult")
+            .await
+            .unwrap()
+    );
+    let libraries = "SELECT COUNT(*) FROM effective_library_permissions WHERE user_id=?";
+    assert_eq!(count(&auth, libraries, &free).await, 1);
+    assert_eq!(
+        crate::user_media_policy::effective_kinds(&store, &free)
+            .await
+            .unwrap(),
+        ["films", "series"]
+    );
+    assert!(
+        !crate::user_media_policy::can_download(&store, &free)
+            .await
+            .unwrap()
+    );
+    let (_, listed, _) = call(&app, "GET", base, &teen, Value::Null).await;
+    assert_eq!(listed["profiles"][1]["restricted"], true);
+    // The profile's own, stricter rule still applies on top.
+    query("INSERT INTO parental_policies(user_id,maximum_age,allow_unrated,blocked_tags_json,access_schedule_json) VALUES(?,6,1,'[]','[]')")
+        .bind(&free)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    assert!(!watches("family").await);
+
+    // Outside the hours allowed to the account, its profiles are closed too.
+    let token = "b".repeat(64);
+    session(&auth, &free, &token).await;
+    let opened = || {
+        let (auth, hash) = (auth.clone(), crate::auth::hash(&token));
+        async move { auth.session_from_hash(&hash).await.map(|user| user.id) }
+    };
+    assert_eq!(opened().await.unwrap(), free);
+    let now = media_contracts::protocol::unix_now();
+    let yesterday = (now.div_euclid(86400) + 2).rem_euclid(7);
+    query("UPDATE parental_policies SET access_schedule_json=? WHERE user_id='teen'")
+        .bind(json!([{"day":yesterday,"startMinute":0,"endMinute":1440}]).to_string())
+        .execute(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(opened().await, Err(StatusCode::FORBIDDEN));
+    assert!(
+        !crate::product::access_now(&store, &free, now)
+            .await
+            .unwrap()
+    );
+    query("UPDATE parental_policies SET access_schedule_json='[]' WHERE user_id='teen'")
+        .execute(store.pool())
+        .await
+        .unwrap();
+
+    // A disabled account leaves no profile open.
+    query("UPDATE users SET disabled_at=unixepoch() WHERE id='teen'")
+        .execute(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(opened().await, Err(StatusCode::UNAUTHORIZED));
+    query("UPDATE users SET disabled_at=NULL WHERE id='teen'")
+        .execute(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(opened().await.unwrap(), free);
+
+    // Signing out everywhere ends the profiles' sessions: none is left to switch back with.
+    assert_eq!(
+        call(
+            &app,
+            "DELETE",
+            "/api/v1/account/sessions",
+            &teen,
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(opened().await, Err(StatusCode::UNAUTHORIZED));
+}

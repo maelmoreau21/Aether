@@ -177,6 +177,25 @@ cookie `HttpOnly` `aether_accounts` (`GET /api/v1/auth/accounts`, `POST …/park
 - **Limite** : le choix au lancement est appliqué par l'interface ; c'est le Core qui
   exige le code lors de la bascule. Un compte sans code s'ouvre sans saisie.
 
+## Profils d'un compte : mêmes règles, mêmes sessions — 22 décembre 2026
+
+Un profil est un utilisateur sans identifiants, rattaché à un compte. Il n'est jamais un moyen
+d'échapper à ce qui vise ce compte :
+
+- **Règles** : âge maximal, étiquettes bloquées, horaires, types de médias interdits et refus de
+  téléchargement fixés sur le compte (ou par ses groupes) s'appliquent aussi à tous ses profils, y
+  compris ceux créés avant la règle. La règle propre au profil s'y ajoute ; la plus stricte l'emporte.
+  La vue `effective_parental_policies` (`schema/derived.sql`) porte cet héritage.
+- **Sessions** : changer ou réinitialiser le mot de passe, retirer la double authentification
+  (administrateur), changer le rôle, désactiver le compte, perdre ses groupes SSO et « déconnecter
+  tous les appareils » ferment les sessions du compte **et de ses profils**. Un profil d'un compte
+  désactivé n'ouvre plus rien.
+- **Double authentification** : 10 essais du second facteur par minute et par compte, toutes adresses
+  et tous `mfaToken` confondus (`429 try_later`), remis à zéro par une connexion réussie.
+- **WebSocket** (télécommande, « Regarder ensemble ») : ouverts par cookie, ils exigent l'origine du
+  serveur, même si l'administrateur a autorisé toutes les origines (`*`). Les jetons d'appareil ne
+  sont pas concernés.
+
 ## Permissions et isolation P0
 
 Le constructeur `secure_app` du binaire impose une session puis le droit de

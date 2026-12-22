@@ -59,16 +59,18 @@ pub async fn effective_kinds(store: &IdentityStore, user: &str) -> Result<Vec<St
     let denied: Vec<String> = query_scalar(
         "SELECT kind \
             FROM user_media_kind_denials \
-            WHERE user_id=? \
+            WHERE user_id IN (SELECT ? UNION SELECT owner_id FROM account_profiles WHERE user_id=?) \
             UNION SELECT x.kind \
             FROM group_media_kind_denials x \
             JOIN effective_user_group_members m ON m.group_id=x.group_id \
-            WHERE m.user_id=? \
+            WHERE m.user_id IN (SELECT ? UNION SELECT owner_id FROM account_profiles WHERE user_id=?) \
             UNION SELECT x.kind \
             FROM group_media_kind_denials x \
             JOIN user_groups g ON g.id=x.group_id \
             WHERE g.is_default=1",
     )
+    .bind(user)
+    .bind(user)
     .bind(user)
     .bind(user)
     .fetch_all(&store.pool)
@@ -92,7 +94,20 @@ pub async fn can_download(store: &IdentityStore, user: &str) -> Result<bool, Sta
     if !crate::server_settings::load(store).await?.downloads_enabled {
         return Ok(false);
     }
-    user_flag(store, user).await
+    if !user_flag(store, user).await? {
+        return Ok(false);
+    }
+    // A profile downloads nothing its owner may not.
+    let owner: Option<String> =
+        query_scalar("SELECT owner_id FROM account_profiles WHERE user_id=? AND owner_id<>user_id")
+            .bind(user)
+            .fetch_optional(&store.pool)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    match owner {
+        Some(owner) => user_flag(store, &owner).await,
+        None => Ok(true),
+    }
 }
 /// The user's own permission, falling back to group rules when not explicitly set.
 async fn user_flag(store: &IdentityStore, user: &str) -> Result<bool, StatusCode> {

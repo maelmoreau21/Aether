@@ -310,7 +310,9 @@ pub(crate) async fn resolve(
             FROM api_keys k \
             JOIN users u ON u.id=k.user_id \
             WHERE k.token_hash=? AND k.revoked_at IS NULL \
-            AND (k.expires_at=0 OR k.expires_at>unixepoch()) AND u.disabled_at IS NULL",
+            AND (k.expires_at=0 OR k.expires_at>unixepoch()) AND u.disabled_at IS NULL \
+            AND NOT EXISTS(SELECT 1 FROM account_profiles ap JOIN users o ON o.id=ap.owner_id \
+            WHERE ap.user_id=u.id AND o.disabled_at IS NOT NULL)",
     )
     .bind(hash(token))
     .fetch_optional(&mut **tx)
@@ -321,22 +323,17 @@ pub(crate) async fn resolve(
         return Err(StatusCode::UNAUTHORIZED);
     }
     if role != "administrator" {
-        let encoded: Option<String> =
-            query_scalar("SELECT access_schedule_json FROM parental_policies WHERE user_id=?")
-                .bind(&user)
-                .fetch_optional(&mut **tx)
-                .await
-                .map_err(database)?;
-        if let Some(encoded) = encoded {
-            let windows: Vec<crate::product::AccessWindow> =
-                serde_json::from_str(&encoded).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            let epoch: i64 = query_scalar("SELECT unixepoch()")
-                .fetch_one(&mut **tx)
-                .await
-                .map_err(database)?;
-            if !crate::product::schedule_allows(&windows, epoch) {
-                return Err(StatusCode::FORBIDDEN);
-            }
+        let schedules: Vec<String> = query_scalar(crate::product::ACCESS_SCHEDULES_SQL)
+            .bind(&user)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(database)?;
+        let epoch: i64 = query_scalar("SELECT unixepoch()")
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(database)?;
+        if !crate::product::schedules_allow(schedules.iter().map(String::as_str), epoch)? {
+            return Err(StatusCode::FORBIDDEN);
         }
     }
     Ok((key, user, role))
@@ -360,7 +357,6 @@ struct ApiKeyUserRow {
     display_name: Option<String>,
     sso: i64,
     now: i64,
-    access_schedule_json: Option<String>,
 }
 
 /// Resolve a live API key (`media_...`) to its owner `AuthUser` and scopes.
@@ -376,27 +372,29 @@ pub(crate) async fn resolve_bearer(
         "SELECT k.id AS key_id, k.scope, u.id, \
                 COALESCE(u.sso_username, c.login, u.display_name, 'sso-' || u.id) AS login, \
                 u.role, u.display_name, CAST((c.login IS NULL) AS INTEGER) AS sso, \
-                unixepoch() AS now, p.access_schedule_json \
+                unixepoch() AS now \
          FROM api_keys k \
          JOIN users u ON u.id = k.user_id \
          LEFT JOIN local_credentials c ON c.user_id = u.id \
-         LEFT JOIN parental_policies p ON p.user_id = u.id \
          WHERE k.token_hash = ? \
            AND k.revoked_at IS NULL \
            AND (k.expires_at = 0 OR k.expires_at > unixepoch()) \
-           AND u.disabled_at IS NULL",
+           AND u.disabled_at IS NULL \
+           AND NOT EXISTS(SELECT 1 FROM account_profiles ap JOIN users o ON o.id = ap.owner_id \
+                          WHERE ap.user_id = u.id AND o.disabled_at IS NOT NULL)",
     )
     .bind(hash(token))
     .fetch_optional(pool)
     .await
     .map_err(database)?;
     let row = row.ok_or(StatusCode::UNAUTHORIZED)?;
-    if row.role == Role::User
-        && let Some(encoded) = row.access_schedule_json.as_deref()
-    {
-        let windows: Vec<crate::product::AccessWindow> =
-            serde_json::from_str(encoded).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        if !crate::product::schedule_allows(&windows, row.now) {
+    if row.role == Role::User {
+        let schedules: Vec<String> = query_scalar(crate::product::ACCESS_SCHEDULES_SQL)
+            .bind(&row.id)
+            .fetch_all(pool)
+            .await
+            .map_err(database)?;
+        if !crate::product::schedules_allow(schedules.iter().map(String::as_str), row.now)? {
             return Err(StatusCode::FORBIDDEN);
         }
     }

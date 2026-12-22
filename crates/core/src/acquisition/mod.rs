@@ -305,11 +305,12 @@ pub(crate) async fn authorize(
 }
 pub(crate) async fn unrestricted(store: &IdentityStore, user: &str) -> Result<(), Error> {
     // External results lack trusted classification/tags. Restricted accounts fail closed.
-    let count: i64 = query_scalar("SELECT COUNT(*) FROM parental_policies WHERE user_id=?")
-        .bind(user)
-        .fetch_one(store.pool())
-        .await
-        .map_err(db)?;
+    let count: i64 =
+        query_scalar("SELECT COUNT(*) FROM effective_parental_policies WHERE user_id=?")
+            .bind(user)
+            .fetch_one(store.pool())
+            .await
+            .map_err(db)?;
     if count > 0 {
         return Err(err(
             StatusCode::FORBIDDEN,

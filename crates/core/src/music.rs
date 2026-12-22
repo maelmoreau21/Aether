@@ -230,7 +230,7 @@ async fn allowed_actor(
             FROM libraries l \
             JOIN media_nodes n ON n.id=l.node_id \
             WHERE l.id=? AND l.kind='music' AND l.enabled=1 AND n.status!='revoked' \
-            AND NOT EXISTS(SELECT 1 FROM parental_policies policy WHERE policy.user_id=? \
+            AND NOT EXISTS(SELECT 1 FROM effective_parental_policies policy WHERE policy.user_id=? \
             AND policy.allow_unrated=0) AND ((?='administrator' AND NOT EXISTS(SELECT 1 \
             FROM libraries hx LEFT JOIN library_folders hxf ON hxf.library_id=hx.id \
             AND hxf.active=1 LEFT JOIN libraries hxp ON hxp.id=hxf.parent_id WHERE hx.id=l.id \
@@ -327,7 +327,7 @@ fn valid_seed(seed: &Option<String>) -> bool {
 }
 
 const MUSIC_ACCESS_WHERE: &str = "t.available=1 AND t.root_snapshot=l.root AND l.kind='music' AND l.enabled=1 \
-    AND n.status!='revoked' AND NOT EXISTS(SELECT 1 FROM parental_policies policy \
+    AND n.status!='revoked' AND NOT EXISTS(SELECT 1 FROM effective_parental_policies policy \
     WHERE policy.user_id=? AND policy.allow_unrated=0) AND ((?='administrator' \
     AND NOT EXISTS(SELECT 1 FROM libraries hx LEFT JOIN library_folders hxf \
     ON hxf.library_id=hx.id AND hxf.active=1 LEFT JOIN libraries hxp \

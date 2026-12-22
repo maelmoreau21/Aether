@@ -48,7 +48,21 @@ Suppression d'un groupe système : 409 ; `isDefault:true` sur un groupe système
 
 ## Clés API
 
-Les clés ont uniquement la portée `catalog:read`. Elles permettent `GET /api/v1/integrations/catalog?offset=0&limit=24` avec l'en-tête `Authorization: Bearer CLE`. Cet endpoint fournit des identifiants, titres, types, années et identifiants de bibliothèque, sans chemins disque, secrets ni URL de streaming. Pagination bornée à 100 œuvres et offset 1 000 000. Les fixtures éditoriales non persistées ne sont pas incluses.
+Une clé porte une ou plusieurs portées :
+
+| Portée | Accès |
+|---|---|
+| `catalog:read` | Export du catalogue, limité aux bibliothèques choisies pour la clé |
+| `api:read` | Toutes les lectures `GET /api/v1/*` permises au **propriétaire** de la clé |
+| `api:write` | `api:read` et toutes les écritures permises au propriétaire, sauf la gestion des clés |
+| `mcp` | `POST /mcp` ; les appels faits depuis un script demandent en plus `api:read` ou `api:write` |
+
+La liste de bibliothèques ne limite que `catalog:read`. Une clé `api:write` d'un administrateur vaut un
+accès administrateur : préférer un compte dédié aux droits réduits. Les scripts MCP s'exécutent dans un
+processus jetable (environnement vide, 256 Mio sous Linux, 10 s, 50 appels, réponses de 512 Kio au plus),
+jamais dans le Core.
+
+La portée `catalog:read` permet `GET /api/v1/integrations/catalog?offset=0&limit=24` avec l'en-tête `Authorization: Bearer CLE`. Cet endpoint fournit des identifiants, titres, types, années et identifiants de bibliothèque, sans chemins disque, secrets ni URL de streaming. Pagination bornée à 100 œuvres et offset 1 000 000. Les fixtures éditoriales non persistées ne sont pas incluses.
 
 Une clé appartient à un compte et à une liste explicite de bibliothèques. Les droits actuels du compte, la désactivation du compte/bibliothèque, l'état révoqué du Node, l'expiration et la révocation de la clé sont vérifiés en base à chaque appel. Les nouveaux droits du compte n'élargissent pas la liste de bibliothèques de la clé.
 
@@ -58,7 +72,7 @@ Une clé appartient à un compte et à une liste explicite de bibliothèques. Le
 | `POST /api/v1/admin/api-keys` | `{name,userId,libraryIds,expiresInDays,neverExpires?}` ; 201 `{id,token,expiresAt,scope}` |
 | `DELETE /api/v1/admin/api-keys/{id}` | Révocation définitive, 204 |
 
-Gestion réservée aux administrateurs avec CSRF pour création/révocation. Par défaut, expiration entre 1 et 365 jours. Le choix explicite `neverExpires:true` avec `expiresInDays:null` crée une clé sans expiration, toujours révocable : les réponses exposent alors `expiresAt:null` (stockage interne : `expires_at=0`, sans migration). Une durée omise sans ce choix, 0 jour, ou une durée jointe à `neverExpires:true` est refusée. Au plus 100 bibliothèques et 1 000 clés conservées. Le jeton aléatoire n'est affiché qu'une fois, stocké uniquement sous forme SHA-256 et jamais dans `localStorage`. Réponses `private, no-store`. Une clé n'authentifie pas les routes d'administration, les sessions utilisateur ni le streaming. Les intégrations doivent employer HTTPS hors réseau local de confiance.
+Gestion réservée aux administrateurs avec CSRF pour création/révocation. Par défaut, expiration entre 1 et 365 jours. Le choix explicite `neverExpires:true` avec `expiresInDays:null` crée une clé sans expiration, toujours révocable : les réponses exposent alors `expiresAt:null` (stockage interne : `expires_at=0`, sans migration). Une durée omise sans ce choix, 0 jour, ou une durée jointe à `neverExpires:true` est refusée. Au plus 100 bibliothèques et 1 000 clés conservées. Le jeton aléatoire n'est affiché qu'une fois, stocké uniquement sous forme SHA-256 et jamais dans `localStorage`. Réponses `private, no-store`. Une clé `catalog:read` n'authentifie pas les routes d'administration, les sessions utilisateur ni le streaming. Désactiver un compte arrête ses clés et celles de ses profils. Les intégrations doivent employer HTTPS hors réseau local de confiance.
 
 Dans **Administration → Clés API**, donner un nom à l'application, choisir son propriétaire et ses bibliothèques, puis cocher **Sans expiration** si nécessaire et créer la clé. Copier le jeton immédiatement. Une clé Aether n'est pas une clé de fournisseur externe : elle ne supprime pas les quotas ou tarifs éventuels de TMDB, Fanart ou d'un autre service. Il n'y a pas de quota d'appels facturé par Aether ; les limites de pagination, de portée et les capacités du serveur restent applicables.
 

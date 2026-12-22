@@ -68,6 +68,7 @@ struct SessionUserRow {
     last_seen_at: i64,
     now: i64,
     access_schedule_json: Option<String>,
+    owner_schedule_json: Option<String>,
 }
 
 impl AuthState {
@@ -275,18 +276,22 @@ impl AuthState {
 
     /// Internal capability checks share live validation and coalesced activity with P1.
     pub(crate) async fn session_from_hash(&self, token_hash: &str) -> Result<AuthUser, StatusCode> {
-        // Validate session, user, role, active state, absolute expiry and idle expiry
-        // via a pure SQLite read (WAL snapshot) so authenticated reads never block on write locks.
+        // Validate session, user, role, active state, absolute expiry and idle expiry via a pure
+        // SQLite read (WAL snapshot) so authenticated reads never block on write locks. A profile
+        // also needs its owner active, and within the hours allowed to that owner.
         let row: Option<SessionUserRow> = crate::database::query_as(
-            "SELECT u.id, COALESCE(u.sso_username, c.login, u.display_name, 'sso-' || u.id) AS login, u.role, u.display_name, CAST((c.login IS NULL) AS INTEGER) AS sso, s.last_seen_at, unixepoch() AS now, p.access_schedule_json \
+            "SELECT u.id, COALESCE(u.sso_username, c.login, u.display_name, 'sso-' || u.id) AS login, u.role, u.display_name, CAST((c.login IS NULL) AS INTEGER) AS sso, s.last_seen_at, unixepoch() AS now, p.access_schedule_json, op.access_schedule_json AS owner_schedule_json \
              FROM sessions s \
              JOIN users u ON u.id = s.user_id \
              LEFT JOIN local_credentials c ON c.user_id = u.id \
              LEFT JOIN parental_policies p ON p.user_id = u.id \
+             LEFT JOIN account_profiles ap ON ap.user_id = u.id AND ap.owner_id <> u.id \
+             LEFT JOIN users o ON o.id = ap.owner_id \
+             LEFT JOIN parental_policies op ON op.user_id = ap.owner_id \
              WHERE s.token_hash = ? \
                AND s.expires_at > unixepoch() \
                AND s.last_seen_at > unixepoch() - ? \
-               AND u.disabled_at IS NULL",
+               AND u.disabled_at IS NULL AND o.disabled_at IS NULL",
         )
         .bind(token_hash)
         .bind(IDLE_SECONDS)
@@ -294,14 +299,14 @@ impl AuthState {
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let row = row.ok_or(StatusCode::UNAUTHORIZED)?;
+        let schedules = [&row.access_schedule_json, &row.owner_schedule_json];
         if row.role == Role::User
-            && let Some(encoded) = row.access_schedule_json.as_deref()
+            && !crate::product::schedules_allow(
+                schedules.into_iter().filter_map(|s| s.as_deref()),
+                row.now,
+            )?
         {
-            let windows: Vec<crate::product::AccessWindow> =
-                serde_json::from_str(encoded).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            if !crate::product::schedule_allows(&windows, row.now) {
-                return Err(StatusCode::FORBIDDEN);
-            }
+            return Err(StatusCode::FORBIDDEN);
         }
         if row.now.saturating_sub(row.last_seen_at) >= self.toucher.shared.interval_seconds {
             self.toucher.shared.record(token_hash, row.now);
@@ -374,6 +379,15 @@ impl AuthState {
             return Ok(());
         }
         self.check_origin(headers)
+    }
+    /// A WebSocket is a GET, so no CSRF token accompanies the cookie; the browser names the page
+    /// opening it instead, and only this server's own may. A bearer token is never ambient.
+    pub(crate) fn socket_origin_allowed(
+        &self,
+        headers: &HeaderMap,
+        identity: &Authenticated,
+    ) -> bool {
+        identity.bearer || self.check_origin_or_native(headers).is_ok()
     }
     pub(crate) fn cookie(&self, token: &str, max_age: i64) -> String {
         format!(

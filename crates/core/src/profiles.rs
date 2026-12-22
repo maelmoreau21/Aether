@@ -28,6 +28,12 @@ use zeroize::Zeroizing;
 
 /// Profiles per account, the owner excluded.
 const MAX_PROFILES: i64 = 8;
+/// Ends every session of an account and of its profiles (two binds, the account id twice).
+/// A session switched to a profile can switch back to its owner: ending the owner's sessions
+/// alone would leave that way in open after a password change or a deactivation.
+pub(crate) const END_ACCOUNT_SESSIONS: &str = "DELETE FROM sessions WHERE user_id=? \
+    OR user_id IN (SELECT p.user_id FROM account_profiles p WHERE p.owner_id=?)";
+
 /// PIN attempts per profile and minute, shared by every device.
 const PIN_ATTEMPTS: i64 = 5;
 
@@ -111,7 +117,7 @@ async fn list(State(auth): State<AuthState>, headers: HeaderMap) -> Result<Json<
     let rows: Vec<(String, String, i64, i64)> = query_as(
         "SELECT u.id, COALESCE(u.display_name, c.login, u.sso_username, u.id) AS name, \
            CAST(CASE WHEN p.pin_hash IS NOT NULL THEN 1 ELSE 0 END AS BIGINT) AS has_pin, \
-           CAST(CASE WHEN EXISTS(SELECT 1 FROM parental_policies pp WHERE pp.user_id=u.id) THEN 1 ELSE 0 END AS BIGINT) AS restricted \
+           CAST(CASE WHEN EXISTS(SELECT 1 FROM effective_parental_policies pp WHERE pp.user_id=u.id) THEN 1 ELSE 0 END AS BIGINT) AS restricted \
          FROM users u \
          LEFT JOIN account_profiles p ON p.user_id=u.id \
          LEFT JOIN local_credentials c ON c.user_id=u.id \

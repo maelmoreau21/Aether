@@ -18,6 +18,6 @@
   input::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: currentColor; opacity: 0; }
   input:is(:hover, :focus-visible, :active)::-webkit-slider-thumb { opacity: 1; }
   input:is(:hover, :focus-visible, :active)::-moz-range-thumb { opacity: 1; }
-  input:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; border-radius: 6px; }
+  input:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; border-radius: var(--radius-xs); }
   @media (pointer: coarse) { input { height: 32px; } }
 </style>

@@ -182,7 +182,7 @@
   }
 </script>
 <section id="libraries-section" aria-labelledby="libraries-heading">
-  <h2 id="libraries-heading">{$t('libraries')}</h2>
+  <h2 id="libraries-heading" class="h-sr">{$t('libraries')}</h2>
   <div class="toolbar"><button class="primary" onclick={() => manage()}><span aria-hidden="true">+</span> {$t('add_a_library')}</button><button onclick={() => refreshLibrary(null)} disabled={libraries.length === 0 || refreshing}><Icon name="refresh" size={18} /> {$t('refresh_all_libraries')}</button></div>
   {#if libraries.length}
   <div class="library-table-panel">
@@ -215,16 +215,16 @@
               {/if}
               <span class="thumb-badge" aria-hidden="true"><Icon name={library.kind === 'films' ? 'film' : library.kind === 'music' ? 'playlist' : 'tv'} size={15} /></span>
             </span>
-            <span class="name-text"><span class="name">{library.name}</span><span class="row-meta">{kindLabel}{library.enabled ? '' : $t('disabled_2')}{#if (library.worksCount ?? 0) > 0} · {$t('sched_stats_works', { count: library.worksCount ?? 0 })}{#if library.kind === 'series' && (library.episodesCount ?? 0) > 0} ({library.episodesCount} {$t('episodes').toLowerCase()}){/if}{/if} · {folderCount} {folderCount > 1 ? 'dossiers' : 'dossier'} · {serverNames.join(', ')}</span></span>
+            <span class="name-text"><span class="name">{library.name}</span><span class="row-meta">{kindLabel}{library.enabled ? '' : $t('disabled_2')}{#if (library.worksCount ?? 0) > 0}&nbsp;· {$t('sched_stats_works', { count: library.worksCount ?? 0 })}{#if library.kind === 'series' && (library.episodesCount ?? 0) > 0}&nbsp;· {$t('admin_episode_count', { count: library.episodesCount ?? 0 })}{/if}{/if} · {folderCount} {folderCount > 1 ? 'dossiers' : 'dossier'}{#if nodes.length > 1}&nbsp;· {serverNames.join(', ')}{/if}</span></span>
           </button>
         </th>
-        <td class="type-cell">{kindLabel}{#if (library.worksCount ?? 0) > 0}<span class="works-meta"> · {$t('sched_stats_works', { count: library.worksCount ?? 0 })}{#if library.kind === 'series' && (library.episodesCount ?? 0) > 0} ({library.episodesCount}){/if}</span>{/if}{#if !library.enabled}<span class="badge">{$t('disabled')}</span>{/if}</td>
+        <td class="type-cell">{kindLabel}{#if (library.worksCount ?? 0) > 0}<span class="works-meta">&nbsp;· {$t('sched_stats_works', { count: library.worksCount ?? 0 })}{#if library.kind === 'series' && (library.episodesCount ?? 0) > 0}&nbsp;· {$t('admin_episode_count', { count: library.episodesCount ?? 0 })}{/if}</span>{/if}{#if !library.enabled}<span class="badge">{$t('disabled')}</span>{/if}</td>
         <td class="node-cell">{serverNames.join(', ')}</td>
         <td class="folders-cell numeric">{folderCount}<span class="h-sr"> {folderCount > 1 ? 'dossiers' : 'dossier'} · {serverNames.length} {serverNames.length > 1 ? 'serveurs' : 'serveur'}</span></td>
         <td class="status-cell">
           {#if scan}
             <div class="scan-status scan-counters" role="status">
-              <a class="badge scan-badge-link" class:ok={scan.status === 'completed' && !scanErrors} class:warn={scan.status === 'completed' && scanErrors > 0} class:err={scan.status === 'error'} class:ac={scanning} href={resolve(`admin/libraries/#tasks-section?task=scan-${encodeURIComponent(library.id)}`)}><span class="h-sr">{$t('admin_scan')} </span>{scanLabels[scan.status]}{scan.status === 'completed' && scanErrors > 0 ? ` · ${scanErrors} erreur(s)` : ''}</a>
+              <a class="badge scan-badge-link" class:ok={scan.status === 'completed' && !scanErrors} class:warn={scan.status === 'completed' && scanErrors > 0} class:err={scan.status === 'error'} class:ac={scanning} href={resolve(`admin/libraries/#tasks-section?task=scan-${encodeURIComponent(library.id)}`)}><span class="h-sr">{$t('admin_scan')} </span>{scanLabels[scan.status]}{scan.status === 'completed' && scanErrors > 0 ? ` · ${$t('admin_error_count', { count: scanErrors })}` : ''}</a>
               {#if scan.waitingReason}<span class="counters waiting-reason">{scanWaitingText(scan)}</span>{/if}
               <span class="counters">{scan.waitingReason ? $t('previous_scan_counters', { counters: $t('discovered_analysed_reused', { discovered: scan.discovered, probed: scan.probed, reused: scan.reused }) }) : $t('discovered_analysed_reused', { discovered: scan.discovered, probed: scan.probed, reused: scan.reused })}</span>
             </div>
@@ -400,7 +400,7 @@
   .thumb-collage[data-count='3'] { grid-template-columns: repeat(3, 1fr); }
   .thumb-collage img { width: 100%; height: 100%; object-fit: cover; }
   .library-cover-thumb::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgb(0 0 0 / 0.08) 0%, rgb(0 0 0 / 0.55) 100%); z-index: 1; pointer-events: none; }
-  .thumb-badge { position: relative; z-index: 2; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; background: rgb(0 0 0 / 0.45); backdrop-filter: blur(4px); color: #fff; }
+  .thumb-badge { position: relative; z-index: 2; display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-xs); background: rgb(0 0 0 / 0.45); backdrop-filter: blur(4px); color: #fff; }
   .name-text { display: grid; gap: 2px; min-width: 0; }
   .name { font-size: 15px; font-weight: 700; color: var(--tx); overflow-wrap: anywhere; }
   .row-meta { display: none; color: var(--mu); font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
@@ -502,11 +502,11 @@
     .library-table tbody tr:last-child { border-bottom: 0; }
     .library-table tbody tr > *, .library-table tbody tr:hover > * { display: block; padding: 0; border-bottom: 0; background: transparent; }
     .library-table tbody tr:hover { background: var(--color-surface-hover); }
-    .library-table tbody th.name-cell { min-width: 0; padding: 0; }
+    .library-table tbody th.name-cell { grid-column: 1 / -1; min-width: 0; padding: 0; }
     .library-table thead, .library-table tbody tr > .type-cell, .library-table tbody tr > .node-cell, .library-table tbody tr > .folders-cell { display: none; }
     .row-meta { display: block; }
-    .actions-cell { grid-column: 2; grid-row: 1; width: auto; }
-    .library-table td.status-cell { grid-column: 1 / -1; min-width: 0; padding: 0 8px; }
+    .actions-cell { grid-column: 2; grid-row: 2; width: auto; }
+    .library-table td.status-cell { grid-column: 1; min-width: 0; padding: 0 8px; }
     .toolbar button { width: 100%; }
     dialog { padding: 20px; border-radius: var(--r-lg); }
     dialog.library-editor { width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; }

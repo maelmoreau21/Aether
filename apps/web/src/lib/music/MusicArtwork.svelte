@@ -1,13 +1,13 @@
 <script lang="ts">
   import Icon from '../ui/Icon.svelte';
   import { imagePreviewUrl } from '../catalog/image-url';
-  let { src, label, circular = false, width = 320 }: { src?: string | null; label: string; circular?: boolean; width?: 320 | 640 | 1280 } = $props();
+  let { src, label, circular = false, eager = false, width = 320 }: { src?: string | null; label: string; circular?: boolean; eager?: boolean; width?: 320 | 640 | 1280 } = $props();
   const url = $derived(src ? imagePreviewUrl(src, width) : null);
   let failed = $state<string | null>(null);
 </script>
 
 <span class="artwork" class:circular aria-hidden="true">
-  {#if url && failed !== url}<img src={url} alt="" width="400" height="400" loading="lazy" decoding="async" draggable="false" onerror={() => failed = url} />
+  {#if url && failed !== url}<img src={url} alt="" width="400" height="400" loading={eager ? 'eager' : 'lazy'} decoding="async" draggable="false" onerror={() => failed = url} />
   {:else if circular}<span>{label.trim().slice(0, 1).toLocaleUpperCase() || '♪'}</span>
   {:else}<span class="note"><Icon name="music" size={24} /></span>{/if}
 </span>

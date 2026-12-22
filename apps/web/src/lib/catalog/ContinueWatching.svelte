@@ -219,7 +219,7 @@
   .count-badge { font-size: 14px; font-weight: 600; color: var(--mu); }
 
   .carousel-nav { display: flex; gap: 6px; }
-  .nav-arrow { display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 12px; background: var(--pn); color: var(--tx); }
+  .nav-arrow { display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: var(--r-sm); background: var(--pn); color: var(--tx); }
   .nav-arrow:hover:not(:disabled) { background: var(--pn-2); }
   .nav-arrow:disabled { opacity: 0.35; cursor: default; }
 
@@ -227,7 +227,7 @@
   .retry-btn { margin-left: auto; height: 36px; padding: 0 14px; border: 0; border-radius: var(--r-sm); background: var(--pn-2); color: var(--tx); font-weight: 700; }
 
   .empty-state { display: flex; align-items: center; gap: 16px; padding: 20px; border-radius: var(--r-lg); background: var(--bg-2); }
-  .empty-icon { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 16px; background: var(--pn-2); color: var(--mu); flex: none; }
+  .empty-icon { display: grid; place-items: center; width: 52px; height: 52px; border-radius: var(--r-md); background: var(--pn-2); color: var(--mu); flex: none; }
   .empty-copy strong { display: block; font-size: 15px; font-weight: 800; color: var(--tx); }
   .empty-copy p { margin: 4px 0 0; font-size: 14px; color: var(--mu); }
 
@@ -282,7 +282,7 @@
     position: relative;
     aspect-ratio: var(--artwork-ratio, 16 / 9);
     overflow: hidden;
-    border-radius: 14px;
+    border-radius: var(--r-md);
     background: var(--bg-2);
   }
 
@@ -308,7 +308,7 @@
     place-items: center;
     width: 52px;
     height: 52px;
-    border-radius: 18px;
+    border-radius: var(--r-lg);
     background: var(--on-media);
     color: #0b0e18;
     cursor: pointer;

@@ -27,6 +27,7 @@
     revalidateMediaDescriptor,
     getCachedMedia,
     isAbortError,
+    CatalogRequestError,
     isCatalogAccessError,
     type CatalogPage,
     type Work
@@ -45,6 +46,8 @@
   let pendingCatalogKinds = $state(0);
   let partialCatalogError = $state('');
   let error = $state('');
+  /** The title of the address cannot be opened (removed, or not shared): trying again cannot help. */
+  let titleMissing = $state(false);
   let films = $state<Work[]>([]);
   let series = $state<Work[]>([]);
   let totalFilms = $state<number | null>(null);
@@ -463,6 +466,7 @@
     pendingCatalogKinds = 0;
     partialCatalogError = '';
     error = '';
+    titleMissing = false;
     mediaError = '';
     detail = null;
     media = [];
@@ -592,6 +596,7 @@
       } catch (e) {
         if (!controller.signal.aborted && effectSessionGen === getSessionGeneration()) {
           error = e instanceof Error ? e.message : $t('catalog_connection_failed');
+          titleMissing = Boolean(page.url.searchParams.get('work')) && e instanceof CatalogRequestError && (e.kind === 'not-found' || e.kind === 'access-denied');
         }
       } finally {
         if (!controller.signal.aborted && effectSessionGen === getSessionGeneration()) {
@@ -642,6 +647,17 @@
       <h1>{$t('all_media_library')}</h1>
     </div>
     <CatalogSkeleton />
+
+  {:else if error && titleMissing}
+    <div class="page-heading">
+      <h1>{title}</h1>
+    </div>
+    <div class="empty missing">
+      <Icon name={section === 'series' ? 'tv' : 'film'} size={32} />
+      <h2>{$t('title_unavailable')}</h2>
+      <p>{$t('title_unavailable_hint')}</p>
+      <a class="retry-action-btn" href={section === 'series' ? resolve('series/') : section === 'films' ? resolve('films/') : resolve('/')}>{$t('back_to_library')}</a>
+    </div>
 
   {:else if error}
     <div class="page-heading">
@@ -786,7 +802,7 @@
   main:focus { outline: none; }
 
   main > [role='status'],
-  main > [role='alert'] {
+  main > [role='alert']:not(.empty) {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -800,7 +816,7 @@
     font-weight: 600;
   }
 
-  main > [role='alert'] {
+  main > [role='alert']:not(.empty) {
     background: var(--err-soft);
     color: var(--err);
   }
@@ -864,7 +880,7 @@
     color: var(--err);
   }
 
-  .error h2 {
+  .error h2, .missing h2 {
     font-size: 24px;
     font-weight: 800;
     letter-spacing: -0.02em;
@@ -872,7 +888,7 @@
     color: var(--tx);
   }
 
-  .error p {
+  .error p, .missing p {
     margin: 0;
     color: var(--mu);
     font-size: 15px;

@@ -5,7 +5,7 @@ export const common = {
   series: 'Séries',
   music: 'Musique',
   search: 'Recherche',
-  lists: 'Mes listes',
+  lists: 'Playlists',
   downloads: 'Téléchargements',
   main_navigation: 'Navigation principale',
   mobile_navigation: 'Navigation principale mobile',

@@ -120,7 +120,7 @@
     gap: 8px;
     min-height: 44px;
     padding: 0 16px 0 12px;
-    border-radius: 14px;
+    border-radius: var(--r-md);
     background: var(--pn);
     border: 1px solid transparent;
     color: var(--tx);
@@ -130,7 +130,7 @@
   }
 
   .favorite-btn:focus-visible {
-    border-radius: 14px;
+    border-radius: var(--r-md);
   }
 
   .favorite-btn:hover:not(:disabled) {
@@ -174,7 +174,7 @@
     align-items: center;
     min-height: 44px;
     padding: 0 12px;
-    border-radius: 14px;
+    border-radius: var(--r-md);
     background: var(--pn);
   }
 

@@ -739,7 +739,7 @@
     place-items: center;
     width: 32px;
     height: 32px;
-    border-radius: 8px;
+    border-radius: var(--r-xs);
     border: none;
     background: transparent;
     color: var(--mu);
@@ -770,7 +770,7 @@
     gap: 8px;
     min-height: 40px;
     padding: 0 20px;
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
     border: 1px solid transparent;
     font-size: 14px;
     font-weight: 700;

@@ -137,7 +137,7 @@
   }
 </script>
 {#if section === '#general-section'}
-<section id="general-section" aria-labelledby="general-heading"><h2 id="general-heading">{$t('general')}</h2>
+<section id="general-section" aria-labelledby="general-heading"><h2 id="general-heading" class="h-sr">{$t('general')}</h2>
   <p class="lead">{$t('general_settings_intro')}</p>
   <form onsubmit={save}><fieldset disabled={loading || saving}>
     <div class="settings-panel">
@@ -224,7 +224,7 @@
   <PlaylistPolicy />
 </section>
 {:else if section === '#network-section'}
-<section id="network-section" aria-labelledby="network-heading"><h2 id="network-heading">{$t('network')}</h2>
+<section id="network-section" aria-labelledby="network-heading"><h2 id="network-heading" class="h-sr">{$t('network')}</h2>
   {#if network}<dl><div><dt>{$t('public_address')}</dt><dd>{network.publicUrl}</dd></div><div><dt>{$t('web_interface')}</dt><dd>{network.webPath}</dd></div><div><dt>API</dt><dd>{network.apiPath}</dd></div><div><dt>{$t('secure_session_cookies')}</dt><dd>{network.secureCookies ? $t('enabled') : $t('disabled_local_http')}</dd></div></dl>{/if}
 </section>
 {/if}
@@ -235,7 +235,7 @@
   section { display: grid; gap: 20px; min-width: 0; max-width: 760px; font-family: var(--font-sans); color: var(--color-text); }
   h2 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
   p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--color-muted); }
-  h2 + p { font-size: 14px; margin-top: -12px; }
+  h2 + p { font-size: 14px; }
   form { display: grid; }
   fieldset { display: grid; min-width: 0; margin: 0; padding: 0; border: 0; }
   form > fieldset { gap: 12px; }

@@ -52,14 +52,14 @@
   .target::before { content: ''; position: absolute; inset: -1px 8px auto; height: 2px; border-radius: 2px; background: var(--ac); }
   button { min-height: 40px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
   .pick { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; padding: 6px 8px; border-radius: inherit; text-align: left; }
-  .art { position: relative; flex: none; width: 44px; height: 44px; border-radius: 8px; overflow: hidden; }
+  .art { position: relative; flex: none; width: 44px; height: 44px; border-radius: var(--r-xs); overflow: hidden; }
   .state { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(6 8 14 / 0.55); }
   .copy { min-width: 0; }
   strong, small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
   strong { font-size: 14px; font-weight: 700; }
   small { font-size: 13px; font-weight: 500; color: var(--mu); }
   .tools { display: flex; flex: none; padding-right: 4px; }
-  .tools button { display: grid; place-items: center; width: 34px; padding: 0; border-radius: 10px; color: var(--mu); }
+  .tools button { display: grid; place-items: center; width: 34px; padding: 0; border-radius: var(--radius-sm); color: var(--mu); }
   .tools button:hover:not(:disabled) { background: var(--pn-2); color: var(--tx); }
   .tools button:disabled { opacity: 0.25; }
   p { margin: 16px 8px; font-size: 14px; line-height: 1.5; color: var(--mu); }

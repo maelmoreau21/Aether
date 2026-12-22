@@ -98,7 +98,6 @@
           <WatchStatus workId={work.id} duration={currentSelectedMedia?.sources[0]?.durationSeconds} compact />
           <PersonalFeedback workId={work.id} compact />
         </div>
-        <span class="action-divider" aria-hidden="true"></span>
         <!-- Offline downloads are offered by the native clients only. -->
         <div class="tools-inline">
           <NativeDownload id={work.id} kind="film" title={work.title} />
@@ -269,7 +268,6 @@
     gap: 10px;
   }
 
-  .action-divider { width: 1px; height: 28px; background: var(--line-2); }
 
   .hero-cta {
     display: inline-flex;
@@ -280,7 +278,7 @@
     max-width: 100%;
     padding: 0 26px;
     border: 0;
-    border-radius: 18px;
+    border-radius: var(--r-lg);
     background: var(--btn);
     color: var(--btn-tx);
     font-weight: 700;
@@ -301,7 +299,6 @@
 
   @media (max-width: 640px) {
     .hero-cta { width: 100%; }
-    .action-divider { display: none; }
     .detail-sections { margin-top: 20px; gap: 18px; }
   }
 </style>

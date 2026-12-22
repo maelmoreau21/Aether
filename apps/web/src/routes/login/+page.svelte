@@ -725,11 +725,11 @@
   .error-banner > :global(svg) { flex: none; margin-top: 2px; }
   .known-accounts { display: flex; flex-direction: column; gap: 8px; }
   .known-title { margin: 0; color: var(--mu); font-size: 13px; font-weight: 600; }
-  .known-account { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 14px 6px 6px; border: 1px solid var(--line); border-radius: 16px; background: var(--pn); color: var(--tx); font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
+  .known-account { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 14px 6px 6px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--pn); color: var(--tx); font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
   .known-account:hover:not(:disabled) { background: var(--pn-2); }
   .known-account:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
   .known-account:disabled { opacity: .6; cursor: default; }
-  .known-avatar { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 12px; background: var(--pn-2); font-weight: 800; }
+  .known-avatar { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: var(--r-sm); background: var(--pn-2); font-weight: 800; }
   .known-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .error-text {

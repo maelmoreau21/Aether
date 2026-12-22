@@ -238,6 +238,8 @@
   .section-title { display: flex; flex-direction: column; gap: 14px; }
   .section-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
   .section-title h1 { margin: 0; font-size: clamp(30px, 3.6vw, 44px); font-weight: 800; letter-spacing: -0.03em; line-height: 1.02; }
+  /* A link to a section (address bar, reload) must also show the title above it, not slide it under the bar. */
+  .admin-content-area :global(section[id$='-section']) { scroll-margin-top: 240px; }
   .section-tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
   .section-tabs a { display: flex; align-items: center; height: 46px; border-bottom: 2px solid transparent; margin-bottom: -1px; color: var(--mu); font-size: 14px; font-weight: 700; white-space: nowrap; transition: color var(--t-fast) ease; }
   .section-tabs a:hover { color: var(--tx); }
@@ -256,7 +258,7 @@
   .sidebar-sections { display: grid; gap: 20px; }
   .sidebar-group { display: grid; gap: 2px; }
   .group-label { margin: 0; padding: 0 12px 6px; color: var(--mu); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; }
-  .sidebar-nav-item { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 0 12px; border-radius: 12px; color: var(--mu); font-size: 14px; font-weight: 600; line-height: 1.3; transition: background-color var(--t-fast) ease, color var(--t-fast) ease; }
+  .sidebar-nav-item { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 0 12px; border-radius: var(--r-sm); color: var(--mu); font-size: 14px; font-weight: 600; line-height: 1.3; transition: background-color var(--t-fast) ease, color var(--t-fast) ease; }
   .sidebar-nav-item :global(svg) { flex: none; }
   .sidebar-nav-item span { min-width: 0; overflow-wrap: anywhere; }
   .sidebar-nav-item:hover { color: var(--tx); background: var(--pn); }
@@ -279,7 +281,7 @@
   .admin-nav-dialog[open] { display: flex; flex-direction: column; }
   .admin-nav-dialog::backdrop { background: rgb(6 8 14 / 0.55); backdrop-filter: blur(4px); }
   .drawer-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px; border-bottom: 1px solid var(--line); flex: none; font-size: 18px; }
-  .drawer-heading button { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 14px; background: var(--pn); color: inherit; }
+  .drawer-heading button { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: var(--r-md); background: var(--pn); color: inherit; }
   .admin-nav-dialog .sidebar-nav-item { min-height: 44px; }
   .admin-nav-dialog .sidebar-sections { padding: 20px 12px calc(24px + env(safe-area-inset-bottom, 0px)); overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
   .skip-admin { position: fixed; top: -100px; left: 16px; z-index: 120; padding: 12px 16px; background: var(--btn); color: var(--btn-tx); border-radius: var(--r-sm); font-weight: 700; }

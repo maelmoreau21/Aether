@@ -150,7 +150,7 @@
     width: 44px;
     height: 44px;
     padding: 0;
-    border-radius: 14px;
+    border-radius: var(--r-md);
     background: var(--pn);
     border: 1px solid transparent;
     color: var(--tx);

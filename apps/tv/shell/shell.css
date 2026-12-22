@@ -1,5 +1,5 @@
 /* Coquille TV d'Aether : jetons Halo sombres (apps/web/src/lib/styles/halo.css), écran 1920 × 1080. */
-@supports (corner-shape: squircle) { *, *::before, *::after { corner-shape: squircle; } }
+@supports (corner-shape: squircle) { *, *::before, *::after { corner-shape: squircle; } :root { --sq: 1.75; } }
 :root {
   color-scheme: dark;
   --bg: #0b0e18;
@@ -19,7 +19,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--tx); f
 h1 { margin: 0 0 16px; font-size: 56px; font-weight: 700; letter-spacing: -0.02em; }
 form { width: min(960px, 100%); display: flex; flex-direction: column; gap: 16px; }
 label { font-size: 30px; font-weight: 600; }
-input { width: 100%; padding: 20px 24px; font: inherit; font-size: 32px; color: var(--tx); background: var(--pn); border: 2px solid var(--line-2); border-radius: 16px; }
+input { width: 100%; padding: 20px 24px; font: inherit; font-size: 32px; color: var(--tx); background: var(--pn); border: 2px solid var(--line-2); border-radius: calc(16px * var(--sq, 1)); }
 .hint { margin: 0; color: var(--mu); font-size: 24px; }
 .status { min-height: 36px; margin: 0; font-size: 26px; color: var(--mu); }
 .status.error { color: var(--err); }

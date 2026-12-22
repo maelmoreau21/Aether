@@ -652,7 +652,7 @@
     place-items: center;
     width: 36px;
     height: 36px;
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
     border: 1px solid transparent;
     background: var(--pn);
     color: var(--tx);
@@ -749,7 +749,7 @@
     gap: 6px;
     height: 32px;
     padding: 0 12px;
-    border-radius: 8px;
+    border-radius: var(--r-xs);
     border: 1px solid var(--line);
     background: var(--bg-2);
     color: var(--mu);
@@ -1023,7 +1023,7 @@
     gap: 8px;
     min-height: 40px;
     padding: 0 20px;
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
     border: 1px solid transparent;
     font-size: 14px;
     font-weight: 700;

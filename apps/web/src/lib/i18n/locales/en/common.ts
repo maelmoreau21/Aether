@@ -7,7 +7,7 @@ export const common: Readonly<Record<keyof typeof source, string>> = {
   series: 'TV Shows',
   music: 'Music',
   search: 'Search',
-  lists: 'My lists',
+  lists: 'Playlists',
   downloads: 'Downloads',
   main_navigation: 'Main navigation',
   mobile_navigation: 'Mobile main navigation',

@@ -108,7 +108,7 @@
   .title > div { min-width: 0; }
   h2 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; color: var(--tx); }
   .title p { margin: 2px 0 0; font-size: 14px; color: var(--mu); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .close-btn { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 14px; background: var(--pn); color: var(--tx); cursor: pointer; }
+  .close-btn { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--r-md); background: var(--pn); color: var(--tx); cursor: pointer; }
   .close-btn:hover { background: var(--pn-2); }
   .close-btn:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
   .body { display: flex; flex-direction: column; gap: 14px; min-height: 0; padding: 8px 28px 28px; overflow-y: auto; overscroll-behavior: contain; }

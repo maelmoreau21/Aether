@@ -30,7 +30,7 @@ export const stats: Readonly<Record<keyof typeof source, string>> = {
   save: 'Save',
   purge: 'Purge expired data',
   saved: 'Settings saved.',
-  purged: '{count} expired event(s) removed. Run again if the batch reaches {limit}.',
+  purged: '{count} expired {count#event|events} removed. Run again if the batch reaches {limit}.',
   erased: 'Your statistics history was deleted. Future plays are collected while the module stays enabled.',
   wrapped_settings: 'Yearly Wrapped',
   wrapped_visible: 'Offer the Wrapped to users',

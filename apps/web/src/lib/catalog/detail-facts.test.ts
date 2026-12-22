@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { meaningfulText, resumeTarget } from './detail-facts';
+import { meaningfulText, resumeTarget, startTarget } from './detail-facts';
 import type { Work } from './api';
 import type { Progress } from '../player/progress';
 
@@ -49,5 +49,27 @@ describe('resumeTarget', () => {
   it('returns null when the episode is not loaded or nothing is in progress', () => {
     expect(resumeTarget(series, [progress('unknown')], resumable)).toBeNull();
     expect(resumeTarget(series, [], resumable)).toBeNull();
+  });
+});
+
+describe('startTarget', () => {
+  it('starts a new series at its first episode, specials aside', () => {
+    const withSpecials = { ...series, seasons: [{ id: 's0', number: 0, title: '', episodes: [episode('sp', 1)] }, ...(series.seasons ?? [])] } as Work;
+    expect(startTarget(withSpecials, [])).toMatchObject({ season: 1, episode: { id: 'e1' } });
+  });
+
+  it('continues with the first unwatched episode, in the next season too', () => {
+    expect(startTarget(series, [progress('e1', { watched: true })])?.episode.id).toBe('e2');
+    expect(startTarget(series, [progress('e1', { watched: true }), progress('e2', { watched: true })])).toMatchObject({ season: 2, episode: { id: 'e3' } });
+  });
+
+  it('does not guess past episodes that are not loaded', () => {
+    const paged = { ...series, seasons: [{ id: 's1', number: 1, title: '', episodeCount: 30, episodes: [] }, { id: 's2', number: 2, title: '', episodeCount: 1, episodes: [] }] } as Work;
+    expect(startTarget(paged, [], [episode('e3', 1)], 2)).toBeNull();
+    expect(startTarget(paged, [], [episode('e1', 1)], 1)?.episode.id).toBe('e1');
+  });
+
+  it('returns null once everything is watched', () => {
+    expect(startTarget(series, ['e1', 'e2', 'e3'].map(id => progress(id, { watched: true })))).toBeNull();
   });
 });

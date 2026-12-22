@@ -150,7 +150,7 @@
   form { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
   header { display: flex; align-items: center; justify-content: space-between; flex: none; padding: 18px 16px 8px 24px; }
   h2 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.02em; }
-  .close { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 14px; background: none; color: var(--mu); cursor: pointer; }
+  .close { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--r-md); background: none; color: var(--mu); cursor: pointer; }
   .close:hover { background: var(--pn); color: var(--tx); }
   .body { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 28px; min-height: 0; padding: 12px 24px 24px; overflow-y: auto; overscroll-behavior: contain; }
   .picture { display: grid; align-content: start; justify-items: center; gap: 10px; }

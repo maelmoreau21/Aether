@@ -188,7 +188,7 @@
               {#if onPlay}
                 {@const work = active}
                 <button class="play" onclick={() => onPlay(work)} disabled={work.available === false}>
-                  <Icon name="play" size={20} /><span>{work.kind === 'series' ? $t('view_episodes') : continuing ? 'Reprendre' : 'Lecture'}</span>
+                  <Icon name={work.kind === 'series' ? 'tv' : 'play'} size={20} /><span>{work.kind === 'series' ? $t('view_episodes') : continuing ? 'Reprendre' : 'Lecture'}</span>
                 </button>
               {/if}
               <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- URL resolved above. -->
@@ -252,8 +252,10 @@
     gap: 16px;
   }
 
+  /* La grande image prend toute la hauteur de la colonne de vignettes. */
   .main {
     position: relative;
+    display: grid;
     min-width: 0;
   }
 
@@ -404,7 +406,7 @@
     height: calc(56px * var(--ui-scale, 1));
     padding: 0 calc(24px * var(--ui-scale, 1));
     border: 0;
-    border-radius: 18px;
+    border-radius: var(--r-lg);
     font-size: calc(15px * var(--ui-scale, 1));
     font-weight: 700;
     transition: transform var(--t-fast) var(--ease), background-color var(--t-fast) ease, opacity var(--t-fast) ease;

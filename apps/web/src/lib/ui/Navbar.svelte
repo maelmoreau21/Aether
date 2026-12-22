@@ -356,7 +356,7 @@
     height: calc(44px * var(--ui-scale, 1));
     flex: none;
     border: 0;
-    border-radius: 14px;
+    border-radius: var(--r-md);
     background: var(--pn);
     color: var(--tx);
     transition: background-color var(--t-fast) ease, color var(--t-fast) ease;
@@ -377,7 +377,7 @@
     min-width: 16px;
     height: 16px;
     padding: 0 4px;
-    border-radius: 8px;
+    border-radius: var(--r-xs);
     background: var(--ac);
     color: var(--on-ac);
     font-size: 10px;

@@ -6,7 +6,12 @@ export type { SupportedLocale, TranslationKey } from './messages';
 /** Missing values (`undefined`/`null`) render as an empty string instead of the word "undefined". */
 export type TranslationParams = Record<string, string | number | null | undefined>;
 const supportedLocales = Object.keys(messages) as SupportedLocale[];
-export const localeOptions = supportedLocales.map(code => ({ code, label: code.toUpperCase() }));
+/** Each language under its own name, so that anyone finds theirs whatever the current one. */
+function ownName(code: string): string {
+  const name = new Intl.DisplayNames([code], { type: 'language' }).of(code) ?? code;
+  return name.charAt(0).toLocaleUpperCase(code) + name.slice(1);
+}
+export const localeOptions = supportedLocales.map(code => ({ code, label: code.toUpperCase(), name: ownName(code) }));
 
 function isSupportedLocale(value: string): value is SupportedLocale {
   return supportedLocales.includes(value as SupportedLocale);

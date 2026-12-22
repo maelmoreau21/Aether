@@ -71,7 +71,7 @@
   @keyframes appear { from { opacity: 0; } }
 
   header { display: flex; flex: none; justify-content: space-between; padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 0; }
-  .icon { display: grid; place-items: center; flex: none; width: 46px; height: 46px; min-height: 46px; padding: 0; border: 0; border-radius: 14px; background: none; color: var(--mu); cursor: pointer; }
+  .icon { display: grid; place-items: center; flex: none; width: 46px; height: 46px; min-height: 46px; padding: 0; border: 0; border-radius: var(--r-md); background: none; color: var(--mu); cursor: pointer; }
   .icon:hover { background: var(--pn); color: var(--tx); }
   .icon[aria-pressed='true'] { background: rgb(255 255 255 / 0.9); color: #14161d; }
 
@@ -104,7 +104,7 @@
     .split .stage { display: flex; flex-direction: column; align-items: stretch; }
     .split .playing { display: contents; }
     .split :is(.heading, .controls, .pane) { width: 100%; max-width: 620px; margin-inline: auto; }
-    .split .art { position: absolute; top: calc(66px + env(safe-area-inset-top, 0px)); left: max(24px, calc(50% - 310px)); width: 56px; border-radius: 8px; box-shadow: none; }
+    .split .art { position: absolute; top: calc(66px + env(safe-area-inset-top, 0px)); left: max(24px, calc(50% - 310px)); width: 56px; border-radius: var(--r-xs); box-shadow: none; }
     .split .heading { order: 1; flex: none; min-height: 72px; padding-left: 70px; }
     .split .pane { order: 2; flex: 1; height: auto; }
     .split .controls { order: 3; flex: none; padding-top: 8px; }

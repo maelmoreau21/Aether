@@ -323,7 +323,10 @@
       });
       if (!response.ok) throw new Error($t('collection_unavailable_http_check_the', { status: response.status }));
       const result = await response.json();
-      collectionMessage = `${result.downloaded ?? 0} images téléchargées · ${result.duplicates ?? 0} doublons évités · ${result.skipped ?? 0} ignorées · ${Array.isArray(result.errors) ? result.errors.length : result.errors ?? 0} erreurs.${result.partial ? ' Collecte partielle : relancez pour continuer.' : ''}`;
+      collectionMessage = $t('collection_result', {
+        downloaded: result.downloaded ?? 0, duplicates: result.duplicates ?? 0, skipped: result.skipped ?? 0,
+        errors: Array.isArray(result.errors) ? result.errors.length : result.errors ?? 0
+      }) + (result.partial ? ` ${$t('collection_result_partial')}` : '');
       await load();
       similarPairs = null;
       await onchanged();
@@ -719,8 +722,8 @@
   button:hover:not(:disabled) { background: var(--pn-2); }
   button:active:not(:disabled) { transform: scale(0.98); }
   button:focus-visible { outline: 2px solid var(--ac); outline-offset: 3px; }
-  header > button, .back-btn { width: 44px; padding: 0; border-radius: 14px; font-size: 20px; flex: none; }
-  .round { width: 44px; padding: 0; border-radius: 14px; font-size: 24px; font-weight: 500; }
+  header > button, .back-btn { width: 44px; padding: 0; border-radius: var(--r-md); font-size: 20px; flex: none; }
+  .round { width: 44px; padding: 0; border-radius: var(--r-md); font-size: 24px; font-weight: 500; }
 
   /* Toolbar & duplicates */
   .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 18px; }
@@ -836,7 +839,7 @@
   .candidate-score { font-size: 13px; color: var(--ac); margin: 0; font-weight: 700; }
   .lang-tag { display: inline-block; font-size: 12px; font-weight: 700; background: var(--pn-2); color: var(--mu); padding: 2px 8px; border-radius: var(--r-pill); margin-top: 2px; }
   .candidate-action { margin-top: 8px; min-height: 44px; display: flex; align-items: center; }
-  .download-btn { width: 44px; height: 44px; padding: 0; border-radius: 14px; background: var(--pn); }
+  .download-btn { width: 44px; height: 44px; padding: 0; border-radius: var(--r-md); background: var(--pn); }
   .download-btn:hover:not(:disabled) { background: var(--btn); color: var(--btn-tx); }
   .applied-tag { color: var(--ok); font-size: 13px; font-weight: 700; }
   .applying-tag { color: var(--mu); font-size: 13px; font-weight: 600; }

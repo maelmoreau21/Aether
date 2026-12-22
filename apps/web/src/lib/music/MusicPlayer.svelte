@@ -168,12 +168,12 @@
   :global(body.music-playing) { padding-bottom: calc(var(--music-player-height, 88px) + 24px); }
   .music-player { position: fixed; inset: auto 0 0; z-index: 120; padding-bottom: env(safe-area-inset-bottom, 0px); background: color-mix(in srgb, var(--bg-2) 94%, transparent); backdrop-filter: blur(24px); border-top: 1px solid var(--line); color: var(--tx); }
   .bar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 1.3fr) minmax(0, 1fr); align-items: center; gap: 28px; max-width: var(--maxw); margin: 0 auto; padding: 10px var(--gutter); }
-  button { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 42px; height: 42px; min-height: 42px; padding: 0; border: 0; border-radius: 12px; background: none; color: inherit; cursor: pointer; transition: background-color var(--t-fast) ease, color var(--t-fast) ease, transform var(--t-fast) var(--ease); }
+  button { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 42px; height: 42px; min-height: 42px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: inherit; cursor: pointer; transition: background-color var(--t-fast) ease, color var(--t-fast) ease, transform var(--t-fast) var(--ease); }
   button:hover { background: var(--pn-2); }
   button:active { transform: scale(0.94); }
 
   .now { display: flex; align-items: center; gap: 14px; min-width: 0; }
-  .art { position: relative; width: 58px; height: 58px; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 14px var(--shadow-c); }
+  .art { position: relative; width: 58px; height: 58px; border-radius: var(--radius-sm); overflow: hidden; box-shadow: 0 4px 14px var(--shadow-c); }
   .expand { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(6 8 14 / 0.55); color: #fff; opacity: 0; transition: opacity var(--t-fast) ease; }
   .art:is(:hover, :focus-visible) .expand { opacity: 1; }
   .copy { min-width: 0; }
@@ -207,7 +207,7 @@
 
   /* The same controls, larger, in the full-screen player. */
   :global(.now-playing) .transport { justify-content: space-between; gap: 0; max-width: 420px; width: 100%; margin: 0 auto; }
-  :global(.now-playing) .transport :is(.solid, .mode) { width: 52px; height: 52px; min-height: 52px; border-radius: 18px; }
+  :global(.now-playing) .transport :is(.solid, .mode) { width: 52px; height: 52px; min-height: 52px; border-radius: var(--r-lg); }
   :global(.now-playing) .transport .play { width: 68px; height: 68px; }
   :global(.now-playing) .transport .solid :global(svg) { width: 32px; height: 32px; }
   :global(.now-playing) .transport .play :global(svg) { width: 42px; height: 42px; }

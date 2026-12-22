@@ -19,10 +19,13 @@
 
   let {
     work,
-    selectedMedia
+    selectedMedia,
+    onSegments
   }: {
     work: Work;
     selectedMedia?: Media;
+    /** Episode rows open the season's segment editor instead of the episode's own dialog. */
+    onSegments?: () => void;
   } = $props();
 
   let imagesOpen = $state(false);
@@ -386,11 +389,12 @@
               role="menuitem"
               onclick={() => {
                 menuOpen = false;
-                segmentsOpen = true;
+                if (onSegments) onSegments();
+                else segmentsOpen = true;
               }}
             >
               <Icon name="film" size={16} />
-              <span>{$t('segments_tab')}</span>
+              <span>{onSegments ? $t('segment_edit_episode') : $t('segments_tab')}</span>
             </button>
           {/if}
 
@@ -458,6 +462,9 @@
 {/if}
 
 <style>
+  /* An open menu stays above the buttons of the rows below, which share this layer. */
+  .work-tools-container:has(.dropdown-menu, .list-picker[open]) { z-index: 41; }
+
   .work-tools-container {
     display: inline-flex;
     align-items: center;
@@ -491,7 +498,7 @@
     box-sizing: border-box;
     padding: 0;
     border: 1px solid transparent;
-    border-radius: 14px;
+    border-radius: var(--r-md);
     background: var(--pn);
     color: var(--tx);
     cursor: pointer;
@@ -612,7 +619,7 @@
     min-height: 42px;
     padding: 0 12px;
     border: none;
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--tx);
     font-size: 14px;

@@ -578,7 +578,7 @@ async fn collect(
                 id: "backup".into(),
                 kind: "backup",
                 name: "Sauvegarder le serveur".into(),
-                description: "Crée une archive non chiffrée de la base et de la configuration du serveur. Les fichiers médias ne sont pas inclus.".into(),
+                description: "Crée une archive de la base et de la configuration du serveur, chiffrée avec la clé de sauvegarde sauf réglage contraire. Les fichiers médias ne sont pas inclus.".into(),
                 category: "Maintenance".into(),
                 state,
                 progress: progress_of(&runs).filter(|_| state == "running"),

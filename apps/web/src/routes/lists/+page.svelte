@@ -4,7 +4,6 @@
   import {page} from '$app/state';
   import Navbar from '../../lib/ui/Navbar.svelte';
   import Icon, {type IconName} from '../../lib/ui/Icon.svelte';
-  import {session} from '../../lib/auth/session';
   import {playlistRequest, type Playlist} from '../../lib/music/playlists';
   import {accessibleLibraries, loadLibraries} from '../../lib/catalog/libraries';
   import {imagePreviewUrl} from '../../lib/catalog/image-url';
@@ -37,10 +36,13 @@
     {id: 'public', label: () => $t('public')},
     {id: 'collections', label: () => $t('collections')},
   ];
-  const visible = $derived(lists.filter(list => tab === 'collections' ? list.visibility === 'collection' && !list.favorites
-    : tab === 'mine' ? list.owned || list.favorites === true
-    : tab === 'public' ? list.visibility === 'public' && !list.owned
-    : !list.owned && list.visibility === 'shared'));
+  const inTab = (list: Playlist, id: Tab) => id === 'collections' ? list.visibility === 'collection' && !list.favorites
+    : id === 'mine' ? list.owned || list.favorites === true
+    : id === 'public' ? list.visibility === 'public' && !list.owned
+    : !list.owned && list.visibility === 'shared';
+  const visible = $derived(lists.filter(list => inTab(list, tab)));
+  // Only the categories that hold something: an empty tab is a dead end.
+  const shownTabs = $derived(tabs.filter(item => item.id === 'mine' || item.id === tab || lists.some(list => inTab(list, item.id))));
   const songs = $derived(selected?.entries.filter(entry => entry.kind === 'music').map(entry => entry.media as MusicTrack) ?? []);
   const cover = $derived(selected?.entries.slice(0, 4).map(image) ?? []);
 
@@ -194,7 +196,7 @@
     <form class="create" onsubmit={create}>
       <label>
         <span class="sr-only">{$t('catalog_new_playlist')}</span>
-        <input required maxlength="100" placeholder={$t('an_evening_a_mood')} bind:value={name} />
+        <input required maxlength="100" placeholder={$t('playlist_name_placeholder')} bind:value={name} />
       </label>
       <button class="primary" disabled={busy || !name.trim()}>{$t('create')}</button>
     </form>
@@ -205,11 +207,13 @@
 
   <div class="workspace">
     <aside>
-      <div class="tabs" role="group" aria-label={$t('playlists')}>
-        {#each tabs as item (item.id)}
-          <button aria-pressed={tab === item.id} onclick={() => tab = item.id}>{item.label()}</button>
-        {/each}
-      </div>
+      {#if shownTabs.length > 1}
+        <div class="tabs" role="group" aria-label={$t('playlists')}>
+          {#each shownTabs as item (item.id)}
+            <button aria-pressed={tab === item.id} onclick={() => tab = item.id}>{item.label()}</button>
+          {/each}
+        </div>
+      {/if}
       <ul class="cards">
         {#each visible.slice(listOffset, listOffset + pageSize) as list (list.id)}
           <li>
@@ -223,7 +227,7 @@
             </button>
           </li>
         {:else}
-          <li class="none">{$t('no_playlists_in_this_category')}</li>
+          <li class="none">{lists.length ? $t('no_playlists_in_this_category') : $t('no_playlists')}</li>
         {/each}
       </ul>
       {#if visible.length > pageSize}
@@ -378,15 +382,6 @@
     </section>
   </div>
 
-  {#if $session?.user.role === 'administrator'}
-    <details class="admin-policy">
-      <summary>{$t('playlist_sharing_administration')}</summary>
-      <p>{$t('these_options_apply_to_every_account')}</p>
-      <label class="check"><input type="checkbox" bind:checked={policy.allowSharing} /> {$t('allow_sharing_between_users')}</label>
-      <label class="check"><input type="checkbox" bind:checked={policy.allowPublic} /> {$t('allow_public_playlists_on_the_server')}</label>
-      <button class="primary" disabled={busy} onclick={() => action(async () => { await playlistRequest('/api/v1/admin/playlists/policy', 'PUT', policy); notice = $t('sharing_permissions_saved'); })}>{$t('catalog_save_permissions')}</button>
-    </details>
-  {/if}
 </main>
 
 <style>
@@ -417,7 +412,7 @@
   .primary, .primary:hover:not(:disabled) { background: var(--btn); color: var(--btn-tx); }
   .primary:hover:not(:disabled) { opacity: 0.9; }
   .ghost { background: transparent; }
-  .icon { width: 40px; min-width: 40px; min-height: 40px; padding: 0; border-radius: 12px; background: transparent; color: var(--mu); }
+  .icon { width: 40px; min-width: 40px; min-height: 40px; padding: 0; border-radius: var(--r-sm); background: transparent; color: var(--mu); }
   .icon:hover:not(:disabled) { color: var(--tx); }
   .icon.danger:hover:not(:disabled) { background: var(--err-soft); color: var(--err); }
   .up { display: inline-flex; transform: rotate(-90deg); }
@@ -430,8 +425,7 @@
   .workspace { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 28px; align-items: start; margin-top: 28px; }
   aside, .detail { min-width: 0; }
   aside { position: sticky; top: calc(var(--nav-h, 72px) + 12px); }
-  .tabs { display: flex; gap: 4px; padding: 4px; border-radius: var(--r-pill); background: var(--pn); overflow-x: auto; scrollbar-width: none; }
-  .tabs::-webkit-scrollbar { display: none; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: var(--r-md); background: var(--pn); }
   .tabs button { flex: 1 0 auto; min-height: 36px; padding: 0 12px; border-radius: var(--r-pill); background: transparent; color: var(--mu); font-size: 13px; font-weight: 650; white-space: nowrap; }
   .tabs button:hover:not(:disabled) { background: var(--pn-2); color: var(--tx); }
   .tabs button[aria-pressed='true'] { background: var(--tx); color: var(--bg); }
@@ -440,7 +434,7 @@
   .card { width: 100%; justify-content: flex-start; gap: 12px; min-height: 64px; padding: 8px 10px 8px 8px; border-radius: var(--r-md); background: transparent; text-align: left; }
   .card:hover:not(:disabled) { background: var(--pn); }
   .card[aria-current='true'], .card[aria-current='true']:hover:not(:disabled) { background: var(--ac-soft); }
-  .tile { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: 14px; color: #fff; background: linear-gradient(135deg, hsl(var(--hue) 62% 46%), hsl(calc(var(--hue) + 48) 58% 28%)); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12); }
+  .tile { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: var(--r-md); color: #fff; background: linear-gradient(135deg, hsl(var(--hue) 62% 46%), hsl(calc(var(--hue) + 48) 58% 28%)); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12); }
   .card-text { flex: 1; min-width: 0; }
   .card-text strong { display: block; font-size: 15px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .card-text small, .entry-text small { display: block; margin-top: 2px; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -482,7 +476,7 @@
   .results li:hover, .entries li:hover { background: var(--pn); }
   .entries { padding: 16px 20px 20px; }
   .number { flex: none; width: 24px; color: var(--mu); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; }
-  .thumb { position: relative; flex: none; width: 40px; aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; background: var(--pn-2); }
+  .thumb { position: relative; flex: none; width: 40px; aspect-ratio: 2 / 3; border-radius: var(--r-xs); overflow: hidden; background: var(--pn-2); }
   .thumb.square { aspect-ratio: 1; width: 48px; }
   .thumb img { width: 100%; height: 100%; object-fit: cover; }
   .entry-text { flex: 1; min-width: 0; }
@@ -494,15 +488,9 @@
   .pagination span { color: var(--mu); font-weight: 600; font-variant-numeric: tabular-nums; }
 
   .empty { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 60ch; margin: 0 auto; padding: 80px 24px; text-align: center; }
-  .empty > span { display: grid; place-items: center; width: 72px; height: 72px; margin-bottom: 8px; border-radius: 22px; background: var(--ac-soft); color: var(--ac); }
+  .empty > span { display: grid; place-items: center; width: 72px; height: 72px; margin-bottom: 8px; border-radius: var(--r-lg); background: var(--ac-soft); color: var(--ac); }
   .empty a { margin-top: 12px; }
 
-  .admin-policy { margin-top: 28px; padding: 8px 24px 24px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-2); }
-  .admin-policy summary { display: flex; align-items: center; min-height: 48px; font-size: 15px; font-weight: 700; cursor: pointer; }
-  .admin-policy p { margin-bottom: 8px; }
-  .check { flex-direction: row; align-items: center; gap: 12px; min-height: 44px; font-weight: 600; }
-  .admin-policy > button { margin-top: 12px; }
-  input[type='checkbox'] { flex: none; width: 20px; height: 20px; margin: 0; padding: 0; accent-color: var(--ac); }
 
   @media (max-width: 1023px) {
     .workspace { grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 20px; }
@@ -529,6 +517,5 @@
     .entries { padding: 8px 4px 16px; }
     .entries li { gap: 10px; padding: 6px 4px; }
     .number { display: none; }
-    .admin-policy { padding: 4px 16px 16px; border-radius: var(--r-md); }
   }
 </style>

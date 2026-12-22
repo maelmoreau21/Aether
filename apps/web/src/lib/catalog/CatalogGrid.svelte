@@ -71,18 +71,16 @@
         ? moreSeries
         : moreFilms || moreSeries
   );
+  const hasFollowingPage = $derived(hasNext || (paginationTotal !== null && paginationTotal > offset + 24));
   const filmCount = $derived(totalFilms ?? films.length);
   const seriesCount = $derived(totalSeries ?? series.length);
 
   const countText = $derived.by(() => {
-    if (section === 'films') {
-      return `${filmCount} film${filmCount > 1 ? 's' : ''}${totalFilms === null ? ' affichés' : ''}`;
-    }
-    if (section === 'series') {
-      return `${seriesCount} série${seriesCount > 1 ? 's' : ''}${totalSeries === null ? ' affichées' : ''}`;
-    }
-    const total = filmCount + seriesCount;
-    return `${total} résultat${total > 1 ? 's' : ''}${paginationTotal === null ? ' affichés' : ''}`;
+    // Total still unknown and more to come: what is on screen is only a part of it.
+    if (paginationTotal === null && (hasNext || offset > 0)) return '';
+    if (section === 'films') return $t('film_count', { count: filmCount });
+    if (section === 'series') return $t('series_count', { count: seriesCount });
+    return $t('result_count', { count: filmCount + seriesCount });
   });
 
   // Advanced query filters
@@ -397,7 +395,7 @@
   <header class="catalog-header">
     <div class="title-cluster">
       <h1>{title}</h1>
-      <span class="count-pill">{countText}</span>
+      {#if countText}<span class="count-pill">{countText}</span>{/if}
     </div>
 
     <form class="toolbar" onsubmit={handleFilterSubmit}>
@@ -666,8 +664,8 @@
     </div>
   {/if}
 
-  <!-- Pagination -->
-  {#if offset > 0 || films.length || series.length}
+  <!-- Pagination: nothing to say when everything fits on one page. -->
+  {#if offset > 0 || hasFollowingPage}
     <nav class="pagination" aria-label={$t('catalogue_pages')}>
       {#if offset > 0}
         {@const previousOffset = Math.max(0, offset - 24)}
@@ -691,7 +689,7 @@
       <span class="page-indicator">
         {$t('admin_page', { value: Math.floor(offset / 24) + 1 })}{#if paginationTotal !== null} {$t('page_of_total', { total: Math.max(1, Math.ceil(paginationTotal / 24)) })}{/if}
       </span>
-      {#if hasNext || (paginationTotal !== null && paginationTotal > offset + 24)}
+      {#if hasFollowingPage}
         {@const nextOffset = offset + 24}
         <a
           class="page-nav-btn"
@@ -909,7 +907,7 @@
   .search-box input:hover { background: var(--pn-2); }
   .search-box input:focus { outline: none; border-color: var(--ac); background: var(--bg-3); box-shadow: 0 0 0 3px var(--ac-soft); }
   .search-box input::-webkit-search-cancel-button { display: none; }
-  .clear-btn { position: absolute; right: 6px; width: 32px; height: 32px; border: 0; border-radius: 10px; background: none; color: var(--mu); font-size: 18px; }
+  .clear-btn { position: absolute; right: 6px; width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--mu); font-size: 18px; }
   .clear-btn:hover { background: var(--pn-2); color: var(--tx); }
 
   .control-select { flex: 0 1 auto; min-width: 0; }
@@ -923,7 +921,7 @@
   }
   .filter-toggle-btn:hover { background: var(--pn-2); }
   .filter-toggle-btn.active { background: var(--ac-soft); color: var(--ac); }
-  .filter-count-badge { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--ac); color: var(--on-ac); font-size: 11px; font-weight: 800; }
+  .filter-count-badge { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--radius-sm); background: var(--ac); color: var(--on-ac); font-size: 11px; font-weight: 800; }
 
   .filters-drawer { padding: 20px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-2); }
   .drawer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; }
@@ -959,7 +957,7 @@
   .empty-media-box p { margin: 0; font-size: 15px; }
 
   .pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; margin-top: 12px; }
-  .page-nav-btn { display: inline-flex; align-items: center; height: 44px; padding: 0 18px; border-radius: 14px; background: var(--pn); color: var(--tx); font-size: 14px; font-weight: 700; }
+  .page-nav-btn { display: inline-flex; align-items: center; height: 44px; padding: 0 18px; border-radius: var(--r-md); background: var(--pn); color: var(--tx); font-size: 14px; font-weight: 700; }
   .page-nav-btn:hover { background: var(--pn-2); }
   .page-indicator { font-size: 14px; font-weight: 600; color: var(--mu); font-variant-numeric: tabular-nums; }
 
@@ -983,8 +981,8 @@
   .discover-title-wrap { display: flex; align-items: center; gap: 10px; color: var(--ac); }
   .discover-hint { margin: 0; font-size: 14px; color: var(--mu); }
   .discover-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 16px; margin-top: 8px; }
-  .discover-card { display: flex; gap: 14px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-md, 12px); background: var(--bg-2); align-items: flex-start; }
-  .discover-poster-wrap { flex: none; width: 84px; aspect-ratio: 2/3; border-radius: var(--r-xs, 6px); overflow: hidden; position: relative; background: var(--pn-2); }
+  .discover-card { display: flex; gap: 14px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-2); align-items: flex-start; }
+  .discover-poster-wrap { flex: none; width: 84px; aspect-ratio: 2/3; border-radius: var(--r-xs); overflow: hidden; position: relative; background: var(--pn-2); }
   .discover-poster { width: 100%; height: 100%; object-fit: cover; display: block; }
   .discover-poster.placeholder { display: grid; place-items: center; color: var(--mu); font-size: 24px; font-weight: 700; }
   .discover-badge { position: absolute; top: 4px; left: 4px; right: 4px; font-size: 10px; font-weight: 700; padding: 3px 4px; border-radius: 4px; text-align: center; text-transform: uppercase; letter-spacing: 0.02em; }
@@ -1000,9 +998,9 @@
   .request-btn { height: 36px; padding: 0 14px; border: 0; border-radius: var(--r-pill); background: var(--ac); color: var(--on-ac); font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
   .request-btn:hover { opacity: 0.9; }
   .requested-btn { height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--pn); color: var(--mu); font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; cursor: default; }
-  .feedback.success { padding: 12px 16px; border-radius: 10px; background: var(--bg-3); color: var(--ok); margin: 0; }
+  .feedback.success { padding: 12px 16px; border-radius: var(--radius-sm); background: var(--bg-3); color: var(--ok); margin: 0; }
 
-  .discover-dialog { border: 1px solid var(--line); border-radius: var(--r-lg, 16px); background: var(--bg-2); color: var(--tx); padding: 24px; max-width: min(90vw, 480px); width: 100%; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4); }
+  .discover-dialog { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-2); color: var(--tx); padding: 24px; max-width: min(90vw, 480px); width: 100%; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4); }
   .discover-dialog::backdrop { background: rgba(0, 0, 0, 0.7); backdrop-filter: blur(4px); }
   .dialog-stack { display: flex; flex-direction: column; gap: 16px; }
   .dialog-header h2 { margin: 0; font-size: 20px; font-weight: 800; color: var(--tx); }
@@ -1026,7 +1024,7 @@
   .library-switch-card { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 14px 4px 5px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-2); color: var(--tx); font-size: 14px; font-weight: 700; cursor: pointer; transition: border-color var(--t-fast) ease, background-color var(--t-fast) ease; }
   .library-switch-card:hover { background: var(--bg-3); border-color: var(--line-2); }
   .library-switch-card.active { border-color: var(--ac); background: color-mix(in srgb, var(--ac) 14%, var(--bg-2)); }
-  .lib-card-thumb { position: relative; overflow: hidden; display: grid; place-items: center; width: 52px; height: 32px; border-radius: 6px; background: linear-gradient(135deg, #1c1218 0%, #9a3412 100%); color: #fff; flex: none; }
+  .lib-card-thumb { position: relative; overflow: hidden; display: grid; place-items: center; width: 52px; height: 32px; border-radius: var(--radius-xs); background: linear-gradient(135deg, #1c1218 0%, #9a3412 100%); color: #fff; flex: none; }
   .lib-card-thumb[data-kind='series'] { background: linear-gradient(135deg, #0c1426 0%, #1d4ed8 100%); }
   .lib-card-thumb[data-kind='anime'] { background: linear-gradient(135deg, #1a0f2e 0%, #7e22ce 100%); }
   .lib-card-img { width: 100%; height: 100%; object-fit: cover; display: block; }

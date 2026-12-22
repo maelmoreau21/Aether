@@ -6,7 +6,7 @@
   import Poster from './Poster.svelte';
   import MediaShelf from '../ui/MediaShelf.svelte';
   import { t } from '../i18n';
-  import { recommendationReasonText, type RecommendationBecause } from './recommendation-reason';
+  import { hasSpecificReason, recommendationReasonText, type RecommendationBecause } from './recommendation-reason';
   let items = $state<(Work & { recommendationReason: string; recommendationBecause?: RecommendationBecause })[]>([]);
   let enabled = $state(false);
   let mode = $state('');
@@ -49,7 +49,7 @@
 {#if enabled && items.length}
   <MediaShelf title={mode === 'personalized' ? $t('recommended_for_you') : $t('to_discover_in_your_catalogue')}>
     {#each items as item (item.id)}
-      <div class="recommendation"><Poster work={item} href={item.kind === 'series' ? resolve(`series/?work=${encodeURIComponent(item.id)}`) : resolve(`films/?work=${encodeURIComponent(item.id)}`)} /><small>{recommendationReasonText(item, $t)}</small></div>
+      <div class="recommendation"><Poster work={item} href={item.kind === 'series' ? resolve(`series/?work=${encodeURIComponent(item.id)}`) : resolve(`films/?work=${encodeURIComponent(item.id)}`)} />{#if hasSpecificReason(item)}<small>{recommendationReasonText(item, $t)}</small>{/if}</div>
     {/each}
   </MediaShelf>
 {/if}

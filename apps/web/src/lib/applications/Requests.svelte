@@ -740,7 +740,7 @@
     width: 56px;
     aspect-ratio: 2 / 3;
     object-fit: cover;
-    border-radius: var(--r-xs, 6px);
+    border-radius: var(--r-xs);
     flex: none;
   }
   .download-progress {
@@ -780,7 +780,7 @@
     align-items: center;
     gap: 8px;
     padding: 6px 8px;
-    border-radius: var(--r-xs, 6px);
+    border-radius: var(--r-xs);
     background: rgba(255, 255, 255, 0.03);
     cursor: pointer;
   }

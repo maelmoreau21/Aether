@@ -243,7 +243,7 @@
   .home-libraries-row { display: flex; flex-direction: column; gap: 14px; }
   .home-libraries-row h2 { margin: 0; font-size: calc(22px * var(--ui-scale, 1)); font-weight: 800; letter-spacing: -0.02em; color: var(--tx); }
   .home-libraries-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
-  .home-library-card { display: block; border-radius: var(--r-md, 14px); text-decoration: none; color: #fff; transition: transform var(--t-fast) ease, box-shadow var(--t-fast) ease; }
+  .home-library-card { display: block; border-radius: var(--r-md); text-decoration: none; color: #fff; transition: transform var(--t-fast) ease, box-shadow var(--t-fast) ease; }
   .home-library-card:hover { transform: translateY(-2px); box-shadow: 0 12px 28px rgb(0 0 0 / 0.35); }
   .home-library-card:focus-visible { outline: 2px solid var(--ac); outline-offset: 3px; }
   .home-lib-art { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: inherit; overflow: hidden; border: 1px solid rgb(255 255 255 / 0.12); background: linear-gradient(135deg, #1c1218 0%, #9a3412 100%); }
@@ -258,6 +258,6 @@
   .home-lib-collage img { width: 100%; height: 100%; object-fit: cover; }
   .home-lib-overlay { position: absolute; inset: 0; background: linear-gradient(180deg, rgb(0 0 0 / 0.1) 0%, rgb(0 0 0 / 0.78) 100%); pointer-events: none; }
   .home-lib-info { position: absolute; inset: auto 14px 12px 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; z-index: 2; }
-  .home-lib-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 6px; background: rgb(0 0 0 / 0.5); backdrop-filter: blur(4px); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: rgb(255 255 255 / 0.9); }
+  .home-lib-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: var(--radius-xs); background: rgb(0 0 0 / 0.5); backdrop-filter: blur(4px); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: rgb(255 255 255 / 0.9); }
   .home-lib-title { font-size: 17px; font-weight: 800; letter-spacing: -0.01em; color: #fff; text-shadow: 0 2px 8px rgb(0 0 0 / 0.6); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 </style>

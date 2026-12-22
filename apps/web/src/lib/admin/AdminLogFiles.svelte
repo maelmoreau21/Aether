@@ -228,8 +228,8 @@
   button:hover:not(:disabled), .button:hover { background: var(--color-raised); }
   button:focus-visible, .button:focus-visible, .icon-link:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
   button:disabled { opacity: 0.45; cursor: not-allowed; }
-  .primary { border: 0; background: var(--color-accent-solid); color: var(--color-on-accent); font-weight: 600; }
-  .primary:hover:not(:disabled) { background: var(--color-accent-hover); }
+  .primary { border: 0; background: var(--btn); color: var(--btn-tx); font-weight: 600; }
+  .primary:hover:not(:disabled) { background: var(--btn); opacity: 0.9; }
   .icon, .icon-link { display: inline-grid; place-items: center; flex: none; width: 40px; min-height: 40px; height: 40px; padding: 0; border: 0; border-radius: var(--radius-full); color: var(--color-muted); }
   .icon-link:hover, .icon:hover:not(:disabled) { background: var(--color-accent-soft); color: var(--color-accent); }
   .back { justify-self: start; margin: 0 0 -4px -8px; padding: 0 12px 0 8px; border: 0; border-radius: var(--radius-full); color: var(--color-muted); font-size: 14px; }

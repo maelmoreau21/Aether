@@ -12,7 +12,8 @@ for (const entry of readdirSync(root, { recursive: true, withFileTypes: true }))
     if (/\bsrc\s*=/i.test(attributes)) return tag;
     const name = `${entry.name.replace('.html', '')}-bootstrap-${count++}.js`;
     writeFileSync(join(dirname(file), name), body);
-    return `<script src="./${name}"></script>`;
+    // The page for unknown addresses is served at any depth: its script needs an absolute address.
+    return `<script src="${entry.name === '404.html' ? '/app/' : './'}${name}"></script>`;
   });
   if (count !== 1) throw new Error(`Expected one SvelteKit bootstrap in ${file}, got ${count}`);
   writeFileSync(file, html);

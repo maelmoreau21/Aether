@@ -91,8 +91,8 @@
   --font-sans: var(--font);
   --font-display: var(--font);
 
-  --radius-xs: 6px;
-  --radius-sm: 10px;
+  --radius-xs: calc(6px * var(--sq, 1));
+  --radius-sm: calc(10px * var(--sq, 1));
   --radius-md: var(--r-sm);
   --radius-lg: var(--r-md);
   --radius-xl: var(--r-lg);
@@ -120,15 +120,18 @@
 }
 
 /* Every rounded corner is a squircle (continuous corner) where the engine supports it;
-   other browsers keep the circular arc of the same radius. Rotating spinners stay
-   circular, otherwise their corners would visibly wobble. */
+   other browsers keep a circular arc. A squircle leaves 16 % of its radius at the corner
+   against 29 % for an arc: --sq scales the radius tokens so that the curve is visible.
+   Rotating spinners stay circular, otherwise their corners would visibly wobble, and so do
+   status dots, which would read as small squares. */
 @supports (corner-shape: squircle) {
+  :root { --sq: 1.75; }
   *, *::before, *::after { corner-shape: squircle; }
-  [class*='spinner'] { corner-shape: round; }
+  [class*='spinner'], .dot, .pulse { corner-shape: round; }
 }
 
+/* No global smooth scrolling: a page opened from a scrolled one must start at its top, not slide up to it. */
 html {
-  scroll-behavior: smooth;
   scroll-padding-top: 84px;
   scroll-padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
 }
@@ -269,9 +272,17 @@ optgroup {
   }
 
   select::picker-icon {
-    color: var(--mu);
+    content: '';
+    flex: none;
+    inline-size: 14px;
+    block-size: 14px;
     margin-inline-start: auto;
+    background: var(--mu);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+    transition: rotate var(--t-fast) var(--ease);
   }
+
+  select:open::picker-icon { rotate: 180deg; }
 
   select::picker(select) {
     margin-block: 6px;
@@ -387,9 +398,6 @@ optgroup {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
-  }
   *, *::before, *::after {
     transition: none !important;
     animation: none !important;

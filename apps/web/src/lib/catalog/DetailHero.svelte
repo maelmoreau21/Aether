@@ -1,11 +1,11 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { type Work, localizedTitle, localizedTagline } from './api';
+  import { type Work, localizedTitle, localizedPlot, localizedTagline } from './api';
   import { locale, t, fmt } from '../i18n';
   import { session } from '../auth/session';
   import { selectArtwork } from './artwork-selection';
   import { imagePreviewUrl } from './image-url';
-  import { meaningfulText } from './detail-facts';
+  import { HERO_SYNOPSIS_LENGTH, meaningfulText } from './detail-facts';
   import Poster from './Poster.svelte';
   import Icon from '../ui/Icon.svelte';
 
@@ -39,6 +39,10 @@
   const placeholders = $derived([$t('indexed_local_media'), $t('local_media')]);
   const displayTitle = $derived(localizedTitle(work, $locale));
   const displayTagline = $derived(localizedTagline(work, $locale));
+  // « De quoi ça parle ? » est la première question devant un titre : la réponse tient dans
+  // l'en-tête, en trois lignes si elle est longue (texte entier dans l'onglet « Détails »).
+  const displayPlot = $derived(localizedPlot(work, $locale));
+  const synopsis = $derived(meaningfulText(displayPlot, placeholders) ? displayPlot : '');
   const formattedRating = $derived(
     work.rating !== null && work.rating !== undefined && Number.isFinite(Number(work.rating))
       ? $fmt.decimal(Number(work.rating), 1)
@@ -102,6 +106,7 @@
         {#if work.available === false}
           <p class="availability" role="status">{$t('this_content_is_temporarily_unavailable_the')}</p>
         {/if}
+        {#if synopsis}<p class="synopsis" class:clamped={synopsis.length > HERO_SYNOPSIS_LENGTH}>{synopsis}</p>{/if}
         {@render children()}
       </div>
 
@@ -321,6 +326,22 @@
     opacity: 0.85;
   }
 
+  .synopsis {
+    margin: 0;
+    max-width: 68ch;
+    font-size: 15px;
+    line-height: 1.6;
+    opacity: 0.92;
+  }
+
+  .synopsis.clamped {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
   /* clearart.png : illustration détourée, au-dessus de la fiche rapide */
   .clearart {
     display: block;
@@ -416,6 +437,8 @@
     h1 { font-size: clamp(24px, 7vw, 32px); }
     .title-logo { max-height: 72px; }
     .tagline { display: none; }
+    /* Le bouton de lecture reste sous le pouce, le synopsis vient juste après. */
+    .synopsis { order: 1; font-size: 14px; }
     .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; padding: 14px; }
   }
   /* Écran en hauteur (téléphone, tablette tenue droite) : étirée sur tout le bandeau, l'image

@@ -39,7 +39,7 @@
 </script>
 
 <section id="api-keys-section" aria-labelledby="api-keys-heading">
-  <h2 id="api-keys-heading">{$t('admin_api_keys')}</h2>
+  <h2 id="api-keys-heading" class="h-sr">{$t('admin_api_keys')}</h2>
   <p>{$t('read_only_catalogue_access_for_your')}</p>
   <p>{$t('scope')} <code>catalog:read</code> / <code>mcp</code> / <code>api:read</code> / <code>api:write</code> · {$t('endpoint')} <code>GET /api/v1/integrations/catalog</code>, <code>POST /mcp</code> · {$t('authentication')} <code>Authorization: Bearer …</code></p>
   {#if error}<p role="alert">{error}</p><button onclick={load}>{$t('request_retry')}</button>{/if}

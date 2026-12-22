@@ -187,7 +187,7 @@
     width: min(720px, 100%);
     background: rgb(17 21 31 / 0.92);
     border: 0;
-    border-radius: 24px;
+    border-radius: var(--r-lg);
     padding: 28px;
     display: flex;
     flex-direction: column;
@@ -277,7 +277,7 @@
     border: 0;
     color: #eef1f8;
     padding: 0 16px;
-    border-radius: 16px;
+    border-radius: var(--r-md);
     font-size: 14px;
     font-weight: 700;
     cursor: pointer;
@@ -302,7 +302,7 @@
     background: rgb(255 255 255 / 0.055);
     border: 0;
     padding: 10px 12px;
-    border-radius: 16px;
+    border-radius: var(--r-md);
   }
 
   .member-avatar {
@@ -355,7 +355,7 @@
     background: rgb(255 255 255 / 0.055);
     border: 0;
     padding: 16px;
-    border-radius: 16px;
+    border-radius: var(--r-md);
   }
 
   .settings-row {
@@ -378,7 +378,7 @@
     margin: 0;
     background-color: rgb(255 255 255 / 0.09);
     border: 1px solid rgb(255 255 255 / 0.09);
-    border-radius: 12px;
+    border-radius: var(--r-sm);
     color: #eef1f8;
     padding: 0 40px 0 16px;
     font-size: 15px;
@@ -435,7 +435,7 @@
     min-height: 48px;
     padding: 0 22px;
     border: 0;
-    border-radius: 16px;
+    border-radius: var(--r-md);
     font-size: 15px;
     font-weight: 700;
     cursor: pointer;

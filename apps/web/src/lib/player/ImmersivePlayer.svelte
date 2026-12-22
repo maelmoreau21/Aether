@@ -1055,11 +1055,11 @@
 </dialog>
 
 <style>
-  .marker-editor { position:absolute;z-index:10;top:90px;right:24px;display:grid;gap:10px;width:min(340px,calc(100% - 48px));padding:16px;background:#171923;color:white;border:1px solid #ffffff50;border-radius:10px; }
+  .marker-editor { position:absolute;z-index:10;top:90px;right:24px;display:grid;gap:10px;width:min(340px,calc(100% - 48px));padding:16px;background:#171923;color:white;border:1px solid #ffffff50;border-radius:var(--radius-sm); }
 
   .marker-editor label { display:grid;gap:4px; }
 
-  .marker-detection { margin:0;padding:8px 10px;border-radius:8px;background:#ffffff14;font-size:13px;line-height:1.45; }
+  .marker-detection { margin:0;padding:8px 10px;border-radius:var(--r-xs);background:#ffffff14;font-size:13px;line-height:1.45; }
 
   .marker-detection p { margin:0; }
 
@@ -1099,7 +1099,7 @@
   video { width: 100%; height: 100%; display: block; object-fit: contain; background: #000; }
 
   .video-interaction { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; padding: 0; background: transparent; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-  .touch-seek-badge { position: absolute; top: 50%; transform: translateY(-50%); z-index: 6; pointer-events: none; padding: 10px 18px; border-radius: var(--r-pill, 999px); background: rgb(17 21 31 / 0.82); color: #fff; font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; backdrop-filter: blur(12px); box-shadow: 0 8px 24px rgb(0 0 0 / 0.4); }
+  .touch-seek-badge { position: absolute; top: 50%; transform: translateY(-50%); z-index: 6; pointer-events: none; padding: 10px 18px; border-radius: var(--r-pill); background: rgb(17 21 31 / 0.82); color: #fff; font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; backdrop-filter: blur(12px); box-shadow: 0 8px 24px rgb(0 0 0 / 0.4); }
   .touch-seek-badge.left { left: 14%; }
   .touch-seek-badge.right { right: 14%; }
 
@@ -1262,7 +1262,7 @@
 
   .return {
     border: 0;
-    border-radius: 16px;
+    border-radius: var(--r-md);
     background: transparent;
     backdrop-filter: none;
   }
@@ -1282,9 +1282,9 @@
 
   .send-to { position: relative; }
 
-  .send-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 5; display: grid; min-width: 200px; padding: 6px; border-radius: 14px; background: rgb(18 20 26 / 0.94); box-shadow: 0 12px 32px rgb(0 0 0 / 0.4); }
+  .send-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 5; display: grid; min-width: 200px; padding: 6px; border-radius: var(--r-md); background: rgb(18 20 26 / 0.94); box-shadow: 0 12px 32px rgb(0 0 0 / 0.4); }
 
-  .send-menu button { min-height: 40px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: #f4f6fb; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+  .send-menu button { min-height: 40px; padding: 0 12px; border: 0; border-radius: var(--radius-sm); background: none; color: #f4f6fb; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
 
   .send-menu button:hover,
   .send-menu button:focus-visible { background: rgb(255 255 255 / 0.14); outline: none; }
@@ -1293,7 +1293,7 @@
 
   .loading { font-family: var(--font); font-size: 14px; font-weight: 700; }
 
-  .loading button { border: 0; border-radius: 14px; background: rgb(255 255 255 / 0.16); color: #f4f6fb; font-weight: 700; }
+  .loading button { border: 0; border-radius: var(--r-md); background: rgb(255 255 255 / 0.16); color: #f4f6fb; font-weight: 700; }
 
   .loading button:hover { background: rgb(255 255 255 / 0.26); }
 
@@ -1302,7 +1302,7 @@
   .player-error {
     padding: 28px;
     border: 0;
-    border-radius: 24px;
+    border-radius: var(--r-lg);
     background: rgb(17 21 31 / 0.94);
     color: var(--err);
     box-shadow: 0 20px 60px rgb(0 0 0 / 0.5);
@@ -1313,14 +1313,14 @@
 
   .player-error p { font-size: 14px; color: #a2a9ba; }
 
-  .player-error button { height: 48px; padding: 0 22px; border-radius: 16px; background: #eef1f8; color: #0b0e18; font-size: 14px; font-weight: 800; }
+  .player-error button { height: 48px; padding: 0 22px; border-radius: var(--r-md); background: #eef1f8; color: #0b0e18; font-size: 14px; font-weight: 800; }
 
   .player-error button:hover { background: #fff; box-shadow: none; transform: none; }
 
   .marker-editor {
     padding: 20px;
     border: 0;
-    border-radius: 24px;
+    border-radius: var(--r-lg);
     background: rgb(17 21 31 / 0.92);
     backdrop-filter: blur(24px);
     color: #eef1f8;
@@ -1335,14 +1335,14 @@
   .marker-editor h2 { margin: 0 0 4px; font-size: 17px; font-weight: 800; }
 
   .marker-editor select,
-  .marker-editor input[type='number'] { height: 44px; padding: 0 12px; border: 1px solid transparent; border-radius: 12px; background-color: rgb(255 255 255 / 0.07); color: #fff; box-shadow: none; }
+  .marker-editor input[type='number'] { height: 44px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--r-sm); background-color: rgb(255 255 255 / 0.07); color: #fff; box-shadow: none; }
 
   .marker-editor select:focus,
   .marker-editor input[type='number']:focus { outline: none; border-color: var(--ac); }
 
   .marker-editor input[type='checkbox'] { accent-color: var(--ac); width: 18px; height: 18px; }
 
-  .marker-editor button { min-height: 44px; border: 0; border-radius: 14px; background: rgb(255 255 255 / 0.14); color: #f4f6fb; font-weight: 700; }
+  .marker-editor button { min-height: 44px; border: 0; border-radius: var(--r-md); background: rgb(255 255 255 / 0.14); color: #f4f6fb; font-weight: 700; }
 
   .marker-editor button:first-of-type { background: #eef1f8; color: #0b0e18; }
 

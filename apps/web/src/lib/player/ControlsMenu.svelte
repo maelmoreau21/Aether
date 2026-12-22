@@ -393,7 +393,7 @@
     overflow-y: auto;
     padding: 12px;
     border: 1px solid rgb(255 255 255 / 0.09);
-    border-radius: 24px;
+    border-radius: var(--r-lg);
     background: rgb(17 21 31 / 0.94);
     backdrop-filter: blur(24px);
     box-shadow: 0 20px 60px rgb(0 0 0 / 0.55);
@@ -435,7 +435,7 @@
     min-width: 36px;
     min-height: 36px;
     padding: 4px;
-    border-radius: 14px;
+    border-radius: var(--r-md);
     font-size: 22px;
     font-weight: 300;
     line-height: 1;
@@ -460,7 +460,7 @@
     padding: 12px 14px;
     justify-content: space-between;
     gap: 16px;
-    border-radius: 14px;
+    border-radius: var(--r-md);
     text-align: left;
     font-size: 13.5px;
     font-weight: 700;
@@ -523,7 +523,7 @@
     display: inline-flex;
     align-items: center;
     padding: 1px 6px;
-    border-radius: 6px;
+    border-radius: var(--radius-xs);
     background: rgb(255 255 255 / 0.08);
     color: var(--tx);
     font-size: 10.5px;
@@ -592,7 +592,7 @@
 
   .menu-separator { margin: 8px 14px; border-top: 1px solid var(--line); }
 
-  .menu-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 10px; padding: 4px; border-radius: 16px; background: var(--pn); }
+  .menu-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 10px; padding: 4px; border-radius: var(--r-md); background: var(--pn); }
 
   .floating-menu .menu-tabs button { flex: 1 1 auto; width: auto; min-width: 0; justify-content: center; min-height: 30px; height: 30px; padding: 0 10px; border-radius: var(--r-pill); color: var(--mu); font-size: 12px; font-weight: 700; white-space: nowrap; }
 
@@ -608,7 +608,7 @@
     gap: 10px 12px;
     margin-top: 4px;
     padding: 10px 14px;
-    border-radius: 14px;
+    border-radius: var(--r-md);
     background: rgb(255 255 255 / 0.04);
     font-size: 13px;
     font-weight: 600;
@@ -619,7 +619,7 @@
     width: 5.5rem;
     padding: 6px 8px;
     border: 1px solid rgb(255 255 255 / 0.08);
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
     background: var(--pn-2);
     color: #fff;
     font: inherit;
@@ -638,7 +638,7 @@
     min-width: 32px;
     min-height: 32px;
     padding: 0;
-    border-radius: var(--r-pill, 999px);
+    border-radius: var(--r-pill);
     background: rgb(255 255 255 / 0.08);
     color: #fff;
     font-size: 16px;
@@ -661,7 +661,7 @@
     gap: 10px;
     margin-top: 8px;
     padding: 12px 14px;
-    border-radius: 14px;
+    border-radius: var(--r-md);
     background: rgb(255 255 255 / 0.04);
   }
 
@@ -679,7 +679,7 @@
     max-width: 55%;
     padding: 6px 10px;
     border: 1px solid rgb(255 255 255 / 0.1);
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
     background: var(--pn-2);
     color: #fff;
     font: inherit;

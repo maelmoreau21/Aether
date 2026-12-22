@@ -48,13 +48,13 @@
 <style>
   .track-menu { position: relative; flex: none; }
   .track-menu[open] { z-index: 20; }
-  summary { display: grid; place-items: center; width: 40px; height: 40px; min-height: 40px; border-radius: 12px; color: var(--mu); list-style: none; cursor: pointer; transition: background-color var(--t-fast) ease, color var(--t-fast) ease; }
+  summary { display: grid; place-items: center; width: 40px; height: 40px; min-height: 40px; border-radius: var(--r-sm); color: var(--mu); list-style: none; cursor: pointer; transition: background-color var(--t-fast) ease, color var(--t-fast) ease; }
   summary::-webkit-details-marker { display: none; }
   summary:hover, [open] > summary { background: var(--pn-2); color: var(--tx); }
   .menu { position: absolute; top: calc(100% + 4px); right: 0; width: min(260px, calc(100vw - 48px)); max-height: 360px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 6px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-3); color: var(--tx); box-shadow: var(--shadow); text-align: left; }
   .menu::-webkit-scrollbar { display: none; }
   .menu.above { top: auto; bottom: calc(100% + 4px); }
-  .menu > :is(a, button) { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 42px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--tx); font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; }
+  .menu > :is(a, button) { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 42px; padding: 0 12px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--tx); font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; }
   .menu > :is(a, button):hover { background: var(--pn); }
   .menu > :is(a, button) :global(svg) { flex: none; color: var(--mu); }
   hr { height: 1px; margin: 6px 12px; border: 0; background: var(--line); }

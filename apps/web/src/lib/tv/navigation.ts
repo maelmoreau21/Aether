@@ -59,7 +59,9 @@ export function focusables(scope: ParentNode = navigationScope()): HTMLElement[]
 function reveal(element: HTMLElement) {
   element.focus({ preventScroll: true });
   // Rows scroll only as far as needed; the page keeps the focused row near the middle of the screen.
-  element.scrollIntoView({ block: 'center', inline: 'nearest' });
+  // At once, not smoothly: a key pressed while the page still moves would be read from the wrong place
+  // (the top bar is hidden until the page is back up) and lost.
+  element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
 }
 
 /** First control worth focusing when nothing is: the first visible one in the main content. */

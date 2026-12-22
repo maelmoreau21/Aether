@@ -2,7 +2,7 @@
   import type { Snippet } from 'svelte';
   import { type Work, localizedPlot, localizedTagline } from './api';
   import { locale, t, fmt } from '../i18n';
-  import { meaningfulText } from './detail-facts';
+  import { HERO_SYNOPSIS_LENGTH, meaningfulText } from './detail-facts';
 
   // Onglet « Détails » : synopsis complet, étiquettes, sources externes et fiche technique.
   let { work, children }: { work: Work; children?: Snippet } = $props();
@@ -10,7 +10,8 @@
   const plot = $derived(localizedPlot(work, $locale));
   const tagline = $derived(localizedTagline(work, $locale));
   const placeholders = $derived([$t('indexed_local_media'), $t('local_media')]);
-  const synopsis = $derived(meaningfulText(plot, placeholders) ? plot : $t('detail_no_synopsis'));
+  // Un synopsis court est déjà entier dans l'en-tête (DetailHero) : pas deux fois le même texte.
+  const synopsis = $derived(!meaningfulText(plot, placeholders) ? $t('detail_no_synopsis') : plot.length > HERO_SYNOPSIS_LENGTH ? plot : '');
   const providers = $derived.by(() => {
     const ratings = (work.ratings ?? []).map(r => r.provider.toLowerCase());
     return [
@@ -23,7 +24,7 @@
 
 <div class="work-details">
   {#if meaningfulText(tagline, placeholders)}<p class="tagline">« {tagline} »</p>{/if}
-  <p class="synopsis">{synopsis}</p>
+  {#if synopsis}<p class="synopsis">{synopsis}</p>{/if}
 
   {#if work.tags?.length}
     <p class="tags-line">

@@ -72,7 +72,7 @@
     min-height: 44px;
     padding: 0 16px 0 10px;
     border: 1px solid transparent;
-    border-radius: 14px;
+    border-radius: var(--r-md);
     background: var(--pn);
     color: var(--tx);
     font-size: 14px;
@@ -86,6 +86,10 @@
     padding: 0;
     justify-content: center;
   }
+
+  /* Bouton carré : la coche seule, comme le cœur à côté ; pas une case dans une case. */
+  .compact .check-circle { border-color: transparent; color: var(--tx); }
+  .compact:hover:not(:disabled) .check-circle { border-color: transparent; }
 
   .check-circle {
     display: inline-grid;

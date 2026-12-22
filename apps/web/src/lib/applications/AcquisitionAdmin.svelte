@@ -1022,7 +1022,7 @@
   }
   .quality-profiles-box {
     border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
-    border-radius: 8px;
+    border-radius: var(--r-xs);
     padding: 0.85rem 1rem;
     display: flex;
     flex-direction: column;
@@ -1041,7 +1041,7 @@
     align-items: center;
     gap: 0.45rem;
     padding: 0.4rem 0.7rem;
-    border-radius: 6px;
+    border-radius: var(--radius-xs);
     border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
     cursor: pointer;
     font-size: 0.88rem;
@@ -1060,7 +1060,7 @@
   .arr-status-banner {
     border: 1px solid var(--ok, #4ade80);
     background: rgba(74, 222, 128, 0.08);
-    border-radius: 8px;
+    border-radius: var(--r-xs);
     padding: 0.75rem 1rem;
   }
   .arr-status-banner p {

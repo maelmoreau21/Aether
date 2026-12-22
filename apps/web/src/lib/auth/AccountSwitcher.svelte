@@ -149,7 +149,7 @@
   .tile { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 140px; }
   .pick { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
   .pick:disabled { cursor: default; }
-  .avatar { display: grid; place-items: center; width: 120px; height: 120px; border-radius: var(--r-lg, 18px); border: 3px solid transparent; background: var(--pn-2); color: var(--tx); font-size: 48px; font-weight: 800; transition: border-color .15s ease, transform .15s ease; }
+  .avatar { display: grid; place-items: center; width: 120px; height: 120px; border-radius: var(--r-lg); border: 3px solid transparent; background: var(--pn-2); color: var(--tx); font-size: 48px; font-weight: 800; transition: border-color .15s ease, transform .15s ease; }
   .avatar.add { background: none; border: 2px dashed var(--line-2, var(--line)); color: var(--mu); font-weight: 400; }
   .current .avatar { border-color: var(--ac); }
   .pick:not(:disabled):hover .avatar, .pick:focus-visible .avatar { border-color: var(--tx); transform: scale(1.04); }
@@ -157,7 +157,7 @@
   .name { font-weight: 700; text-align: center; overflow-wrap: anywhere; }
   .badges { display: flex; justify-content: center; min-height: 20px; }
   .badge { padding: 2px 8px; border-radius: 999px; background: var(--pn); color: var(--mu); font-size: 12px; font-weight: 600; }
-  button:not(.pick), a { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--r-sm, 10px); background: var(--pn); color: var(--tx); font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
+  button:not(.pick), a { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--pn); color: var(--tx); font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
   button.danger { min-height: 30px; padding: 0 10px; color: var(--danger, #e5484d); font-size: 13px; }
   button:disabled { opacity: .5; cursor: not-allowed; }
   button:focus-visible, a:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
@@ -167,7 +167,7 @@
   .badge { display: inline-flex; align-items: center; gap: 4px; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .pin-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: color-mix(in srgb, var(--bg, #000) 82%, transparent); }
-  .pin { display: flex; flex-direction: column; align-items: center; gap: 16px; width: min(360px, 100%); box-sizing: border-box; padding: 28px 20px; border-radius: var(--r-lg, 18px); background: var(--pn); color: var(--tx); }
+  .pin { display: flex; flex-direction: column; align-items: center; gap: 16px; width: min(360px, 100%); box-sizing: border-box; padding: 28px 20px; border-radius: var(--r-lg); background: var(--pn); color: var(--tx); }
   .pin:focus { outline: none; }
   .pin h2 { margin: 0; font-size: 20px; font-weight: 800; text-align: center; }
   .avatar.small { width: 64px; height: 64px; font-size: 28px; }

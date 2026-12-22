@@ -164,7 +164,7 @@
     width: 36px;
     height: 36px;
     border: 0;
-    border-radius: 12px;
+    border-radius: var(--r-sm);
     background: var(--pn);
     color: var(--tx);
   }

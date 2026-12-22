@@ -76,7 +76,7 @@
 
   .lead { display: grid; place-items: center; width: 100%; color: var(--mu); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .lead > :global(*) { grid-area: 1 / 1; }
-  .cover { grid-template: 100% / 100%; width: 44px; height: 44px; border-radius: 8px; overflow: hidden; }
+  .cover { grid-template: 100% / 100%; width: 44px; height: 44px; border-radius: var(--r-xs); overflow: hidden; }
   .state, .action { display: grid; place-items: center; width: 100%; height: 100%; }
   .cover :is(.state, .action) { background: rgb(6 8 14 / 0.55); color: #fff; }
   .action { opacity: 0; color: var(--tx); }

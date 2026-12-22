@@ -403,8 +403,8 @@
   button:hover:not(:disabled) { background: var(--color-raised); }
   button:focus-visible, .link:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
   button:disabled { opacity: 0.45; cursor: not-allowed; }
-  .primary { border: 0; background: var(--color-accent-solid); color: var(--color-on-accent); font-weight: 600; }
-  .primary:hover:not(:disabled) { background: var(--color-accent-hover); }
+  .primary { border: 0; background: var(--btn); color: var(--btn-tx); font-weight: 600; }
+  .primary:hover:not(:disabled) { background: var(--btn); opacity: 0.9; }
   .secondary { flex: none; font-weight: 600; }
   .ghost { border-color: transparent; color: var(--color-accent); font-weight: 600; }
   .ghost:hover:not(:disabled) { background: var(--color-accent-soft); }

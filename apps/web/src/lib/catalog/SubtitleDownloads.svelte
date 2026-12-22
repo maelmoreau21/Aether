@@ -161,7 +161,7 @@
   dialog { width: min(720px, calc(100vw - 48px)); max-width: none; max-height: calc(100dvh - 48px); padding: 0; border: 1px solid var(--line); border-radius: var(--r-xl); background: var(--bg-3); color: var(--tx); box-shadow: var(--shadow); overscroll-behavior: contain; }
   dialog::backdrop { background: rgb(6 8 14 / 0.55); backdrop-filter: blur(4px); }
   .modal-header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 24px 28px 12px; background: var(--bg-3); }
-  .modal-header button { flex: none; width: 44px; padding: 0; border-radius: 14px; }
+  .modal-header button { flex: none; width: 44px; padding: 0; border-radius: var(--r-md); }
   h3 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.02em; overflow-wrap: anywhere; }
   h4 { margin: 28px 0 4px; font-size: 17px; font-weight: 700; }
   .modal-body { padding: 4px 28px 28px; }

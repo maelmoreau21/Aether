@@ -402,7 +402,7 @@
     {/each}
     <ArtworkJobs {libraryNames} />
   {/if}
-  {#if loadError}<p class="feedback error" role="alert">{loadError} <button class="ghost" onclick={() => void refresh()}><Icon name="refresh" size={16} /></button></p>{/if}
+  {#if loadError}<p class="feedback error" role="alert">{loadError} <button class="ghost" aria-label={$t('request_retry')} title={$t('request_retry')} onclick={() => void refresh()}><Icon name="refresh" size={16} /></button></p>{/if}
   {#if error && !editor?.open}<p class="feedback error" role="alert">{error}</p>{/if}
   {#if notice}<p class="feedback" role="status">{notice}</p>{/if}
 </section>
@@ -515,8 +515,8 @@
   .ghost { border-color: transparent; color: var(--color-accent); font-weight: 600; }
   .ghost:hover:not(:disabled) { background: var(--color-accent-soft); }
   .ghost > span { font-size: 18px; line-height: 1; }
-  .primary { border: 0; background: var(--color-accent-solid); color: var(--color-on-accent); font-weight: 600; }
-  .primary:hover:not(:disabled) { background: var(--color-accent-hover); }
+  .primary { border: 0; background: var(--btn); color: var(--btn-tx); font-weight: 600; }
+  .primary:hover:not(:disabled) { background: var(--btn); opacity: 0.9; }
   .actions { display: inline-flex; flex: none; align-items: center; gap: 8px; }
   .action { flex: none; width: 40px; padding: 0; border: 0; border-radius: var(--radius-full); color: var(--color-muted); }
   .action > span { display: none; }

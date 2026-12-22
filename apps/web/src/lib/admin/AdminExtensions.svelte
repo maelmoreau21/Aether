@@ -56,6 +56,12 @@
   let catalogueId = $state<string | null>(null);
   let addingRepository = $state(false);
   const categoryOf = (manifest: Manifest) => manifest.category || (manifest.permissions.includes('avatars') ? tr('admin_avatars_tab') : manifest.permissions.includes('metadata.read') ? tr('metadata') : tr('admin_general'));
+  // The catalogue names its categories in English: known ones are shown in the interface's language.
+  const categoryNames = translatedLabels({
+    Applications: 'ext_category_applications', Artwork: 'ext_category_artwork', Lyrics: 'ext_category_lyrics',
+    Metadata: 'ext_category_metadata', Playback: 'ext_category_playback', Subtitles: 'ext_category_subtitles'
+  });
+  const categoryName = (category: string) => categoryNames[category as keyof typeof categoryNames] ?? category;
   const hueOf = (id: string) => ([...id].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % 360, 0) * 137.508) % 360;
   let managedId = $state<string | null>(null);
   let settingsOpen = $state(false);
@@ -455,7 +461,7 @@
   {:else}
     <span class="extension-artwork" style={`--art-hue:${hueOf(manifest.id)}`}>
       <span class="art-symbol"><Icon name={manifest.permissions.includes('avatars') ? 'profile' : manifest.permissions.includes('metadata.read') ? 'film' : 'globe'} size={36} /></span>
-      <span class="art-text"><strong>{displayName(manifest.name)}</strong><span class="art-category">{categoryOf(manifest)}</span></span>
+      <span class="art-text"><strong>{displayName(manifest.name)}</strong><span class="art-category">{categoryName(categoryOf(manifest))}</span></span>
     </span>
   {/if}
 {/snippet}
@@ -473,8 +479,8 @@
 
 <section id="extensions-section" aria-labelledby="extensions-heading">
   {#if !detail}
-  <div class="heading page-heading"><h2 id="extensions-heading">{$t('extensions_title')}</h2>{#if tab==='catalogue'}<button aria-label={$t('refresh_repository')} disabled={busy || repositories.length===0} onclick={refreshRepositories}><Icon name="refresh" size={16} /> {$t('refresh')}</button>{:else}<button disabled={busy} onclick={() => void reload(true)}><Icon name="refresh" size={16} /> {$t('refresh')}</button>{/if}</div>
-  <p class="page-intro">{$t('extensions_intro')}</p>
+  <h2 id="extensions-heading" class="h-sr">{$t('extensions_title')}</h2>
+  <div class="heading page-heading"><p class="page-intro">{$t('extensions_intro')}</p>{#if tab==='catalogue'}<button aria-label={$t('refresh_repository')} disabled={busy || repositories.length===0} onclick={refreshRepositories}><Icon name="refresh" size={16} /> {$t('refresh')}</button>{:else}<button disabled={busy} onclick={() => void reload(true)}><Icon name="refresh" size={16} /> {$t('refresh')}</button>{/if}</div>
   <nav class="extension-tabs" aria-label={$t('extensions_management')}>
     <button aria-label={$t('installed_extensions')} class:active={tab==='installed'} aria-current={tab==='installed' ? 'page' : undefined} onclick={() => tab='installed'}>{$t('installed_extensions')} <span>{installed.length}</span></button>
     <button aria-label={$t('extension_catalogue')} class:active={tab==='catalogue'} aria-current={tab==='catalogue' ? 'page' : undefined} onclick={() => tab='catalogue'}>{$t('extension_catalogue')} <span>{catalogueGroups.length}</span></button>
@@ -484,7 +490,7 @@
     <!-- The same filters on both lists: categories, search, state. -->
     <div class="category-filters" aria-label={$t('categories')}>
       <button class:chosen={category === 'all'} aria-pressed={category === 'all'} onclick={() => category='all'}>{$t('all')}</button>
-      {#each categories as item (item)}<button class:chosen={category === item} aria-pressed={category === item} onclick={() => category=item}>{item}</button>{/each}
+      {#each categories as item (item)}<button class:chosen={category === item} aria-pressed={category === item} onclick={() => category=item}>{categoryName(item)}</button>{/each}
     </div>
     <div class="list-filters">
       <label>{tab === 'catalogue' ? $t('catalogue_search') : $t('filter_extensions')}<input type="search" bind:value={search} placeholder={$t('name_or_description')} /></label>
@@ -779,8 +785,8 @@
   button:hover:not(:disabled), .button-link:hover { background: var(--color-raised); }
   button:focus-visible, .button-link:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
   button:disabled { opacity: 0.45; cursor: not-allowed; }
-  button.primary { border-color: transparent; background: var(--color-accent-solid); color: var(--color-on-accent); font-weight: 600; }
-  button.primary:hover:not(:disabled) { background: var(--color-accent-hover); opacity: 0.9; }
+  button.primary { border-color: transparent; background: var(--btn); color: var(--btn-tx); font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: var(--btn); opacity: 0.9; }
 
   /* Champs */
   form { display: grid; gap: 14px; margin: 12px 0; }
@@ -792,7 +798,8 @@
   /* En-tête de page */
   .heading, .actions, .section-title { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .heading { justify-content: space-between; }
-  .page-intro { margin: 4px 0 20px; font-size: 14px; }
+  .page-heading { margin-bottom: 20px; }
+  .page-intro { margin: 0; font-size: 14px; }
 
   /* Onglets de sous-section */
   .extension-tabs { display: flex; gap: 4px; margin: 0 0 20px; border-bottom: 1px solid var(--color-line-subtle); overflow-x: auto; scrollbar-width: none; }

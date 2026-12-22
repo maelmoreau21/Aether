@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
 <title>Aether</title>
 <style>
-  @supports (corner-shape: squircle) { *, *::before, *::after { corner-shape: squircle; } }
+  @supports (corner-shape: squircle) { *, *::before, *::after { corner-shape: squircle; } :root { --sq: 1.75; } }
   /* Halo, dark theme (apps/web/src/lib/styles/halo.css): the page shown before the server's own interface. */
   :root { color-scheme: dark; --bg: #0b0e18; --bg-2: #11151f; --pn: rgb(255 255 255 / 0.055); --pn-2: rgb(255 255 255 / 0.09); --line: rgb(255 255 255 / 0.09); --tx: #eef1f8; --mu: #a2a9ba; --mu-2: #8189a0; --ac: #ff7b47; --err: #ff6b6b; --err-soft: rgb(255 107 107 / 0.14); }
   * { box-sizing: border-box; }
@@ -16,21 +16,21 @@
   header { display: flex; flex-direction: column; align-items: center; gap: 8px; }
   .brand { display: flex; align-items: center; gap: 12px; font-size: 28px; font-weight: 800; letter-spacing: -0.03em; }
   .tagline { color: var(--mu); font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
-  .card { display: flex; flex-direction: column; gap: 16px; padding: 28px; border: 1px solid var(--line); border-radius: 22px; background: var(--bg-2); }
+  .card { display: flex; flex-direction: column; gap: 16px; padding: 28px; border: 1px solid var(--line); border-radius: calc(22px * var(--sq, 1)); background: var(--bg-2); }
   h1 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
   p { margin: 0; color: var(--mu); }
   label { display: flex; flex-direction: column; gap: 6px; color: var(--mu); font-size: 13px; font-weight: 600; }
-  input { height: 46px; padding: 0 14px; border: 1px solid transparent; border-radius: 12px; background: var(--pn); color: var(--tx); font: inherit; outline: none; }
+  input { height: 46px; padding: 0 14px; border: 1px solid transparent; border-radius: calc(12px * var(--sq, 1)); background: var(--pn); color: var(--tx); font: inherit; outline: none; }
   input:hover { background: var(--pn-2); }
   input:focus { border-color: var(--ac); }
   input::placeholder { color: var(--mu-2); }
-  button { height: 48px; border: 0; border-radius: 16px; background: var(--tx); color: var(--bg); font: inherit; font-weight: 700; cursor: pointer; }
+  button { height: 48px; border: 0; border-radius: calc(16px * var(--sq, 1)); background: var(--tx); color: var(--bg); font: inherit; font-weight: 700; cursor: pointer; }
   button:hover { background: #d9dde8; }
   button:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
   button:disabled { opacity: 0.6; cursor: default; }
   button.ghost { border: 1px solid var(--line); background: var(--pn); color: var(--tx); }
   button.ghost:hover { background: var(--pn-2); }
-  .notice { padding: 10px 14px; border-radius: 12px; background: var(--err-soft); color: var(--err); font-size: 14px; font-weight: 600; }
+  .notice { padding: 10px 14px; border-radius: calc(12px * var(--sq, 1)); background: var(--err-soft); color: var(--err); font-size: 14px; font-weight: 600; }
   .hint { color: var(--mu-2); font-size: 13px; }
   footer { color: var(--mu-2); font-size: 13px; text-align: center; }
   [hidden] { display: none !important; }

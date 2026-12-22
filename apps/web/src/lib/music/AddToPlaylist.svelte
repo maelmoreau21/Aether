@@ -31,7 +31,7 @@
 </details>
 
 <style>
-  summary, button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 42px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--tx); font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; }
+  summary, button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 42px; padding: 0 12px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--tx); font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; }
   summary { list-style: none; }
   summary::-webkit-details-marker { display: none; }
   summary :global(svg) { flex: none; color: var(--mu); }

@@ -224,7 +224,7 @@
 <style>
   .ext-perm-card {
     border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
-    border-radius: 8px;
+    border-radius: var(--r-xs);
     padding: 1rem;
     background: var(--surface-elevated, rgba(255, 255, 255, 0.02));
     display: flex;
@@ -257,7 +257,7 @@
   .ext-effective-box {
     background: var(--surface-subtle, rgba(255, 255, 255, 0.03));
     border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-    border-radius: 6px;
+    border-radius: var(--radius-xs);
     padding: 0.65rem 0.75rem;
     display: flex;
     flex-direction: column;
@@ -297,7 +297,7 @@
   }
   .ext-class-box {
     border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-    border-radius: 6px;
+    border-radius: var(--radius-xs);
     padding: 0.75rem;
     display: flex;
     flex-direction: column;

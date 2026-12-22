@@ -641,8 +641,8 @@
     opacity: 1;
   }
 
-  /* Touch screens: plain card, tap opens the page */
-  @media (hover: none) {
+  /* Touch screens and phone-width windows: plain card (three buttons are wider than it), tap opens the page */
+  @media (hover: none), (max-width: 639px) {
     .has-actions:not(:focus-within):not(.has-menu-open) .quick-actions {
       display: none;
     }
@@ -926,7 +926,7 @@
     place-items: center;
     width: 26px;
     height: 26px;
-    border-radius: 9px;
+    border-radius: var(--radius-sm);
     color: var(--on-media);
     background: rgb(6 8 14 / 0.6);
   }

@@ -280,7 +280,7 @@
     min-height: 44px;
     padding: 0 12px;
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--tx);
     font: inherit;
@@ -373,7 +373,7 @@
     line-height: 1.5;
     font-size: 13px;
     font-weight: 600;
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
   }
   .error {
     color: var(--err);

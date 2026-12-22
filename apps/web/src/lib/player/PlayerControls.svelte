@@ -500,7 +500,7 @@
     min-height: var(--pc-play);
     margin: 0 4px;
     padding: 0;
-    border-radius: 20px;
+    border-radius: var(--r-lg);
     background: rgb(255 255 255 / 0.16);
   }
 
@@ -670,7 +670,7 @@
   .seek-preview.has-frame {
     max-width: none;
     padding: 3px;
-    border-radius: 14px;
+    border-radius: var(--r-md);
     background: rgb(18 20 28 / 0.55);
     border: 1px solid rgb(255 255 255 / 0.14);
     box-shadow: 0 12px 32px rgb(0 0 0 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.08);
@@ -685,7 +685,7 @@
     display: block;
     overflow: hidden;
     position: relative;
-    border-radius: 11px;
+    border-radius: var(--r-sm);
     background: #000;
   }
 
@@ -710,7 +710,7 @@
     max-width: none;
     padding: 18px 10px 7px;
     border: 0;
-    border-radius: 0 0 11px 11px;
+    border-radius: 0 0 var(--r-sm) var(--r-sm);
     background: linear-gradient(to top, rgb(0 0 0 / 0.78), rgb(0 0 0 / 0));
     backdrop-filter: none;
     text-shadow: 0 1px 2px rgb(0 0 0 / 0.6);

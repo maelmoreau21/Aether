@@ -394,7 +394,7 @@
     background: transparent;
     border: 0;
     color: #eef1f8;
-    border-radius: 14px;
+    border-radius: var(--r-md);
     cursor: pointer;
     transition: background-color var(--t-fast) var(--ease);
   }
@@ -476,14 +476,14 @@
     background: rgb(255 255 255 / 0.09);
     border: 0;
     padding: 10px 14px;
-    border-radius: 16px 16px 16px 6px;
+    border-radius: var(--r-md) var(--r-md) var(--r-md) var(--radius-xs);
     align-self: flex-start;
     max-width: 85%;
   }
 
   .chat-bubble.is-self {
     background: rgb(255 255 255 / 0.16);
-    border-radius: 16px 16px 6px 16px;
+    border-radius: var(--r-md) var(--r-md) var(--radius-xs) var(--r-md);
     align-self: flex-end;
   }
 
@@ -525,7 +525,7 @@
     height: 46px;
     background: rgb(255 255 255 / 0.09);
     border: 1px solid rgb(255 255 255 / 0.09);
-    border-radius: 12px;
+    border-radius: var(--r-sm);
     color: #eef1f8;
     padding: 0 14px;
     font-size: 15px;
@@ -560,7 +560,7 @@
     min-height: 46px;
     padding: 0 18px;
     border: 0;
-    border-radius: 16px;
+    border-radius: var(--r-md);
     font-size: 14px;
     font-weight: 700;
     cursor: pointer;
@@ -601,7 +601,7 @@
     background: transparent;
     border: 0;
     padding: 8px 8px 8px 10px;
-    border-radius: 16px;
+    border-radius: var(--r-md);
     transition: background-color var(--t-fast) var(--ease);
   }
 
@@ -686,7 +686,7 @@
     background: rgb(255 255 255 / 0.14);
     border: 0;
     color: #eef1f8;
-    border-radius: 14px;
+    border-radius: var(--r-md);
     font-size: 13px;
     font-weight: 700;
     cursor: pointer;
@@ -728,7 +728,7 @@
     background: rgb(255 255 255 / 0.055);
     border: 0;
     padding: 8px 8px 8px 14px;
-    border-radius: 16px;
+    border-radius: var(--r-md);
   }
 
   .queue-info {
@@ -755,7 +755,7 @@
     background: rgb(255 255 255 / 0.055);
     border: 0;
     padding: 16px;
-    border-radius: 16px;
+    border-radius: var(--r-md);
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -779,7 +779,7 @@
     min-height: 48px;
     background: rgb(255 255 255 / 0.09);
     border: 0;
-    border-radius: 12px;
+    border-radius: var(--r-sm);
     padding: 0 14px;
     display: flex;
     justify-content: space-between;

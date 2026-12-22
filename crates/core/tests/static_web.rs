@@ -118,6 +118,22 @@ async fn static_web_serves_assets_and_applies_security_headers() {
     let res = router.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
+    // 3 bis. With the page for unknown addresses in the build, same status and that page
+    std::fs::write(
+        temp.path().join("custom_dist").join("404.html"),
+        "<!doctype html><html><body>Aether Not Found</body></html>",
+    )
+    .unwrap();
+    let req = Request::builder()
+        .uri("/app/no/such/page/")
+        .header(header::HOST, "127.0.0.1:3000")
+        .body(Body::empty())
+        .unwrap();
+    let res = router.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    assert!(String::from_utf8_lossy(&body).contains("Aether Not Found"));
+
     // 4. Request to /app/ with mismatched host -> returns 403 Forbidden (guarantees local_security encloses /app)
     let req = Request::builder()
         .uri("/app/")

@@ -243,7 +243,7 @@
             value={$locale}
             onchange={(e) => setLocale(e.currentTarget.value as SupportedLocale)}
           >
-            {#each localeOptions as option (option.code)}<option value={option.code}>{option.label}</option>{/each}
+            {#each localeOptions as option (option.code)}<option value={option.code} lang={option.code}>{option.name}</option>{/each}
           </select>
         </label>
 
@@ -608,7 +608,7 @@
     gap: 12px;
     min-height: 42px;
     padding: 0 12px;
-    border-radius: 12px;
+    border-radius: var(--r-sm);
     color: var(--mu);
     font-size: 14px;
     font-weight: 600;
@@ -616,7 +616,7 @@
   }
   .settings-nav a:hover { background: var(--pn); color: var(--tx); }
   .settings-nav a.active { background: var(--pn-2); color: var(--tx); }
-  .server-link { margin-top: 16px; border-top: 1px solid var(--line); border-radius: 0 0 12px 12px; padding-top: 4px; }
+  .server-link { margin-top: 16px; border-top: 1px solid var(--line); border-radius: 0 0 var(--r-sm) var(--r-sm); padding-top: 4px; }
   .settings-content { min-width: 0; display: flex; flex-direction: column; }
   .embedded-panel :global(.application-page) { max-width: none; padding: 0; }
   .embedded-panel > h2 { margin-bottom: 4px; }
@@ -717,14 +717,14 @@
   }
   .color-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; }
   .color-picker-wrap { display: flex; align-items: center; gap: 12px; }
-  .color-picker-wrap input[type='color'] { width: 48px; height: 44px; padding: 2px 4px; border-radius: 10px; border: 1px solid var(--line); background: transparent; cursor: pointer; }
+  .color-picker-wrap input[type='color'] { width: 48px; height: 44px; padding: 2px 4px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: transparent; cursor: pointer; }
   .slider-wrap input[type='range'] { width: 100%; max-width: 520px; accent-color: var(--ac); }
   @media (max-width: 1023px) {
     .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
     .settings-nav { position: static; flex-direction: row; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 4px; }
     .nav-group { display: none; }
     .settings-nav a { flex: none; white-space: nowrap; background: var(--pn); min-height: 40px; }
-    .server-link { margin-top: 0; border-top: 0; border-radius: 12px; padding-top: 0; }
+    .server-link { margin-top: 0; border-top: 0; border-radius: var(--r-sm); padding-top: 0; }
   }
   @media (max-width: 640px) {
     .card { padding: 16px; border-radius: var(--r-md); }

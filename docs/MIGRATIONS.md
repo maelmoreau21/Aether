@@ -15,11 +15,12 @@ Tout se passe dans une transaction (`BEGIN IMMEDIATE` sur SQLite, verrou consult
 sur PostgreSQL) ; une erreur annule l'ensemble.
 
 1. **Base vide** : le fichier du moteur, le seed Rust des groupes de rôles
-   (`groups::initialize_role_groups`), puis `seed.sql`.
-2. **Base qui contient déjà ce schéma** (`users` présent, `schema_version = 1`) : seul
-   `derived.sql` est réexécuté ; les tables et les données ne sont jamais réécrites.
-3. **Toute autre base** (tables sans `users`, `schema_version` absent ou différent) :
-   refus explicite, « choisir une base neuve ». Aucune mise à niveau en place.
+   (`groups::initialize_role_groups`), `seed.sql`, puis toutes les étapes de `MIGRATIONS`.
+2. **Base existante** (`users` présent, `schema_version` entre 1 et `CURRENT_SCHEMA_VERSION`) :
+   les étapes manquantes sont appliquées dans l'ordre, puis `derived.sql` est réexécuté.
+   Aucune commande à lancer : démarrer le nouveau Core suffit.
+3. **Toute autre base** (tables sans `users`, `schema_version` absent ou plus récent que
+   le Core) : refus explicite, « choisir une base neuve ».
 
 ## Objets dérivés (`derived.sql`)
 

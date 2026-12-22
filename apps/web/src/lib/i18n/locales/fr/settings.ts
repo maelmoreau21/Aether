@@ -33,7 +33,7 @@ export const settings = {
   prefer_default_audio: 'Privilégier la piste audio par défaut du fichier',
   remember_audio: 'Mémoriser mes choix audio',
   remember_subtitles: 'Mémoriser mes choix de sous-titres (séparément pour la VO et pour les films dans ma langue)',
-  settings_found: '{count} réglage(s) trouvé(s)',
+  settings_found: '{count} {count#réglage trouvé|réglages trouvés}',
   settings_search_results: 'Résultats de la recherche de réglages',
   username: 'Nom d’utilisateur',
   username_hint: '3 à 64 lettres minuscules, chiffres, tirets ou points.',

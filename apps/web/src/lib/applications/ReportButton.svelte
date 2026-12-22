@@ -180,7 +180,7 @@
   .report-trigger {
     display: inline-grid; place-items: center; flex: none;
     width: 44px; height: 44px; min-height: 44px; padding: 0; box-sizing: border-box;
-    border: 1px solid transparent; border-radius: 14px;
+    border: 1px solid transparent; border-radius: var(--r-md);
     background: var(--pn); color: var(--tx); cursor: pointer;
     transition: background-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
   }
@@ -189,7 +189,7 @@
   .report-trigger:focus-visible { outline: 2px solid var(--ac); outline-offset: 3px; }
   .report-trigger.bar { background: transparent; }
   .report-trigger.bar:hover { background: var(--pn-2); }
-  .report-trigger.player { width: 48px; height: 48px; border: 0; border-radius: 16px; background: transparent; color: #fff; }
+  .report-trigger.player { width: 48px; height: 48px; border: 0; border-radius: var(--r-md); background: transparent; color: #fff; }
   .report-trigger.player:hover { background: rgb(255 255 255 / 0.14); }
   @media (max-width: 700px) { .report-trigger.player { width: 42px; height: 42px; min-height: 42px; } }
 
@@ -210,11 +210,11 @@
   @media (prefers-reduced-motion: reduce) { .report-dialog[open] { animation: none; } }
 
   .head { display: flex; align-items: center; gap: 14px; padding: 20px 20px 16px 24px; border-bottom: 1px solid var(--line); flex: none; }
-  .badge { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 14px; background: var(--warn-soft); color: var(--warn); }
+  .badge { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: var(--r-md); background: var(--warn-soft); color: var(--warn); }
   .head-copy { flex: 1; min-width: 0; }
   h2 { margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; }
   .subject { margin: 2px 0 0; overflow: hidden; color: var(--mu); font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-  .icon-btn { display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 14px; background: transparent; color: var(--mu); cursor: pointer; transition: background-color var(--t-fast) ease, color var(--t-fast) ease; }
+  .icon-btn { display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--r-md); background: transparent; color: var(--mu); cursor: pointer; transition: background-color var(--t-fast) ease, color var(--t-fast) ease; }
   .icon-btn:hover { background: var(--pn-2); color: var(--tx); }
 
   form { display: flex; flex-direction: column; min-height: 0; flex: 1; }
@@ -229,7 +229,7 @@
   .choice.selected { border-color: var(--ac); background: var(--ac-soft); }
   .choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
   .choice:has(input:focus-visible) { outline: 2px solid var(--ac); outline-offset: 2px; }
-  .choice-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--pn-2); color: var(--tx); }
+  .choice-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--radius-sm); background: var(--pn-2); color: var(--tx); }
   .choice.selected .choice-icon { background: var(--ac); color: var(--on-ac); }
   .choice-copy { display: grid; gap: 2px; min-width: 0; }
   .choice-copy strong { font-size: 14px; font-weight: 700; }

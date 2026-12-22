@@ -210,16 +210,11 @@
 </div>
 
 <style>
-  .avatar-editor {
-    margin-bottom: 24px;
-    padding-bottom: 24px;
-    border-bottom: 1px solid var(--line);
-  }
   .avatar-actions {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin-bottom: 12px;
+    margin-top: 12px;
   }
   p {
     margin: 8px 0 0;
@@ -329,7 +324,7 @@
     width: 44px;
     height: 44px;
     padding: 0;
-    border-radius: 14px;
+    border-radius: var(--r-md);
     background: var(--pn);
   }
   .close-btn:hover:not(:disabled) {

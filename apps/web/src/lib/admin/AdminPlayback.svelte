@@ -57,7 +57,7 @@
 </script>
 
 <section id="playback-section" aria-labelledby="playback-heading">
-  <h2 id="playback-heading">{$t('admin_playback')}</h2>
+  <h2 id="playback-heading" class="h-sr">{$t('admin_playback')}</h2>
   <p class="lead">{$t('admin_playback_intro')}</p>
   <form onsubmit={save}><fieldset disabled={loading || saving}>
     <h3>{$t('playback_transcoding_heading')}</h3>

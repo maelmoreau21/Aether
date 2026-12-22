@@ -101,12 +101,13 @@
 :root[data-theme='light'][data-accent='green'] { --ac: #047857; --ac-soft: rgb(4 120 87 / 0.1); }
 
 :root {
-  /* Rayons */
-  --r-xs: 8px;
-  --r-sm: 12px;
-  --r-md: 16px;
-  --r-lg: 22px;
-  --r-xl: 28px;
+  /* Rayons : valeurs d'un arc de cercle. À rayon égal un squircle paraît presque
+     deux fois moins arrondi ; --sq (tokens.css) compense là où il est dessiné. */
+  --r-xs: calc(8px * var(--sq, 1));
+  --r-sm: calc(12px * var(--sq, 1));
+  --r-md: calc(16px * var(--sq, 1));
+  --r-lg: calc(22px * var(--sq, 1));
+  --r-xl: calc(28px * var(--sq, 1));
   --r-pill: 999px;
   /* Mouvement */
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);

@@ -25,12 +25,12 @@
 </script>
 
 <ul class="covers" class:row>
-  {#each items as item (itemKey(item))}
+  {#each items as item, index (itemKey(item))}
     <li>
       {#if isAlbum(item)}
         {@const playing = isPlaying(item)}
         <div class="cover">
-          <a href={resolve(albumPath(item, library))} aria-label={$t('open_album', { title: item.album })}><MusicArtwork src={item.coverUrl} label={item.album} /></a>
+          <a href={resolve(albumPath(item, library))} aria-label={$t('open_album', { title: item.album })}><MusicArtwork src={item.coverUrl} label={item.album} eager={index < 12} /></a>
           <button type="button" class="play" class:playing disabled={starting === itemKey(item)} onclick={() => play(item)} aria-label={$t(playing ? 'pause_title' : 'play_title', { title: item.album })}><Icon name={playing ? 'pause' : 'play'} size={20} /></button>
         </div>
         <a class="name" href={resolve(albumPath(item, library))} tabindex="-1">{item.album}</a>
@@ -38,7 +38,7 @@
         {:else}<span class="by">{$t('track_count', { count: item.trackCount })}</span>{/if}
       {:else}
         <a class="artist" href={resolve(musicPath({ artist: item.artist, library }))} aria-label={$t('open_artist', { title: item.artist })}>
-          <span class="cover"><MusicArtwork src={item.imageUrl} label={item.artist} circular /></span>
+          <span class="cover"><MusicArtwork src={item.imageUrl} label={item.artist} circular eager={index < 12} /></span>
           <span class="name">{item.artist}</span>
           <span class="by">{$t('album_count', { count: item.albumCount })}</span>
         </a>

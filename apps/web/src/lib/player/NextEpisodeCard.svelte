@@ -43,7 +43,7 @@
     align-items: stretch;
     width: min(440px, calc(100% - 32px));
     padding: 12px;
-    border-radius: 24px;
+    border-radius: var(--r-lg);
     background: rgb(17 21 31 / 0.92);
     backdrop-filter: blur(24px);
     box-shadow: 0 20px 60px rgb(0 0 0 / 0.5);
@@ -67,7 +67,7 @@
     width: 160px;
     aspect-ratio: 16 / 9;
     overflow: hidden;
-    border-radius: 14px;
+    border-radius: var(--r-md);
     background: rgb(255 255 255 / 0.08);
     color: #a2a9ba;
   }
@@ -114,7 +114,7 @@
   .next-card button:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
 
   @media (max-width: 768px) {
-  .next-card { right: 12px; left: 12px; width: auto; padding: 10px; gap: 10px; border-radius: 20px; }
+  .next-card { right: 12px; left: 12px; width: auto; padding: 10px; gap: 10px; border-radius: var(--r-lg); }
   .next-card.raised { bottom: calc(max(20px, env(safe-area-inset-bottom)) + 96px); }
   .next-thumb { width: 112px; }
   .next-info strong { font-size: 14px; }

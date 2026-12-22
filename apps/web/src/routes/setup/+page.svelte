@@ -20,6 +20,7 @@
   let bootstrapLogin = $state('');
   let bootstrapPassword = $state('');
   let bootstrapConfirm = $state('');
+  let passwordVisible = $state(false);
   let busy = $state(false);
   let error = $state('');
 
@@ -28,6 +29,7 @@
   let libraryName = $state('Films');
   let nameTouched = $state(false);
   let libraryRoot = $state('');
+  let rootTouched = $state(false);
   let localRoots = $state<string[]>([]);
   let pickerOpen = $state(false);
   let checking = $state(false);
@@ -41,14 +43,27 @@
   let createdLibraryId = $state('');
 
   function defaultNameForKind(kind: LibraryKind): string {
-    if (kind === 'series') return $t('kind_series');
+    if (kind === 'series') return $t('series');
     if (kind === 'music') return $t('music');
     return $t('films');
+  }
+
+  /** The detected folder named after this kind of media: films must not scan the series folder. */
+  const folderNames: Record<LibraryKind, RegExp> = { films: /film|movie/i, series: /s[ée]rie|show|tv/i, music: /musi|audio/i };
+  function suggestedRoot(kind: LibraryKind): string {
+    return localRoots.find(root => folderNames[kind].test(root.split(/[\\/]/).filter(Boolean).at(-1) ?? '')) ?? localRoots[0] ?? '';
+  }
+
+  function chooseRoot(root: string) {
+    libraryRoot = root;
+    rootTouched = true;
+    checkResult = null;
   }
 
   function selectKind(kind: LibraryKind) {
     libraryKind = kind;
     if (!nameTouched) libraryName = defaultNameForKind(kind);
+    if (!rootTouched && localRoots.length > 0) { libraryRoot = suggestedRoot(kind); checkResult = null; }
   }
 
   async function loadRoots() {
@@ -61,7 +76,7 @@
         const data = await response.json() as { localRoots?: string[]; roots?: string[] };
         localRoots = data.localRoots ?? data.roots ?? [];
         if (!libraryRoot && localRoots.length > 0) {
-          libraryRoot = localRoots[0];
+          libraryRoot = suggestedRoot(libraryKind);
         }
       }
     } catch {
@@ -286,12 +301,16 @@
             </div>
             <div class="field-group">
               <label for="setup-password">{$t('password_15_characters_min')}</label>
-              <input id="setup-password" type="password" autocomplete="new-password" minlength={15} required bind:value={bootstrapPassword} disabled={busy} placeholder="•••••••••••••••" />
-              <p class="field-hint">{$t('core_security_requirement_at_least_15')}</p>
+              <div class="path-row">
+                <input id="setup-password" type={passwordVisible ? 'text' : 'password'} autocomplete="new-password" autocapitalize="none" spellcheck="false" minlength={15} required bind:value={bootstrapPassword} disabled={busy} aria-describedby="setup-password-hint" />
+                <button type="button" class="btn-secondary" aria-pressed={passwordVisible} aria-label={$t('setup_show_password')} title={$t('setup_show_password')} onclick={() => { passwordVisible = !passwordVisible; }}><Icon name={passwordVisible ? 'eye-off' : 'eye'} size={18} /></button>
+              </div>
+              <p class="field-hint" id="setup-password-hint" class:met={bootstrapPassword.length >= 15}>{bootstrapPassword ? $t('setup_password_progress', { count: bootstrapPassword.length }) : $t('core_security_requirement_at_least_15')}</p>
             </div>
             <div class="field-group">
               <label for="setup-confirm">{$t('confirm_the_password')}</label>
-              <input id="setup-confirm" type="password" autocomplete="new-password" minlength={15} required bind:value={bootstrapConfirm} disabled={busy} placeholder="•••••••••••••••" />
+              <input id="setup-confirm" type={passwordVisible ? 'text' : 'password'} autocomplete="new-password" autocapitalize="none" spellcheck="false" minlength={15} required bind:value={bootstrapConfirm} disabled={busy} aria-describedby={bootstrapConfirm && bootstrapConfirm !== bootstrapPassword ? 'setup-confirm-hint' : undefined} />
+              {#if bootstrapConfirm && bootstrapConfirm !== bootstrapPassword}<p class="field-hint" id="setup-confirm-hint">{$t('the_password_confirmation_does_not_match')}</p>{/if}
             </div>
             <button type="submit" class="btn-primary" disabled={busy}>
               {busy ? $t('initialising') : $t('initialise_the_server')}
@@ -302,7 +321,6 @@
     {:else if step === 'library'}
       <section class="setup-card" aria-labelledby="setup-library-title">
         <div class="card-intro">
-          <span class="badge-setup">{$t('setup_step_library')}</span>
           <h1 id="setup-library-title">{$t('setup_library_heading')}</h1>
           <p class="card-desc">{$t('setup_library_intro')}</p>
         </div>
@@ -319,7 +337,7 @@
             <span class="field-label">{$t('setup_library_kind')}</span>
             <div class="kind-grid" role="radiogroup" aria-label={$t('setup_library_kind')}>
               <button type="button" class="kind-chip" class:selected={libraryKind === 'films'} onclick={() => selectKind('films')}>{$t('films')}</button>
-              <button type="button" class="kind-chip" class:selected={libraryKind === 'series'} onclick={() => selectKind('series')}>{$t('kind_series')}</button>
+              <button type="button" class="kind-chip" class:selected={libraryKind === 'series'} onclick={() => selectKind('series')}>{$t('series')}</button>
               <button type="button" class="kind-chip" class:selected={libraryKind === 'music'} onclick={() => selectKind('music')}>{$t('music')}</button>
             </div>
           </div>
@@ -332,14 +350,14 @@
           <div class="field-group">
             <label for="setup-lib-path">{$t('setup_library_path')}</label>
             <div class="path-row">
-              <input id="setup-lib-path" type="text" required bind:value={libraryRoot} oninput={() => { checkResult = null; }} disabled={busy} placeholder="/media" />
+              <input id="setup-lib-path" type="text" required bind:value={libraryRoot} oninput={() => { rootTouched = true; checkResult = null; }} disabled={busy} placeholder="/media" />
               <button type="button" class="btn-secondary" onclick={() => { pickerOpen = true; }} disabled={busy}>{$t('setup_browse')}</button>
             </div>
             {#if localRoots.length > 0}
               <div class="roots-row">
                 <span class="field-hint">{$t('setup_detected_roots')} :</span>
                 {#each localRoots as root (root)}
-                  <button type="button" class="root-chip" onclick={() => { libraryRoot = root; checkResult = null; }}>{root}</button>
+                  <button type="button" class="root-chip" aria-pressed={libraryRoot === root} onclick={() => chooseRoot(root)}>{root}</button>
                 {/each}
               </div>
             {/if}
@@ -375,7 +393,6 @@
     {:else if step === 'ready'}
       <section class="setup-card" aria-labelledby="setup-ready-title">
         <div class="card-intro">
-          <span class="badge-setup">{$t('setup_step_ready')}</span>
           <h1 id="setup-ready-title">{$t('setup_ready_heading')}</h1>
           <p class="card-desc">{$t('setup_ready_intro')}</p>
         </div>
@@ -403,7 +420,7 @@
   open={pickerOpen}
   initialPath={libraryRoot}
   nodeId="local"
-  onselect={(selected) => { libraryRoot = selected; checkResult = null; pickerOpen = false; }}
+  onselect={(selected) => { chooseRoot(selected); pickerOpen = false; }}
   onclose={() => { pickerOpen = false; }}
 />
 
@@ -475,7 +492,7 @@
     display: grid;
     gap: 20px;
     padding: 28px;
-    border-radius: var(--radius-lg, 14px);
+    border-radius: var(--radius-lg);
     background: var(--color-surface);
     border: 1px solid var(--color-line-subtle);
   }
@@ -486,7 +503,7 @@
   .badge-setup {
     justify-self: start;
     padding: 3px 10px;
-    border-radius: var(--r-pill, 999px);
+    border-radius: var(--r-pill);
     background: color-mix(in srgb, var(--color-accent) 16%, transparent);
     color: var(--color-accent);
     font-size: 12px;
@@ -533,6 +550,7 @@
     outline: 2px solid var(--color-accent);
     outline-offset: 1px;
   }
+  .field-hint.met { color: var(--ok); }
   .field-hint {
     margin: 0;
     font-size: 12px;
@@ -574,7 +592,7 @@
   .root-chip {
     padding: 4px 10px;
     border: 1px solid var(--color-line-subtle);
-    border-radius: var(--r-pill, 999px);
+    border-radius: var(--r-pill);
     background: var(--color-raised);
     color: var(--color-text);
     font: inherit;

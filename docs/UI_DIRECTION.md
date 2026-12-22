@@ -1,5 +1,27 @@
 # Cinema Design System — règles durables
 
+## Parcours vus comme un utilisateur — 22 décembre 2026
+
+- Fiches : le synopsis est dans l'en-tête (« de quoi ça parle ? » avant tout), trois lignes
+  au plus s'il est long, texte entier dans Détails. Sur téléphone il suit les actions.
+- Série sans lecture en cours : le bouton principal lance le premier épisode non vu
+  (`startTarget`) ; l'icône de lecture est réservée aux boutons qui lancent vraiment un média.
+- Épisodes : « Intro & générique » est dans le menu ⋯, pas sur une ligne à part.
+- Une information qui ne dit rien est masquée : « Page 1 » seule, motif de recommandation
+  identique au titre de la rangée, onglets de playlists vides.
+- La navigation et la page portent le même nom : Playlists. L'autorisation de partage se règle
+  uniquement dans l'administration.
+- Premier démarrage : le dossier proposé suit le type choisi, le mot de passe est comptable
+  et peut être affiché. `/app/admin/` mène au tableau de bord.
+- Les langues sont écrites dans leur propre langue (Français, English).
+- Adresse inconnue : `404.html` (repli de l'adaptateur, servi par le Core avec le statut 404)
+  affiche `+error.svelte`. Titre supprimé ou non partagé : message propre, sans « Réessayer ».
+- Bouton principal : encre inversée (`--btn`) partout, administration comprise ; l'accent marque
+  un état, jamais une action.
+- Pluriels : `{count#un|plusieurs}` dans les dictionnaires, jamais « (s) ».
+- Administration : le titre de la page ou l'onglet suffit, la section ne le répète pas à l'écran.
+  Le diagnostic mémoire est replié sous les sauvegardes.
+
 ## Bibliothèques préconfigurées — 5 novembre 2026
 
 L'éditeur regroupe quatre rubriques : Général, Sources et dossiers, Réglages et
@@ -62,7 +84,7 @@ Le menu du profil donne accès aux paramètres personnels et au tableau de bord.
 Demandes, Signalements et Mes statistiques sont dans le groupe Moi des paramètres ;
 les deux premiers liens dépendent des extensions actives. Le lien « Demandes et
 imports » est retiré du menu du profil. Le raccourci Demandes est également retiré
-de la barre de navigation principale, à droite de Mes listes ; son accès personnel
+de la barre de navigation principale, à droite de Playlists ; son accès personnel
 reste disponible dans les paramètres, groupe Moi.
 
 Dans Apparence et accueil, le sélecteur de couleur d’accent est retiré. Les thèmes,
@@ -97,7 +119,10 @@ Tous les coins arrondis sont des **squircles** : `corner-shape: squircle` global
 dans `tokens.css` (repli sur l'arc circulaire si le moteur ne le gère pas, les
 spinners `[class*='spinner']` restent ronds). Même règle dans la coquille desktop
 (`apps/desktop/assets/shell.html`) et TV (`apps/tv/shell/shell.css`) ; Android
-utilise `SquircleShape`, iOS `RoundedRectangle(style: .continuous)`. Ne pas
+utilise `SquircleShape`, iOS `RoundedRectangle(style: .continuous)`. À rayon égal un
+squircle paraît presque deux fois moins arrondi : les jetons sont multipliés par `--sq`
+(1,75) quand `corner-shape` est géré, et `SquircleShape` applique le même facteur. Un rayon
+écrit en pixels échappe à ce facteur : toujours passer par un jeton. Ne pas
 réintroduire `RoundedCornerShape` ni désactiver `corner-shape`.
 Fond sombre #09090B, surfaces #121215/#1E1E24 ; fond clair #EFECE6,
 surfaces #FAF9F6/#E5E0D8. Le corail marque la sélection, l’ambre la lecture sombre.

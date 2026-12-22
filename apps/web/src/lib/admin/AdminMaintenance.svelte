@@ -202,55 +202,10 @@
 </script>
 
 <section id="backups-section" class="maintenance" aria-labelledby="maintenance-heading">
-  <header><p class="eyebrow">{$t('maintenance')}</p><h2 id="maintenance-heading">{$t('backups_database')}</h2><p>{$t('backup_intro')}</p></header>
+  <header><h2 id="maintenance-heading" class="h-sr">{$t('backups_database')}</h2><p>{$t('backup_intro')}</p></header>
   <div class="actions"><button class="primary" onclick={create} disabled={loading || creating || !listing?.available || listing?.running}>{creating || listing?.running ? $t('backup_in_progress') : $t('create_backup')}</button><button onclick={refresh} disabled={loading}>{$t('refresh')}</button></div>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if success}<p role="status">{success}</p>{/if}
-
-  {#if memoryReport}
-    <article class="memory-card">
-      <div class="memory-header">
-        <div>
-          <h3>{$t('memory_cache')}</h3>
-          <p>{$t('memory_cache_note')}</p>
-        </div>
-        <button onclick={trimMemory} disabled={memoryTrimming || memoryLoading}>
-          {memoryTrimming ? $t('freeing_memory') : $t('free_memory_trim')}
-        </button>
-      </div>
-
-      <div class="memory-grid">
-        <div class="metric">
-          <small>{$t('aether_core_rss')}</small>
-          <strong>{$t('size_mb', { value: mb(memoryReport.core.rssBytes) })}</strong>
-          <span>{$t('peak_mb', { value: mb(memoryReport.core.peakRssBytes) })}</span>
-        </div>
-        <div class="metric">
-          <small>{$t('anonymous_heap')}</small>
-          <strong>{$t('size_mb', { value: mb(memoryReport.core.anonBytes) })}</strong>
-          <span>{$t('active_data_in_ram')}</span>
-        </div>
-        <div class="metric">
-          <small>{$t('files_mmap')}</small>
-          <strong>{$t('size_mb', { value: mb(memoryReport.core.fileBytes) })}</strong>
-          <span>{$t('sqlite_mmap_binaries')}</span>
-        </div>
-        <div class="metric">
-          <small>{$t('child_processes_wasm')}</small>
-          <strong>{$t('size_mb', { value: mb(memoryReport.childrenTotalRssBytes) })}</strong>
-          <span>{$t('admin_active', { count: memoryReport.children.length })}</span>
-        </div>
-        {#if memoryReport.host}
-          <div class="metric highlight">
-            <small>{$t('linux_disk_cache_os')}</small>
-            <strong>{$t('size_mb', { value: mb(memoryReport.host.linuxReclaimableCacheBytes) })}</strong>
-            <span>{$t('n_100_reclaimable_by_the_os')}</span>
-          </div>
-        {/if}
-      </div>
-
-    </article>
-  {/if}
 
   {#if loading}<p role="status">{$t('loading_archives')}</p>{:else if listing}
     {#if !listing.available}<div class="notice"><strong>{$t('backup_unavailable')}</strong><p>{listing.reason ?? $t('backup_service_unavailable')}</p></div>{:else}
@@ -308,13 +263,55 @@
     <a href={`/api/v1/admin/backups/${archive.id}/download`} download>{$t('download')}</a></li>{/each}</ul>{/if}</article>
     {/if}
   {/if}
+
+  {#if memoryReport}
+    <details class="memory-card">
+      <summary>{$t('memory_cache')}</summary>
+      <div class="memory-header">
+        <p>{$t('memory_cache_note')}</p>
+        <button onclick={trimMemory} disabled={memoryTrimming || memoryLoading}>
+          {memoryTrimming ? $t('freeing_memory') : $t('free_memory_trim')}
+        </button>
+      </div>
+
+      <div class="memory-grid">
+        <div class="metric">
+          <small>{$t('aether_core_rss')}</small>
+          <strong>{$t('size_mb', { value: mb(memoryReport.core.rssBytes) })}</strong>
+          <span>{$t('peak_mb', { value: mb(memoryReport.core.peakRssBytes) })}</span>
+        </div>
+        <div class="metric">
+          <small>{$t('anonymous_heap')}</small>
+          <strong>{$t('size_mb', { value: mb(memoryReport.core.anonBytes) })}</strong>
+          <span>{$t('active_data_in_ram')}</span>
+        </div>
+        <div class="metric">
+          <small>{$t('files_mmap')}</small>
+          <strong>{$t('size_mb', { value: mb(memoryReport.core.fileBytes) })}</strong>
+          <span>{$t('sqlite_mmap_binaries')}</span>
+        </div>
+        <div class="metric">
+          <small>{$t('child_processes_wasm')}</small>
+          <strong>{$t('size_mb', { value: mb(memoryReport.childrenTotalRssBytes) })}</strong>
+          <span>{$t('admin_active', { count: memoryReport.children.length })}</span>
+        </div>
+        {#if memoryReport.host}
+          <div class="metric highlight">
+            <small>{$t('linux_disk_cache_os')}</small>
+            <strong>{$t('size_mb', { value: mb(memoryReport.host.linuxReclaimableCacheBytes) })}</strong>
+            <span>{$t('n_100_reclaimable_by_the_os')}</span>
+          </div>
+        {/if}
+      </div>
+
+    </details>
+  {/if}
 </section>
 
 <style>
   .maintenance { display: grid; gap: 20px; min-width: 0; max-width: 860px; font-family: var(--font-sans); color: var(--color-text); }
   header { display: grid; gap: 6px; min-width: 0; }
-  header p, article p { max-width: 80ch; margin: 0; font-size: 13px; line-height: 1.65; color: var(--color-muted); }
-  .eyebrow { font-size: 11px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-accent); }
+  header p, article p, .memory-header p { max-width: 80ch; margin: 0; font-size: 13px; line-height: 1.65; color: var(--color-muted); }
   h2, h3 { margin: 0; color: var(--color-text); }
   h2 { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
   h3 { font-size: 16px; font-weight: 600; }
@@ -336,7 +333,7 @@
   .notice p { margin: 4px 0 0; font-size: 13px; line-height: 1.55; color: var(--color-muted); }
 
   /* Panneaux plats */
-  article { display: grid; gap: 10px; min-width: 0; padding: 20px; border-radius: var(--radius-md); background: var(--color-surface); }
+  article, .memory-card { display: grid; gap: 10px; min-width: 0; padding: 20px; border-radius: var(--radius-md); background: var(--color-surface); }
   .policy-card { gap: 16px; }
   .policy-form { display: grid; gap: 14px; min-width: 0; }
   .field { display: grid; gap: 6px; min-width: 0; font-size: 13px; font-weight: 500; color: var(--color-text); }
@@ -353,10 +350,9 @@
   small { display: block; margin-top: 4px; font-size: 12px; color: var(--color-muted); overflow-wrap: anywhere; }
 
   /* Mémoire */
-  .memory-card { gap: 16px; }
-  .memory-header { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
-  .memory-header > div { flex: 1 1 320px; min-width: 0; }
-  .memory-header h3 { margin-bottom: 4px; }
+  .memory-card summary { font-size: 15px; font-weight: 700; cursor: pointer; }
+  .memory-header { display: flex; margin-block: 12px 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
+  .memory-header p { flex: 1 1 320px; min-width: 0; }
   .memory-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
   .metric { display: grid; gap: 6px; padding: 14px 16px; border-radius: var(--radius-sm); background: var(--color-raised); }
   .metric.highlight { background: var(--color-success-soft); }
@@ -365,7 +361,7 @@
   .metric span { font-size: 12px; color: var(--color-muted); }
 
   @media (max-width: 640px) {
-    article { padding: 16px; }
+    article, .memory-card { padding: 16px; }
     li { flex-direction: column; align-items: stretch; gap: 10px; }
     li a, .memory-header button { width: 100%; }
     .actions button { flex: 1 1 auto; }

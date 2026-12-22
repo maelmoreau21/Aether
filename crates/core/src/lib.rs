@@ -671,10 +671,14 @@ fn health_routes(mode: &'static str, readiness: Option<Readiness>) -> Router {
 }
 
 fn public_routes(mode: &'static str, web_dist: std::path::PathBuf) -> Router {
+    // An unknown address gets the interface's own "page not found", still with status 404.
+    let not_found = tower_http::services::ServeFile::new(web_dist.join("404.html"));
     let mut router = Router::new()
         .nest_service(
             "/app",
-            tower_http::services::ServeDir::new(web_dist).append_index_html_on_directories(true),
+            tower_http::services::ServeDir::new(web_dist)
+                .append_index_html_on_directories(true)
+                .not_found_service(not_found),
         )
         .route(
             "/api/v1/config",

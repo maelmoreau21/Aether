@@ -91,7 +91,7 @@ Ce qui empêchait la détection d'aboutir, et ce qui a changé :
 
 Édition manuelle :
 - **Film** : onglet « Intros & génériques » de la fiche (administrateurs), pour la version sélectionnée.
-- **Épisode** : bouton « Intro & générique » sur chaque épisode, qui ouvre l'onglet de la saison sur cet épisode.
+- **Épisode** : « Intro & générique » dans le menu ⋯ de chaque épisode, qui ouvre l'onglet de la saison sur cet épisode.
 - Frise avec les chapitres du fichier, poignées à faire glisser (flèches ±1 s, Maj ±5 s, Alt ±0,1 s), calage sur un chapitre proche, zoom sur le segment, saisie précise, reprise d'une détection ou d'un chapitre, copie sur toute la saison.
 - État de l'analyse étape par étape (lecture des chapitres, empreinte audio, comparaison avec la saison) avec le message d'erreur de la tâche.
 - API : `GET /api/v1/admin/assets/{asset}/segments`, `POST /api/v1/admin/assets/{asset}/analyze-markers`.

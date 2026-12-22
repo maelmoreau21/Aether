@@ -387,6 +387,6 @@ export const applications = {
   ext_library_access_desc: 'Choisissez les bibliothèques sur lesquelles cette extension est autorisée à agir.',
   ext_library_access_saved: 'Autorisations des bibliothèques enregistrées.',
   ext_library_access_save: 'Enregistrer les accès',
-  ext_library_access_restricted_hint: 'L’extension Demandes est actuellement limitée à {count} bibliothèque(s). Gérez ses accès dans Extensions.',
+  ext_library_access_restricted_hint: 'L’extension Demandes est actuellement limitée à {count} {count#bibliothèque|bibliothèques}. Gérez ses accès dans Extensions.',
   ext_library_access_all_hint: 'L’extension Demandes est autorisée sur toutes les bibliothèques actives.',
 } as const;

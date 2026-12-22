@@ -122,7 +122,7 @@
   article { display: grid; align-content: start; gap: 14px; min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--pn); }
   article.current { border-color: var(--ac); }
   .session-top { display: flex; align-items: center; gap: 12px; min-width: 0; }
-  .device-icon { display: grid; flex: 0 0 42px; place-items: center; height: 42px; border-radius: 12px; background: var(--pn-2); color: var(--tx); }
+  .device-icon { display: grid; flex: 0 0 42px; place-items: center; height: 42px; border-radius: var(--r-sm); background: var(--pn-2); color: var(--tx); }
   .current .device-icon { background: var(--ac-soft); color: var(--ac); }
   .device-heading { display: grid; justify-items: start; min-width: 0; gap: 2px; flex: 1; }
   strong { color: var(--tx); font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }

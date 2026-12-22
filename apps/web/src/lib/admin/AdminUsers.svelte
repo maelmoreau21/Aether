@@ -730,7 +730,7 @@
   </div>
 
   <div class="dsm-statusbar">
-    <span>{$t('total')} <strong>{filteredUsers.length}</strong> {$t('user_s_out_of', { count: allUsers.length })}</span>
+    <span>{$t('total')} <strong>{filteredUsers.length}</strong> {$t('user_s_out_of', { shown: filteredUsers.length, count: allUsers.length })}</span>
     <span>{$t('admin_selected', { count: selectedUserIds.length })}</span>
   </div>
 </section>
@@ -765,8 +765,8 @@
   }
   .btn:active:not(:disabled) { transform: scale(0.98); }
   .btn:focus-visible, .btn-close:focus-visible, .dsm-tab:focus-visible, .sortable:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
-  .btn-primary { background: var(--color-accent); color: var(--color-on-accent); }
-  .btn-primary:hover:not(:disabled) { background: var(--color-accent-hover); }
+  .btn-primary { background: var(--btn); color: var(--btn-tx); }
+  .btn-primary:hover:not(:disabled) { background: var(--btn); opacity: 0.9; }
   .btn-default { background: transparent; border: 1px solid var(--color-line); color: var(--color-text); }
   .btn-default:hover:not(:disabled) { background: var(--color-raised); }
   .btn-warning { background: transparent; border: 1px solid var(--color-line); color: var(--color-danger); }

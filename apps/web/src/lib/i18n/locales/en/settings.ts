@@ -35,7 +35,7 @@ export const settings: Readonly<Record<keyof typeof source, string>> = {
   prefer_default_audio: 'Prefer the file default audio track',
   remember_audio: 'Remember my audio choices',
   remember_subtitles: 'Remember my subtitle choices (separately for original versions and for my language)',
-  settings_found: '{count} setting(s) found',
+  settings_found: '{count} {count#setting|settings} found',
   settings_search_results: 'Setting search results',
   username: 'Username',
   username_hint: '3 to 64 lowercase letters, numbers, dashes or dots.',

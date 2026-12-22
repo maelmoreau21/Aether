@@ -97,7 +97,7 @@
   .counts, .last-error { margin: 0; font-size: 13px; color: var(--color-muted); overflow-wrap: anywhere; }
   .last-error { color: var(--color-danger, #e5484d); }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
-  button { min-height: 36px; padding: 0 14px; border: 1px solid var(--color-line); border-radius: var(--radius-sm, 8px); background: var(--color-canvas); color: var(--color-text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+  button { min-height: 36px; padding: 0 14px; border: 1px solid var(--color-line); border-radius: var(--radius-sm); background: var(--color-canvas); color: var(--color-text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
   button.danger { color: var(--color-danger, #e5484d); }
   button:disabled { opacity: .5; cursor: default; }
   button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }

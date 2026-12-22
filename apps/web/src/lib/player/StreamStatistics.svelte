@@ -32,9 +32,9 @@
 </section>{/if}
 
 <style>
-  .stream-statistics button { color:#eee; background:#ffffff15; border:1px solid #ffffff30; border-radius:8px; padding:10px 14px; cursor:pointer; }
+  .stream-statistics button { color:#eee; background:#ffffff15; border:1px solid #ffffff30; border-radius:var(--r-xs); padding:10px 14px; cursor:pointer; }
 
-  .stream-statistics { position:absolute; z-index:7; top:90px; right:24px; width:min(460px,calc(100% - 48px)); max-height:calc(100dvh - 230px); overflow:auto; padding:20px; box-sizing:border-box; background:rgba(16,17,25,.96); color:#eee; border:1px solid #ffffff25; border-radius:12px; font-size:12px; overflow-wrap:anywhere; }
+  .stream-statistics { position:absolute; z-index:7; top:90px; right:24px; width:min(460px,calc(100% - 48px)); max-height:calc(100dvh - 230px); overflow:auto; padding:20px; box-sizing:border-box; background:rgba(16,17,25,.96); color:#eee; border:1px solid #ffffff25; border-radius:var(--r-sm); font-size:12px; overflow-wrap:anywhere; }
 
   .stream-statistics header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 
@@ -48,7 +48,7 @@
   .stream-statistics {
     padding: 20px;
     border: 0;
-    border-radius: 24px;
+    border-radius: var(--r-lg);
     background: rgb(17 21 31 / 0.92);
     backdrop-filter: blur(24px);
     color: #eef1f8;
@@ -63,7 +63,7 @@
 
   .stream-statistics dd { font-family: var(--font-mono); font-size: 12px; }
 
-  .stream-statistics button { min-height: 40px; border: 0; border-radius: 12px; background: rgb(255 255 255 / 0.14); color: #f4f6fb; font-weight: 700; }
+  .stream-statistics button { min-height: 40px; border: 0; border-radius: var(--r-sm); background: rgb(255 255 255 / 0.14); color: #f4f6fb; font-weight: 700; }
 
   .stream-statistics button:hover { background: rgb(255 255 255 / 0.24); }
 </style>

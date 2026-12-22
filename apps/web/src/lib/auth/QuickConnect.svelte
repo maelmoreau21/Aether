@@ -58,7 +58,7 @@
   .quick-connect { border-top: 1px solid var(--line); padding-top: 20px; text-align: center; }
   h2 { margin: 0 0 8px; font-size: 16px; }
   p { color: var(--mu); font-size: 13px; line-height: 1.6; }
-  .qr { display: block; width: min(100%, 216px); height: auto; margin: 20px auto 12px; fill: #101010; border-radius: 12px; }
+  .qr { display: block; width: min(100%, 216px); height: auto; margin: 20px auto 12px; fill: #101010; border-radius: var(--r-sm); }
   .qr-background { fill: #fff; }
   .code { font: 700 26px var(--font-mono, monospace); letter-spacing: .12em; color: var(--tx); margin: 12px 0; }
   button { min-height: 44px; border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px 16px; font: inherit; font-size: 14px; font-weight: 600; color: var(--tx); background: var(--pn); cursor: pointer; }

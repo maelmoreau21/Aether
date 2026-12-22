@@ -19,7 +19,7 @@
   import DetailTabs from './DetailTabs.svelte';
   import WorkDetails from './WorkDetails.svelte';
   import { creditPeople } from './credits';
-  import { resumeTarget } from './detail-facts';
+  import { resumeTarget, startTarget } from './detail-facts';
   import { history } from './watch-state';
   import { isResumable } from '../player/progress';
   import { serverPresentation } from '../config/presentation';
@@ -136,6 +136,9 @@
   const resume = $derived(work.synthetic ? null : resumeTarget(work, $history, item => isResumable(item, $serverPresentation), pageEpisodes, season));
   const resumeRatio = $derived(resume && resume.progress.duration > 0 ? Math.min(100, (resume.progress.position / resume.progress.duration) * 100) : 0);
 
+  // Rien en cours : un clic suffit pour commencer (ou continuer) la série.
+  const start = $derived(work.synthetic || resume || work.episodesPage?.offset ? null : startTarget(work, $history, episodeOffset ? [] : pageEpisodes, season));
+
   function scrollToSections() {
     const sections = document.getElementById('series-sections');
     sections?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' });
@@ -166,15 +169,25 @@
           <span class="cta-progress" aria-hidden="true" style:width="{resumeRatio}%"></span>
         </button>
         <button type="button" class="secondary-cta" onclick={showEpisodes}>{$t('view_episodes')}</button>
+      {:else if start}
+        <button
+          type="button"
+          class="hero-cta"
+          disabled={launchingEpisodeId === start.episode.id}
+          aria-label={$t('detail_start_episode_label', { title: localizedTitle(start.episode, $locale), season: start.season, episode: start.episode.number ?? '' })}
+          onclick={() => onLaunchEpisode(start.episode, 'auto')}
+        >
+          <Icon name="play" size={20} />{$t('detail_start_episode', { season: start.season, episode: start.episode.number ?? '' })}
+        </button>
+        <button type="button" class="secondary-cta" onclick={showEpisodes}>{$t('view_episodes')}</button>
       {:else}
-        <button type="button" class="hero-cta" onclick={showEpisodes}><Icon name="play" size={20} />{$t('view_episodes')}</button>
+        <button type="button" class="hero-cta" onclick={showEpisodes}><Icon name="tv" size={20} />{$t('view_episodes')}</button>
       {/if}
       {#if !work.synthetic}
         <div class="personal-actions" aria-label={$t('my_tracking')}>
           <WatchStatus workId={work.id} compact />
           <PersonalFeedback workId={work.id} compact />
         </div>
-        <span class="action-divider" aria-hidden="true"></span>
         <WorkTools {work} />
       {/if}
     </div>
@@ -251,8 +264,7 @@
               {#if !episode.synthetic}<WatchStatus workId={episode.id} {duration} compact />{/if}
               {#if !episode.synthetic}<NativeDownload id={episode.id} kind="episode" title={epTitle} />{/if}
               {#if !episode.synthetic && $session?.user.role === 'administrator'}
-                <WorkTools work={episode} selectedMedia={descriptor} />
-                <button type="button" class="segment-shortcut" onclick={() => editSegments(episode, descriptor?.id ?? null)} title={$t('segment_edit_episode_hint')}><Icon name="edit" size={15} /><span>{$t('segment_edit_episode')}</span></button>
+                <WorkTools work={episode} selectedMedia={descriptor} onSegments={() => editSegments(episode, descriptor?.id ?? null)} />
               {/if}
               {#if descriptor && !episode.synthetic}<ChapterImages assetId={descriptor.id} hasChapters={descriptor.chapters ? descriptor.chapters.length > 0 : undefined} />{/if}
             </div>
@@ -278,15 +290,13 @@
   .series-detail-view { padding-bottom: 40px; }
   .series-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; width: 100%; margin-top: 8px; }
   .personal-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-  .action-divider { width: 1px; height: 28px; background: var(--line-2); }
-  @media (max-width: 760px) { .action-divider { display: none; } }
-  .hero-cta { display: inline-flex; align-items: center; justify-content: center; gap: 10px; height: 56px; padding: 0 26px; border: 0; border-radius: 18px; background: var(--btn); color: var(--btn-tx); font-size: 15px; font-weight: 700; transition: transform var(--t-fast) var(--ease), opacity var(--t-fast) ease; }
+  .hero-cta { display: inline-flex; align-items: center; justify-content: center; gap: 10px; height: 56px; padding: 0 26px; border: 0; border-radius: var(--r-lg); background: var(--btn); color: var(--btn-tx); font-size: 15px; font-weight: 700; transition: transform var(--t-fast) var(--ease), opacity var(--t-fast) ease; }
   .hero-cta:hover:not(:disabled) { opacity: 0.9; }
   .hero-cta:active { transform: scale(0.98); }
   .hero-cta:disabled { opacity: 0.7; cursor: wait; }
   .hero-cta.resume { position: relative; overflow: hidden; }
   .cta-progress { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--ac); }
-  .secondary-cta { display: inline-flex; align-items: center; height: 48px; padding: 0 18px; border: 1px solid var(--line-2); border-radius: var(--r-pill); background: var(--pn-2); color: inherit; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; transition: background-color var(--t-fast) ease; }
+  .secondary-cta { display: inline-flex; align-items: center; height: 56px; padding: 0 18px; border: 1px solid var(--line-2); border-radius: var(--r-lg); background: var(--pn-2); color: inherit; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; transition: background-color var(--t-fast) ease; }
   .secondary-cta:hover { background: var(--pn-3); }
   .detail-sections { display: flex; flex-direction: column; gap: 24px; margin-top: 28px; scroll-margin-top: 88px; }
   .panel { min-width: 0; }
@@ -307,15 +317,16 @@
   .analyze-markers-btn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; font-size: 13px; font-weight: 700; border-radius: var(--r-sm); background: var(--pn-2); color: var(--tx); border: 0; cursor: pointer; transition: background-color var(--t-fast) ease; }
   .analyze-markers-btn:hover:not(:disabled) { background: var(--pn-3); }
   .analyze-markers-btn:disabled { opacity: 0.6; cursor: wait; }
-  .segment-shortcut { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; font: inherit; font-size: 13px; font-weight: 700; border-radius: var(--r-sm); background: var(--pn-2); color: var(--tx); border: 0; cursor: pointer; }
-  .segment-shortcut:hover { background: var(--pn-3); }
   .analyze-feedback { font-size: 13px; color: var(--ac); font-weight: 600; }
   .episodes-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 560px), 1fr)); gap: 4px 24px; }
   .episode { display: grid; grid-template-columns: minmax(160px, 220px) minmax(0, 1fr); align-items: start; gap: 20px; padding: 14px 12px; border-radius: var(--r-lg); transition: background-color var(--t-fast) ease; }
   .episode:hover { background: var(--pn); }
   .episode-artwork { aspect-ratio: var(--artwork-ratio, 16 / 9); position: relative; display: grid; place-items: center; overflow: hidden; border-radius: var(--r-sm); background: var(--pn-2); color: var(--mu); }
   .episode-thumb { display: block; width: 100%; height: 100%; object-fit: cover; }
-  .episode-artwork progress { position: absolute; left: 8px; right: 8px; bottom: 8px; width: calc(100% - 16px); height: 4px; border: 0; border-radius: 4px; accent-color: var(--ac); }
+  .episode-artwork progress { position: absolute; left: 8px; right: 8px; bottom: 8px; width: calc(100% - 16px); height: 4px; appearance: none; overflow: hidden; border: 0; border-radius: 4px; background: rgb(255 255 255 / 0.25); }
+  .episode-artwork progress::-webkit-progress-bar { background: transparent; }
+  .episode-artwork progress::-webkit-progress-value { background: var(--ac); }
+  .episode-artwork progress::-moz-progress-bar { background: var(--ac); }
   .episode-content { min-width: 0; display: flex; flex-direction: column; align-items: start; gap: 8px; overflow-wrap: anywhere; }
   .episode-meta { margin: 0; font-size: 13px; font-weight: 600; color: var(--mu); }
   h3 { font-size: 16px; line-height: 1.35; margin: 0; font-weight: 800; color: var(--tx); }

@@ -1,6 +1,9 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 // TV layout driven by the remote only (no mouse): home → card → work page → playback → media keys → Back,
 // against a synthetic Core (API mocked with page.route). The Tizen and webOS keys (Back 10009 / 461) are sent
@@ -11,27 +14,27 @@ const base = external ?? 'http://127.0.0.1:5189/app';
 const launch = process.env.MEDIA_WEB_TEST_CHANNEL ? { channel: process.env.MEDIA_WEB_TEST_CHANNEL } : {};
 const report = process.env.MEDIA_TV_REPORT_DIR;
 
-/** Three seconds of a quiet tone: a real, finite media file the browser plays without codecs. */
-function toneWav(seconds = 3, rate = 8000) {
-  const samples = seconds * rate;
-  const data = Buffer.alloc(44 + samples * 2);
-  data.write('RIFF', 0); data.writeUInt32LE(36 + samples * 2, 4); data.write('WAVE', 8);
-  data.write('fmt ', 12); data.writeUInt32LE(16, 16); data.writeUInt16LE(1, 20); data.writeUInt16LE(1, 22);
-  data.writeUInt32LE(rate, 24); data.writeUInt32LE(rate * 2, 28); data.writeUInt16LE(2, 32); data.writeUInt16LE(16, 34);
-  data.write('data', 36); data.writeUInt32LE(samples * 2, 40);
-  for (let i = 0; i < samples; i += 1) data.writeInt16LE(Math.round(Math.sin((i / rate) * 2 * Math.PI * 440) * 800), 44 + i * 2);
-  return data;
+/** Twenty seconds of picture and tone in a format every Chromium decodes: the player refuses a film without a picture. */
+async function sampleVideo() {
+  const folder = await mkdtemp(join(tmpdir(), 'aether-tv-'));
+  try {
+    const file = join(folder, 'sample.webm');
+    const result = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=15:duration=20', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=20',
+      '-c:v', 'libaom-av1', '-usage', 'realtime', '-cpu-used', '8', '-b:v', '200k', '-g', '15', '-pix_fmt', 'yuv420p', '-c:a', 'libopus', '-y', file], { encoding: 'utf8' });
+    assert.equal(result.status, 0, `ffmpeg is needed to make the test film: ${result.error?.message ?? result.stderr}`);
+    return await readFile(file);
+  } finally { await rm(folder, { recursive: true, force: true }); }
 }
-const wav = toneWav(20);
+const film = await sampleVideo();
 
 const works = ['Alpha', 'Bravo', 'Charlie'].map((title, index) => ({
   id: `w${index + 1}`, kind: 'film', title, year: 2000 + index, description: `${title}, un film de test.`, libraryId: 'lib', synthetic: false,
   posterUrl: null, available: true,
-  editions: [{ id: `e${index + 1}`, label: 'Standard', versions: [{ id: `v${index + 1}`, label: 'WAV', sources: [{ playbackMediaId: `m${index + 1}` }] }] }]
+  editions: [{ id: `e${index + 1}`, label: 'Standard', versions: [{ id: `v${index + 1}`, label: 'WebM', sources: [{ playbackMediaId: `m${index + 1}` }] }] }]
 }));
 const media = id => ({
   id, workId: `w${id.slice(1)}`, title: works[Number(id.slice(1)) - 1].title, available: true, subtitles: [],
-  sources: [{ id: `${id}-fr`, audioTrackId: `${id}-fr`, language: 'fr', url: `/media-fixture/${id}.wav`, mime: 'audio/wav', durationSeconds: 3 }]
+  sources: [{ id: `${id}-fr`, audioTrackId: `${id}-fr`, language: 'fr', url: `/media-fixture/${id}.webm`, mime: 'video/webm', durationSeconds: 20 }]
 });
 
 async function preview() {
@@ -49,7 +52,7 @@ const server = await preview();
 const browser = await chromium.launch({ headless: true, ...launch });
 try {
   const context = await browser.newContext({ locale: 'fr-FR', viewport: { width: 1280, height: 720 } });
-  const page = await context.newPage();
+  const page = await context.newPage(); page.setDefaultTimeout(10000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const hellos = [];
@@ -60,12 +63,12 @@ try {
     });
   });
   // Byte ranges, as the Core serves media: the browser seeks with them.
-  await page.route('**/media-fixture/*.wav', route => {
+  await page.route('**/media-fixture/*.webm', route => {
     const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers().range ?? '');
-    if (!range) return route.fulfill({ status: 200, contentType: 'audio/wav', headers: { 'accept-ranges': 'bytes' }, body: wav });
+    if (!range) return route.fulfill({ status: 200, contentType: 'video/webm', headers: { 'accept-ranges': 'bytes' }, body: film });
     const start = Number(range[1]);
-    const end = range[2] ? Math.min(Number(range[2]), wav.length - 1) : wav.length - 1;
-    return route.fulfill({ status: 206, contentType: 'audio/wav', headers: { 'accept-ranges': 'bytes', 'content-range': `bytes ${start}-${end}/${wav.length}` }, body: wav.subarray(start, end + 1) });
+    const end = range[2] ? Math.min(Number(range[2]), film.length - 1) : film.length - 1;
+    return route.fulfill({ status: 206, contentType: 'video/webm', headers: { 'accept-ranges': 'bytes', 'content-range': `bytes ${start}-${end}/${film.length}` }, body: film.subarray(start, end + 1) });
   });
   await page.route('**/api/v1/**', async route => {
     const request = route.request();
@@ -100,6 +103,8 @@ try {
   await page.goto(`${base}/?tv=1`);
   assert.equal(await page.locator('html').getAttribute('data-tv'), 'true', '?tv=1 turns the TV layout on');
   await page.locator('a.media-card').first().waitFor();
+  // The featured work loads on its own, after the rails: arrows only aim at it once it is there.
+  await page.locator('.hero-cta, main').getByRole('link', { name: 'Lecture', exact: true }).or(page.getByRole('button', { name: 'Lecture', exact: true })).first().waitFor();
 
   const label = async () => (await focused())?.label;
   const expectFocus = async (key, expected, message) => {
@@ -129,6 +134,9 @@ try {
   await page.keyboard.press('Enter');
   await page.waitForURL(/work=w2/);
   await page.getByRole('button', { name: 'Lancer le film' }).waitFor();
+  // The button is enabled once the media descriptor has arrived; arrows skip disabled controls.
+  await page.waitForFunction(() => document.querySelector('.hero-cta')?.disabled === false);
+  assert.equal(await page.evaluate(() => scrollY), 0, 'the work page opens at its top');
   await expectFocus('ArrowDown', 'Lancer le film');
   if (report) { await page.waitForTimeout(500); await page.screenshot({ path: `${report}/tv-detail.png` }); }
   await page.keyboard.press('Enter');
@@ -137,18 +145,23 @@ try {
   const paused = () => page.evaluate(() => document.querySelector('dialog#player video').paused);
 
   // Media keys: the keyboard's play/pause, then Tizen and webOS codes (415 play, 19 pause, 417 forward).
+  // The play button must show the new state and be enabled: the player ignores keys for the instant a play or a pause takes.
+  const playing = expected => page.waitForFunction(value => {
+    const player = document.querySelector('dialog#player'), button = player.querySelector('.play-btn');
+    return player.querySelector('video').paused !== value && button?.getAttribute('aria-label') === (value ? 'Pause' : 'Lire') && !button.disabled;
+  }, expected);
   await page.keyboard.press('MediaPlayPause');
-  await page.waitForFunction(() => document.querySelector('dialog#player video').paused);
+  await playing(false);
   await tvRemote(415);
-  await page.waitForFunction(() => !document.querySelector('dialog#player video').paused);
+  await playing(true);
   await tvRemote(19);
-  await page.waitForFunction(() => document.querySelector('dialog#player video').paused);
+  await playing(false);
   const before = await page.evaluate(() => document.querySelector('dialog#player video').currentTime);
   await tvRemote(417);
   await page.waitForFunction(start => document.querySelector('dialog#player video').currentTime >= start + 5, before);
   // OK on the picture plays again; up shows the controls with the focus on play, without touching the volume.
   await page.keyboard.press('Enter');
-  await page.waitForFunction(() => !document.querySelector('dialog#player video').paused);
+  await playing(true);
   const volume = await page.evaluate(() => document.querySelector('dialog#player video').volume);
   await page.keyboard.press('ArrowUp');
   await page.waitForFunction(() => document.activeElement?.classList.contains('play-btn'));

@@ -1,6 +1,13 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 
+/** The page shows a choice at once and saves it right after: wait for that save, then compare it. */
+async function savedLast(server, expected) {
+  const wanted = JSON.stringify(expected);
+  for (let i = 0; i < 50 && JSON.stringify(server.puts.at(-1)) !== wanted; i += 1) await new Promise(done => setTimeout(done, 100));
+  assert.deepEqual(server.puts.at(-1), expected);
+}
+
 // French and English browser journeys against a synthetic Core: the API mock reproduces the documented
 // contract (docs/METADATA_LOCALIZATION.md): `?locale=` first, translated titles, search over translated and
 // original titles, preferences merged on PUT with `null` clearing a field. This checks the interface, not the
@@ -115,7 +122,7 @@ try {
     await page.getByRole('heading', { name: 'Languages', exact: true }).first().waitFor();
     assert.equal(await page.evaluate(() => window.__marker), 'same-document', 'the language switch must not reload the document');
     assert.equal(await page.locator('html').getAttribute('lang'), 'en');
-    assert.deepEqual(server.puts.at(-1), { locale: 'en' });
+    await savedLast(server, { locale: 'en' });
     await assertNoRawKeys(page, 'en settings');
     await assertNamedControls(page, 'en settings languages');
 
@@ -129,7 +136,7 @@ try {
     await page.goto(`${base}/settings/#languages`);
     await page.getByLabel('Language of titles, summaries and taglines').selectOption('fr');
     await page.waitForFunction(() => document.querySelector('.status')?.textContent?.includes('Saved'));
-    assert.deepEqual(server.puts.at(-1), { metadataLocale: 'fr' });
+    await savedLast(server, { metadataLocale: 'fr' });
     await page.getByRole('link', { name: 'Movies' }).first().click();
     await page.getByText('Les Évadés').first().waitFor();
     assert.equal(new URLSearchParams(server.catalogUrls.at(-1)).get('locale'), 'fr');
@@ -140,10 +147,10 @@ try {
     await page.getByLabel('Add a fallback language').selectOption('en');
     await page.getByRole('button', { name: 'Add', exact: true }).click();
     await page.getByText('1. English').waitFor();
-    assert.deepEqual(server.puts.at(-1), { metadataFallbackLocales: ['en'] });
+    await savedLast(server, { metadataFallbackLocales: ['en'] });
     await page.getByLabel('Language of titles, summaries and taglines').selectOption('');
     await page.waitForFunction(() => document.querySelector('.status')?.textContent?.includes('Saved'));
-    assert.deepEqual(server.puts.at(-1), { metadataLocale: null });
+    await savedLast(server, { metadataLocale: null });
     assert.equal('metadataLocale' in server.prefs, false);
     assert.deepEqual(errors, []);
   }

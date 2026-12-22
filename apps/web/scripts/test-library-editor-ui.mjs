@@ -10,12 +10,18 @@ const origin = process.env.MEDIA_EDITOR_TEST_ORIGIN ?? 'http://127.0.0.1:5187';
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-  page.setDefaultTimeout(15000);
+  page.setDefaultTimeout(10000);
   const errors = [], browsed = [];
   page.on('pageerror', error => errors.push(error.message));
   let theme = 'dark', saved;
   const library = { id: 'films', name: 'Films UHD', kind: 'films', nodeId: 'local', root: '/media/films', folders: [{ nodeId: 'local', root: '/media/films' }], enabled: true, userIds: [] };
   const empty = '/tmp/aether-core-empty-local-root';
+  // One extension per kind of provider, plus a second metadata source to reorder.
+  const provider = (id, name, permission) => ({ enabled: true, allLibraries: true, libraryIds: [], manifest: { id, name, version: '1.0.0', permissions: [permission] } });
+  const providers = [
+    provider('tmdb', 'Source TMDB', 'metadata.read'), provider('second', 'Source secondaire', 'metadata.read'), provider('pictures', 'Source images', 'images'),
+    provider('segments', 'Source segments', 'playback.markers'), provider('captions', 'Source sous-titres', 'subtitles')
+  ];
   await page.route('**/api/v1/**', async route => {
     const req = route.request(), url = new URL(req.url()), path = url.pathname;
     let body = {};
@@ -41,8 +47,13 @@ try {
       saved = req.postDataJSON(); Object.assign(library, saved); body = library;
     }
     else if (path.endsWith('/admin/libraries')) body = { libraries: [library] };
+    else if (path.endsWith('/libraries')) body = { libraries: [{ id: 'films', name: library.name, kind: 'films' }] };
     else if (path.endsWith('/admin/nodes')) body = { nodes: [] };
-    else if (path.endsWith('/admin/extensions')) body = { extensions: [{ manifest: { id: 'provider.metadata', name: 'Fournisseur synthétique' } }] };
+    else if (path.endsWith('/admin/extensions/repositories')) body = { repositories: [] };
+    else if (path.endsWith('/admin/extensions/catalogue')) body = { entries: [] };
+    else if (path.endsWith('/admin/extensions')) body = { extensions: providers };
+    else if (path.endsWith('/admin/tasks')) body = [];
+    else if (path.endsWith('/admin/artwork/jobs')) body = [];
     else if (path.endsWith('/admin/roots')) body = { roots: [empty] };
     else if (path.endsWith('/admin/users')) body = { users: [] };
     else if (path.endsWith('/admin/groups')) body = { groups: [] };
@@ -57,6 +68,14 @@ try {
   await page.goto(url);
   await page.getByRole('button', { name: 'Gérer Films UHD', exact: true }).click().catch(async error => { console.error(await page.locator('body').innerText(), errors); throw error; });
   const editor = page.locator('dialog.library-editor');
+  /** Opens a section with the tabs, or with the list that replaces them on a phone. */
+  async function section(name) {
+    if (await editor.getByRole('tablist').isVisible()) await editor.getByRole('tab', { name, exact: true }).click();
+    else await editor.getByLabel('Rubrique', { exact: true }).selectOption({ label: name });
+    await editor.getByRole('tabpanel', { name, exact: true }).waitFor();
+  }
+  const mode = (feature, value) => editor.getByRole('group', { name: feature }).getByRole('radio', { name: value, exact: true }).check();
+  await section('Sources et dossiers');
   await editor.getByLabel('Dossier', { exact: true }).fill(empty);
   await editor.getByRole('button', { name: 'Parcourir…', exact: true }).click();
   const picker = page.locator('dialog.path-picker-dialog');
@@ -85,97 +104,69 @@ try {
   assert.equal(await editor.getByLabel('Dossier', { exact: true }).inputValue(), '/Films_UHD/Animation');
   await editor.getByRole('button', { name: 'Ajouter ce dossier', exact: true }).click();
   assert.equal(await editor.getByText('/Films_UHD/Animation', { exact: true }).count(), 1);
-  await editor.getByLabel('Langue préférée', { exact: true }).fill('fr-CA');
-  await editor.getByLabel('Utiliser les fichiers NFO locaux', { exact: true }).uncheck();
-  await editor.getByLabel('Actualiser les métadonnées locales', { exact: true }).selectOption('30');
-  await editor.getByText('Images locales', { exact: true }).click();
-  await editor.getByLabel('Logo transparent', { exact: true }).uncheck();
-  await editor.getByLabel('Préférer les titres intégrés aux médias', { exact: true }).check();
-  await editor.getByLabel('Sous-titres intégrés proposés par le lecteur', { exact: true }).selectOption('block_all');
-  const providerGroups = [
-    ['Métadonnées', 'metadata-providers', 'metadataProviders'],
-    ['Images', 'image-providers', 'imageProviders'],
-    ['Articles similaires', 'similar-providers', 'similarItemsProviders'],
-    ['Segments média', 'segment-providers', 'segmentProviders'],
-    ['Sous-titres', 'subtitle-providers', 'subtitleProviders']
-  ];
-  for (const [label, id] of providerGroups) {
-    await editor.getByRole('button', { name: `Ajouter un fournisseur — ${label}`, exact: true }).click();
-    await editor.locator(`#${id}-0`).fill(`provider.${id}`);
-  }
-  await editor.getByRole('button', { name: 'Ajouter un fournisseur — Métadonnées', exact: true }).click();
-  await editor.locator('#metadata-providers-1').fill('provider.metadata-secondary');
-  await editor.getByRole('checkbox', { name: 'Activer Métadonnées 2', exact: true }).uncheck();
-  await editor.getByRole('button', { name: 'Monter Métadonnées 2', exact: true }).click();
-  assert.equal(await editor.locator('#metadata-providers-0').inputValue(), 'provider.metadata-secondary');
-  await editor.getByLabel('Actualiser les métadonnées depuis Internet', { exact: true }).selectOption('90');
-  const preparedChecks = [
-    ['Activer la surveillance en temps réel', 'realtimeMonitoring'],
-    ['Ajouter automatiquement aux collections', 'automaticCollections'],
-    ['Activer la détection d’intro', 'introDetectionEnabled'],
-    ['Activer l’extraction d’images trickplay', 'trickplayEnabled'],
-    ['Extraire les images trickplay pendant le scan', 'trickplayDuringScan'],
-    ['Activer l’extraction des images de chapitres', 'chapterImagesEnabled'],
-    ['Extraire les images des chapitres pendant le scan', 'chapterImagesDuringScan'],
-    ['Activer le téléchargement automatique des sous-titres', 'subtitleDownloadEnabled'],
-    ['Rechercher uniquement les langues correspondant à l’audio', 'subtitleMatchAudio'],
-    ['Enregistrer les métadonnées au format NFO dans les médias', 'saveNfoToMedia'],
-    ['Enregistrer les illustrations dans les dossiers médias', 'saveImagesToMedia'],
-    ['Enregistrer les images trickplay à côté des médias', 'trickplaySaveToMedia'],
-    ['Enregistrer les images de chapitres à côté des médias', 'chapterImagesSaveToMedia'],
-    ['Enregistrer les sous-titres dans les dossiers médias', 'saveSubtitlesToMedia']
-  ];
-  for (const [label] of preparedChecks) await editor.getByLabel(label, { exact: true }).check();
-  await editor.getByLabel('Intervalle entre les aperçus (secondes)', { exact: true }).fill('5');
-  await editor.getByLabel('Largeur des aperçus (pixels)', { exact: true }).fill('640');
-  const subtitleLanguages = editor.getByLabel('Langues des sous-titres (par ordre de préférence)', { exact: true });
-  await subtitleLanguages.fill('');
-  await subtitleLanguages.pressSequentially('fr-CA, en');
-  assert.equal(await subtitleLanguages.inputValue(), 'fr-CA, en', 'typing a separator must preserve the unfinished second language');
-  await subtitleLanguages.press('Tab');
-  await editor.getByLabel('Exiger une correspondance exacte du fichier (hash)', { exact: true }).uncheck();
+  await section('Général');
+  await editor.getByLabel('Dossiers ou motifs à exclure', { exact: true }).fill('Bonus');
+  await editor.getByText('Suivre les changements des dossiers', { exact: true }).click();
+  await editor.getByLabel('Préférer les titres intégrés aux fichiers', { exact: true }).check();
+  await section('Métadonnées');
+  await editor.getByLabel('Langue des métadonnées', { exact: true }).selectOption('fr-CA');
+  await editor.getByRole('checkbox', { name: /^Lire les fichiers NFO locaux/ }).uncheck();
+  await editor.getByLabel('Relire les métadonnées locales', { exact: true }).selectOption('30');
+  await editor.getByLabel('Actualiser les métadonnées en ligne', { exact: true }).selectOption('90');
+  await editor.getByRole('checkbox', { name: 'Regrouper automatiquement les films d’une collection' }).uncheck();
+  await section('Images');
+  await editor.getByRole('checkbox', { name: 'Logos', exact: true }).uncheck();
+  const imageLanguages = editor.getByLabel('Langues recherchées, dans l’ordre', { exact: true });
+  await imageLanguages.fill('fr-CA, en');
+  await section('Lecture');
+  await mode('Aperçus dans la barre de lecture', 'Activé');
+  await editor.getByLabel('Intervalle (s)', { exact: true }).fill('5');
+  await editor.getByLabel('Largeur (px)', { exact: true }).fill('640');
+  await mode('Afficher les images des chapitres', 'Désactivé');
+  await mode('Détecter les intros avec les extensions activées', 'Activé');
+  await section('Sous-titres');
+  await editor.getByLabel('Sous-titres intégrés', { exact: true }).selectOption('block_all');
+  await editor.getByRole('checkbox', { name: /^Autoriser la recherche manuelle de sous-titres/ }).check();
+  await editor.getByRole('checkbox', { name: /^Exiger une correspondance exacte du fichier/ }).uncheck();
+  await section('Fournisseurs');
+  const metadata = editor.getByRole('region', { name: 'Métadonnées', exact: true });
+  await metadata.getByRole('checkbox', { name: 'Source TMDB' }).waitFor();
+  await metadata.getByRole('button', { name: 'Monter Source secondaire', exact: true }).click();
+  assert.match(await metadata.getByRole('listitem').first().innerText(), /Source secondaire/);
+  await editor.getByRole('region', { name: 'Images', exact: true }).getByRole('checkbox', { name: 'Source images' }).uncheck();
   for (const color of ['dark', 'light']) {
     theme = color;
     await page.evaluate(color => { document.documentElement.dataset.theme = color; }, color);
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
-      await editor.evaluate(el => { el.scrollTop = 0; });
-      assert.equal(await editor.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, `${color} ${width}: dialog overflow`);
-      await page.screenshot({ path: `${evidence}/editor-${color}-${width}.png` });
-      await editor.getByRole('heading', { name: 'Métadonnées et langue', exact: true }).scrollIntoViewIfNeeded();
-      await page.screenshot({ path: `${evidence}/options-${color}-${width}.png` });
-      await editor.getByRole('heading', { name: 'Trickplay', exact: true }).scrollIntoViewIfNeeded();
-      assert.equal(await editor.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, `${color} ${width}: advanced controls overflow`);
-      await page.screenshot({ path: `${evidence}/trickplay-${color}-${width}.png` });
-      await editor.getByRole('heading', { name: 'Téléchargement des sous-titres', exact: true }).scrollIntoViewIfNeeded();
-      await page.screenshot({ path: `${evidence}/subtitles-${color}-${width}.png` });
+      for (const [name, file] of [['Général', 'editor'], ['Sources et dossiers', 'sources'], ['Métadonnées', 'options'], ['Images', 'images'], ['Lecture', 'trickplay'], ['Sous-titres', 'subtitles'], ['Fournisseurs', 'providers'], ['Accès', 'access']]) {
+        await section(name);
+        assert.equal(await editor.evaluate(el => [el, el.querySelector('.editor-content')].every(box => box.scrollWidth <= box.clientWidth + 1)), true, `${color} ${width} ${name}: overflow`);
+        await page.screenshot({ path: `${evidence}/${file}-${color}-${width}.png` });
+      }
     }
   }
   await editor.getByRole('button', { name: 'Enregistrer', exact: true }).click();
   await editor.waitFor({ state: 'hidden' });
-  assert.equal(saved.options.preferredMetadataLanguage, 'fr-CA');
-  assert.equal(saved.options.readLocalNfo, false);
-  assert.equal(saved.options.fetchLogo, false);
-  assert.equal(saved.options.automaticRefreshIntervalDays, 30);
-  assert.equal(saved.options.preferEmbeddedTitles, true);
-  assert.equal(saved.options.embeddedSubtitlePolicy, 'block_all');
-  assert.equal(saved.options.onlineRefreshIntervalDays, 90);
-  assert.equal(saved.options.trickplayIntervalSeconds, 5);
-  assert.equal(saved.options.trickplayWidth, 640);
-  assert.deepEqual(saved.options.subtitleLanguages, ['fr-CA', 'en']);
-  assert.equal(saved.options.subtitleRequireHash, false);
-  assert.equal(saved.options.subtitleOnlyMissing, true);
-  for (const [, key] of preparedChecks) assert.equal(saved.options[key], true, key);
-  assert.deepEqual(saved.options.metadataProviders, [{ id: 'provider.metadata-secondary', enabled: false }, { id: 'provider.metadata-providers', enabled: true }]);
-  for (const [, id, key] of providerGroups.slice(1)) assert.deepEqual(saved.options[key], [{ id: `provider.${id}`, enabled: true }]);
+  const expected = {
+    preferredMetadataLanguage: 'fr-CA', readLocalNfo: false, fetchLogo: false, fetchPoster: true, automaticRefreshIntervalDays: 30, onlineRefreshIntervalDays: 90,
+    automaticCollections: false, preferEmbeddedTitles: true, realtimeMonitoring: false, embeddedSubtitlePolicy: 'block_all', subtitleDownloadEnabled: true, subtitleRequireHash: false,
+    trickplayMode: 'enabled', trickplayIntervalSeconds: 5, trickplayWidth: 640, chapterImagesMode: 'disabled', introDetectionMode: 'enabled', artworkLanguages: ['fr-CA', 'en'],
+    metadataProviders: [{ id: 'second', enabled: false }, { id: 'tmdb', enabled: true }], imageProviders: [{ id: 'pictures', enabled: false }], segmentProviders: [], subtitleProviders: []
+  };
+  for (const [key, value] of Object.entries(expected)) assert.deepEqual(saved.options[key], value, key);
+  assert.equal(saved.excludedPatterns, 'Bonus');
   assert.deepEqual(saved.folders, [{ nodeId: 'local', root: '/media/films' }, { nodeId: 'local', root: '/Films_UHD/Animation' }]);
   assert.ok(browsed.includes('/tmp'));
   await page.reload();
   await page.getByRole('button', { name: 'Gérer Films UHD', exact: true }).click();
-  assert.equal(await editor.getByLabel('Intervalle entre les aperçus (secondes)', { exact: true }).inputValue(), '5');
-  assert.equal(await editor.locator('#metadata-providers-0').inputValue(), 'provider.metadata-secondary');
-  assert.equal(await editor.getByLabel('Activer l’extraction d’images trickplay', { exact: true }).isChecked(), true);
-  assert.equal(await editor.getByLabel('Langues des sous-titres (par ordre de préférence)', { exact: true }).inputValue(), 'fr-CA, en');
+  await section('Lecture');
+  assert.equal(await editor.getByLabel('Intervalle (s)', { exact: true }).inputValue(), '5');
+  assert.equal(await editor.getByRole('group', { name: 'Afficher les images des chapitres' }).getByRole('radio', { name: 'Désactivé', exact: true }).isChecked(), true);
+  await section('Fournisseurs');
+  await metadata.getByRole('listitem').first().getByText('Source secondaire').waitFor();
+  await section('Images');
+  assert.equal(await imageLanguages.inputValue(), 'fr-CA, en');
   await editor.getByRole('button', { name: 'Annuler', exact: true }).click();
   assert.deepEqual(errors, []);
   console.log('PASS (synthetic API): directory navigation, advanced settings payload, provider priority, reload/reopen, dark/light desktop/mobile.');

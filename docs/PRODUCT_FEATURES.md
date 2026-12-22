@@ -19,10 +19,10 @@ Les bibliothèques et fichiers existants restent en lecture seule. Aucun nouveau
 | Identification et métadonnées | Fiche → Listes et gestion du média → titre, année, description, genres, identifiants externes, âge minimum ; retour aux données du scan | Surcharge applicative persistante ; aucun NFO ni média original modifié |
 | Affiches | Téléversement PNG/JPEG/WebP normalisé dans la DB, suppression de la surcharge | 2 Mio en entrée, décodeur borné, dimensions maximales 1000×1500 en conservant le rapport |
 | Copies multi-Node | Association explicite de deux identifiants de film, identité globale, versions réunies, meilleure copie disponible | Aucun rapprochement automatique par titre ; le premier film choisi définit l’identité et l’état personnel communs, les anciens états par copie ne sont pas supprimés |
-| Listes/watchlists | Mes listes : création, ajout depuis une fiche, retrait, suppression ; propriété et droits vivants | Listes privées ; les œuvres devenues interdites disparaissent du contenu présenté |
+| Listes/watchlists | Playlists : création, ajout depuis une fiche, retrait, suppression ; propriété et droits vivants | Listes privées ; les œuvres devenues interdites disparaissent du contenu présenté |
 | Cache après crash | Récupération au démarrage et à la prochaine préparation ; répertoires versionnés avec leases/verrous OS | Seules les entrées identifiées de la nouvelle version sont récupérées ; anciens dossiers temporaires sans marqueur exclus |
 | Préparation distante | Copie AV1/Opus et conversion des sous-titres sur le Node propriétaire, stream via transport signé entrant ou canal sortant | FFmpeg facultatif requis pour la préparation ; aucun réencodage vidéo ajouté ; ASS/SSA en texte, pas de rendu stylisé promis |
-| Téléchargement | Icône et téléchargement natif du fichier original ; choix uniquement si plusieurs versions | Nom proposé selon titre/format ; progression et espace disque gérés par le navigateur. Aucun mot de passe ou stockage IndexedDB ajouté |
+| Téléchargement | Bouton affiché dans l’application Android seulement, qui garde le fichier pour une lecture hors ligne | Aucun téléchargement proposé dans le navigateur ; aucun stockage IndexedDB ajouté |
 | Anciennes copies hors ligne | Page disponible sans réseau, lecture/seek/Range, récupération des copies à phrase et suppression durable | Compatibilité du navigateur ; copies IndexedDB existantes conservées, aucun remux hors ligne |
 
 ## Frontières de sécurité
@@ -46,9 +46,8 @@ Les bibliothèques et fichiers existants restent en lecture seule. Aucun nouveau
 - Cache de préparation : un répertoire privé contient un verrou d’allocation et
   des entrées louées. Un processus actif garde sa lease. Un arrêt brutal libère le
   verrou OS ; la récupération supprime l’entrée orpheline, sans parcourir les médias.
-- Téléchargement : lien de fichier protégé de même origine avec attribut
-  `download`, sans charger tout le média dans un Blob en mémoire. Le navigateur
-  enregistre le fichier original ; l’API applique toujours les droits serveur.
+- Téléchargement : réservé à l’application Android ; le site n’affiche aucun lien
+  de fichier. L’API applique toujours les droits serveur.
 - Anciennes copies hors ligne : seuls le HTML public de la page Téléchargements et
   les assets du build sont placés dans CacheStorage. Les médias déjà enregistrés
   dans IndexedDB et leurs clés restent lisibles ; ceux à phrase conservent leur

@@ -5,21 +5,22 @@ import { spawnSync } from 'node:child_process';
 import { resolve, extname } from 'node:path';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import ts from 'typescript';
+import { build } from 'vite';
 
 const root = resolve('build');
 // Test fixture API only: creates a previously stored device-key copy, not a UI download.
-const fixtureVaultModule=ts.transpileModule(await readFile(resolve('src/lib/offline-vault.ts'),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
-const fixtureDownloadModule=ts.transpileModule(await readFile(resolve('src/lib/download-url.ts'),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
+// Bundled with its imports (translations included), as the service worker and the pages receive it.
+const bundled=await build({configFile:false,logLevel:'error',build:{write:false,lib:{entry:resolve('src/lib/offline-vault.ts'),formats:['es'],fileName:'offline-vault'}}});
+const fixtureVaultModule=[bundled].flat()[0].output[0].code;
 const evidence=resolve(process.env.MEDIA_REPORT_DIR||'../../docs/evidence/2026-10-20/offline-simple');await mkdir(evidence,{recursive:true});
 const temporary=await mkdtemp(resolve(tmpdir(),'media-pwa-test-'));
 const fixture=resolve(temporary,'sample.opus');
-assert.equal(spawnSync('ffmpeg',['-v','error','-f','lavfi','-i','sine=frequency=440:duration=3','-c:a','libopus','-y',fixture]).status,0);
+const encoded=spawnSync('ffmpeg',['-v','error','-f','lavfi','-i','sine=frequency=440:duration=3','-c:a','libopus','-y',fixture],{encoding:'utf8'});
+assert.equal(encoded.status,0,`ffmpeg is needed to make the test track: ${encoded.error?.message??encoded.stderr}`);
 const audio=await readFile(fixture);
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;
   if(path==='/__test__/offline-vault.js'){res.writeHead(200,{'Content-Type':'application/javascript','Cache-Control':'no-store'});res.end(fixtureVaultModule);return;}
-  if(path==='/__test__/download-url'){res.writeHead(200,{'Content-Type':'application/javascript','Cache-Control':'no-store'});res.end(fixtureDownloadModule);return;}
   if(path==='/api/v1/me/media-policy'){res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({allowMediaDownload:true}));return;}
   if (path === '/api/v1/auth/me') {
     res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({user:{id:'test-user',login:'test',role:'user'},csrfToken:'fixture'})); return;
@@ -40,10 +41,11 @@ const server = createServer(async (req, res) => {
 });
 await new Promise(done => server.listen(0, '127.0.0.1', done));
 const origin = `http://127.0.0.1:${server.address().port}`;
-const browser = await chromium.launch({ headless: true, args:['--mute-audio'] });
+const launch = process.env.MEDIA_WEB_TEST_CHANNEL ? { channel: process.env.MEDIA_WEB_TEST_CHANNEL } : {};
+const browser = await chromium.launch({ headless: true, args:['--mute-audio'], ...launch });
 try {
-  const context = await browser.newContext();
-  const page = await context.newPage();
+  const context = await browser.newContext({ locale: 'fr-FR' });
+  const page = await context.newPage(); page.setDefaultTimeout(10000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin + '/app/music/?view=tracks');
@@ -75,15 +77,13 @@ try {
   });
   await page.getByRole('button',{name:'Lire Piste hors ligne',exact:true}).click();
   assert.equal(await page.getByLabel('Phrase de déverrouillage (à conserver)').count(),0);
-  const downloaded=page.waitForEvent('download');
-  await page.getByRole('link',{name:'Télécharger',exact:true}).click();
-  const file=await downloaded;assert.equal(await file.failure(),null);
-  assert.equal(file.suggestedFilename(),'Artiste test — Piste hors ligne.ogg');
-  const downloadedPath=await file.path();assert.ok(downloadedPath);assert.deepEqual(await readFile(downloadedPath),audio);
+  await page.waitForFunction(()=>[...document.querySelectorAll('audio,video')].some(media=>media.currentTime>0.2));
+  // Downloads belong to the native applications: the browser only keeps the copies it already has.
+  assert.equal(await page.getByRole('link',{name:'Télécharger',exact:true}).count(),0);
   assert.equal(await page.evaluate(async()=>{
     const database=await new Promise((resolve,reject)=>{const request=indexedDB.open('media-offline-v1',1);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
     const count=await new Promise((resolve,reject)=>{const request=database.transaction('items').objectStore('items').count();request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});database.close();return count;
-  }),1,'Native file download must not create a second IndexedDB copy');
+  }),1,'Playing a track must not create a second IndexedDB copy');
   await page.evaluate(async()=>{
     const vault=await import('/__test__/offline-vault.js');
     await vault.saveOffline('/api/v1/music/tracks/sample/content','Copie locale existante','audio/ogg',null,new AbortController().signal,()=>{});
@@ -99,7 +99,7 @@ try {
   await page.getByRole('heading', { name: 'Connexion indisponible' }).waitFor();
   await page.getByRole('link',{name:'Mes téléchargements hors ligne'}).click();
   await page.getByRole('heading',{name:'Téléchargements',exact:true}).waitFor();
-  const currentDownload=page.locator('article').filter({hasText:'Copie locale existante'});
+  const currentDownload=page.locator('.items li').filter({hasText:'Copie locale existante'});
   await currentDownload.getByRole('button',{name:'Lire',exact:true}).waitFor();
   assert.equal(await page.getByLabel('Ancienne phrase de déverrouillage').isVisible(),false);
   await page.reload();
@@ -120,7 +120,7 @@ try {
   await page.getByText('Aucun ancien téléchargement ne correspond à cette phrase.',{exact:true}).waitFor();
   await page.getByLabel('Ancienne phrase de déverrouillage',{exact:true}).fill('phrase integration offline test');
   await page.getByRole('button',{name:'Ouvrir les anciennes copies',exact:true}).click();
-  await page.locator('article').filter({hasText:'Ancienne copie'}).getByRole('button',{name:'Lire',exact:true}).click();
+  await page.locator('.items li').filter({hasText:'Ancienne copie'}).getByRole('button',{name:'Lire',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('video')?.currentTime>0.2);
   await currentDownload.getByRole('button',{name:'Supprimer',exact:true}).click();
   await currentDownload.waitFor({state:'hidden'});
@@ -131,5 +131,5 @@ try {
   await context.setOffline(false);
   await page.getByRole('link', { name: 'Retour à la médiathèque' }).click();
   assert.deepEqual(errors, []);
-  console.log('PWA: manifest/icons, public-only shell cache, native file download exact bytes/name without IndexedDB copy, existing device-key offline reload, v1 preservation/legacy recovery, decoded Opus playback, pause/seek, exact Range, deletion and reconnect passed.');
+  console.log('PWA: manifest/icons, public-only shell cache, no browser download offered and playback without IndexedDB copy, existing device-key offline reload, v1 preservation/legacy recovery, decoded Opus playback, pause/seek, exact Range, deletion and reconnect passed.');
 } finally { await browser.close(); await new Promise(done => server.close(done)); await rm(temporary,{recursive:true,force:true}); }

@@ -457,7 +457,10 @@ jobs:
 
       - name: Exécuter les tests UI Playwright (E2E)
         working-directory: apps/web
-        run: npm run test:e2e -- setup
+        env:
+          # Only Chrome is installed on the runner, not Playwright's own Chromium.
+          MEDIA_WEB_TEST_CHANNEL: chrome
+        run: npm run test:e2e
 
       - name: Cache des fixtures synthétiques
         id: cache-fixtures

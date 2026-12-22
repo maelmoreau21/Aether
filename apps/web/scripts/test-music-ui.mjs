@@ -378,7 +378,8 @@ try {
     // A tap anywhere on the title opens the player, not only on the cover.
     await page.locator('.music-player .copy strong').tap({ force: true });
     const player = page.getByRole('dialog', { name: 'Musique en cours', exact: true });
-    const inside = async () => { for (const control of [button('Piste suivante', player), button('Paroles', player)]) { const box = await control.boundingBox(); assert(box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width + 1 && box.y + box.height <= viewport.height + 1, `${name}: controls on screen ${JSON.stringify(box)}`); } };
+    // The player slides in: its controls are measured once it has settled.
+    const inside = async () => { await player.evaluate(element => Promise.all(element.getAnimations({ subtree: true }).filter(item => item.effect?.getComputedTiming().endTime !== Infinity).map(item => item.finished.catch(() => {})))); for (const control of [button('Piste suivante', player), button('Paroles', player)]) { const box = await control.boundingBox(); assert(box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width + 1 && box.y + box.height <= viewport.height + 1, `${name}: controls on screen ${JSON.stringify(box)}`); } };
     await shot(`${name}-player`); await inside();
     await button('Paroles', player).tap();
     await page.waitForFunction(() => document.querySelector('.lyrics .active'));

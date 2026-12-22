@@ -55,7 +55,7 @@ try {
   await page.getByRole('heading', { name: 'Épisode 25', exact: true }).waitFor();
   assert.equal(await page.locator('.episodes-list .episode').count(), 24);
   assert.match(await page.locator('.episodes-list .episode').first().innerText(), /Épisode 25/);
-  await page.getByLabel('Saison', { exact: true }).selectOption('2');
+  await page.getByRole('tablist', { name: 'Saisons' }).getByRole('tab', { name: /^Saison 2/ }).click();
   await page.getByRole('heading', { name: 'Épisode 10001', exact: true }).waitFor();
   assert.equal(await page.locator('.episodes-list .episode').count(), 1);
   assert.match(await page.locator('.episodes-list .episode').first().innerText(), /Épisode 10001/);

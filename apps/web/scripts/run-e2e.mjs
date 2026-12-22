@@ -69,9 +69,10 @@ function runSuite(scriptPath) {
 
 const server = await startPreviewServer();
 try {
-  for (const suite of selected) {
-    await runSuite(suite);
-  }
+  // Every suite runs even after a failure: one run shows all that is broken.
+  const failures = [];
+  for (const suite of selected) await runSuite(suite).catch(error => failures.push(error.message));
+  if (failures.length) throw new Error(`${failures.length} of ${selected.length} suite(s) failed:\n${failures.join('\n')}`);
   console.log(`\nPASS: ${selected.length} Playwright E2E suite(s) succeeded.`);
 } finally {
   server.kill('SIGTERM');

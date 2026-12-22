@@ -7,7 +7,7 @@ publish = false
 default-run = "aether-core"
 
 [dependencies]
-quick-xml = "=0.42.0"
+quick-xml = "=0.43.0"
 qrcode = { version = "=0.15.0", default-features = false }
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 media-contracts = { path = "../shared" }
@@ -51,7 +51,7 @@ boa_engine = "0.22.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Memory limit of the MCP script sandbox.
-rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
+rustix = { version = "1.1.7", default-features = false, features = ["std", "process"] }
 
 [dev-dependencies]
 tempfile = "3"

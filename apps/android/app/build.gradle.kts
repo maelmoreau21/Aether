@@ -72,14 +72,14 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
-    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // Hardware-decoded HLS playback (the Core serves packet-copied fMP4 HLS).
-    implementation("androidx.media3:media3-exoplayer:1.11.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
-    implementation("androidx.media3:media3-ui:1.11.1")
+    implementation("androidx.media3:media3-exoplayer:1.11.2")
+    implementation("androidx.media3:media3-exoplayer-hls:1.11.2")
+    implementation("androidx.media3:media3-ui:1.11.2")
     // UniFFI's Kotlin bindings call the Rust library through JNA.
     implementation("net.java.dev.jna:jna:5.19.1@aar")
     // Posters: memory and disk cache, downsampling; versioned URLs are cached for good.
@@ -91,7 +91,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     // Chromecast (needs Google Play services; hidden where they are missing, e.g. Fire TV).
     implementation("com.google.android.gms:play-services-cast-framework:23.0.0")
-    implementation("androidx.mediarouter:mediarouter:1.9.0")
+    implementation("androidx.mediarouter:mediarouter:1.9.1")
     // The Cast route picker is an AppCompat dialog: it needs an AppCompat theme.
     implementation("androidx.appcompat:appcompat:1.8.0")
     // Single sign-on in the phone's own browser (a tab over the application).

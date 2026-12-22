@@ -66,7 +66,7 @@ metadataWarnings. Aucun nouvel endpoint nécessaire.
 
 ## Sécurité
 
-Parseur événementiel quick-xml0.42.0, sans résolveur externe : DTD rejetée,
+Parseur événementiel quick-xml 0.43.0, sans résolveur externe : DTD rejetée,
 entités inconnues/externes rejetées, aucune requête réseau ni ouverture de chemin
 déduit du XML. Seules les entités XML standard et références numériques valides
 sont décodées. Limites : fichier1Mio, profondeur16, champs16Kio,64 genres ; lecture

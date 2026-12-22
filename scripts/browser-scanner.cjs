@@ -56,13 +56,13 @@ fs.mkdirSync(out, {recursive: true});
       await page.getByRole('dialog').getByRole('button',{name:'Actualisation rapide (recommandée)',exact:true}).click();
       await page.getByRole('dialog').waitFor({state:'hidden'});
       await libraryRow.getByText(/Terminé/).waitFor({timeout:60000});
-      assert.match(await libraryRow.locator('.scan-counters').textContent(), /2 (?:fichier\(s\) )?découvert/);
+      assert.match(await libraryRow.locator('.scan-counters').textContent(), /2 fichiers découverts/);
       report.results.scan = true;
       await page.screenshot({path:`${out}/scan.png`});
       await page.getByLabel('Paramètres de Films scanner navigateur',{exact:true}).click();
       await page.getByRole('dialog').getByRole('button',{name:'Actualisation rapide (recommandée)',exact:true}).click();
       await page.getByRole('dialog').waitFor({state:'hidden'});
-      await libraryRow.locator('.scan-counters').filter({hasText:/0 analysé\(s\).*2 réutilisé\(s\)/}).waitFor({timeout:60000});
+      await libraryRow.locator('.scan-counters').filter({hasText:/0 analysé .*2 réutilisés/}).waitFor({timeout:60000});
       await libraryRow.getByText(/Terminé/).waitFor({timeout:60000});
       report.results.incremental = true;
     }

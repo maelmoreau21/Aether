@@ -100,7 +100,8 @@ fs.mkdirSync(out, {recursive: true});
     await page.goto(origin + '/app/series/');
     const card = page.getByRole('link',{name:'Voir Browser Series',exact:true}); // the card's poster link; its title may be artwork only
     await card.waitFor();
-    await page.locator('.page-indicator').filter({hasText:/^Page 1(?: sur 1)?$/}).waitFor();
+    // One page only: no pagination is shown.
+    assert.equal(await page.locator('.page-indicator').count(), 0);
     assert.equal(await page.getByRole('link',{name:'Page suivante →',exact:true}).count(),0);
     assert.equal(await page.locator('.media-card:not(.metadata-link)').count(), 1); // one per card
 

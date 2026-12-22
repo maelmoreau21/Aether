@@ -43,6 +43,23 @@ describe('spatial navigation', () => {
     expect(nearestBox(rail1[3], all, 'right')).toBe(-1);
   });
 
+  it('stops left and right at the end of a row', () => {
+    // « Tout voir » at the right end of the next rail's title, just past the last card.
+    const seeAll = box(505, 180, 60, 20);
+    expect(nearestBox(rail1[3], [...all, seeAll], 'right')).toBe(-1);
+    expect(nearestBox(rail1[3], [seeAll], 'down')).toBe(0);
+    // A closer link of another row does not hide the far neighbour of the row.
+    const far = box(900, 100);
+    expect(nearestBox(rail1[3], [...rail1, seeAll, far], 'right')).toBe(5);
+  });
+
+  it('leaves a side menu for the content, even when nothing faces the entry', () => {
+    const menu = [0, 1, 2, 3].map(i => box(0, i * 60, 200, 50));
+    const content = [box(300, 0), box(300, 80)];
+    expect(nearestBox(menu[3], [...menu, ...content], 'right')).toBe(5);
+    expect(nearestBox(content[1], [...menu, ...content], 'left')).toBe(1);
+  });
+
   it('goes to the aligned card of the next rail, not the nearest diagonal', () => {
     expect(nearestBox(rail1[2], all, 'down')).toBe(all.indexOf(rail2[2]));
     expect(nearestBox(rail2[3], all, 'up')).toBe(all.indexOf(rail1[3]));

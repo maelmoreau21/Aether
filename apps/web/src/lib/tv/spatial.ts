@@ -12,15 +12,23 @@ const CENTRE_WEIGHT = 0.1;
  * box's far edge (a few pixels of overlap allowed); the score is the gap along the axis plus the weighted
  * sideways drift, which is zero when both boxes share a row (or a column). So Right goes to the next card of
  * the same rail, Down goes to the most aligned card of the next rail, and the grid order follows the layout.
+ * Left and Right stop at the end of a row; only a box alone on its row (a side menu) may reach another row.
  */
 export function nearestBox(from: Box, candidates: readonly Box[], direction: Direction): number {
+  const behind = direction === 'left' ? 'right' : direction === 'right' ? 'left' : null;
+  const inRow = behind !== null && candidates.some(box => sameRow(from, box) && boxScore(from, box, behind) < Infinity);
   let best = -1;
   let bestScore = Infinity;
   candidates.forEach((box, index) => {
+    if (inRow && !sameRow(from, box)) return;
     const score = boxScore(from, box, direction);
     if (score < bestScore) { bestScore = score; best = index; }
   });
   return best;
+}
+
+function sameRow(a: Box, b: Box): boolean {
+  return b.bottom >= a.top && b.top <= a.bottom;
 }
 
 function boxScore(from: Box, box: Box, direction: Direction): number {

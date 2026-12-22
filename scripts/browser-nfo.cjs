@@ -51,11 +51,11 @@ fs.mkdirSync(out, {recursive:true});
       };
       await runScan();
       await article.getByText(/Terminé/).waitFor({timeout:60000});
-      assert.match(await article.textContent(),/2 fichier\(s\) découvert\(s\)/);
+      assert.match(await article.textContent(),/2 fichiers découverts/);
       if (phase === 'initial') {
         await runScan();
       }
-      await article.getByText(/Scan : Terminé.*0 analysé\(s\).*2 réutilisé\(s\)/).waitFor({timeout:60000});
+      await article.getByText(/Scan : Terminé.*0 analysé .*2 réutilisés/).waitFor({timeout:60000});
       report.results.incrementalWithoutVideoProbe=true;
     }
     for (const route of ['/app/','/app/search/?q='+encodeURIComponent(expectedTitle),'/app/films/']) {

@@ -9,6 +9,7 @@
   import {onSessionGenerationChange} from '../auth/session';
   import {PlaybackCollector} from '../statistics/collector';
   import {imagePreviewUrl} from '../catalog/image-url';
+  import {ownMusicSession,setHandlers,whenMusicOwns} from '../player/media-session';
   import Icon from '../ui/Icon.svelte';
   import FavoriteButton from './FavoriteButton.svelte';
   import MusicArtwork from './MusicArtwork.svelte';
@@ -77,6 +78,7 @@
   $effect(()=>{if(!visible){queueOpen=false;fullScreen=false;}document.body.classList.toggle('music-playing',visible);return()=>document.body.classList.remove('music-playing');});
   $effect(()=>{if(suspended)musicQueue.update(q=>q.playing?{...q,playing:false}:q);});
   $effect(()=>{const node=playerElement;if(!node)return;const observer=new ResizeObserver(()=>document.documentElement.style.setProperty('--music-player-height',`${node.getBoundingClientRect().height}px`));observer.observe(node);return()=>{observer.disconnect();document.documentElement.style.removeProperty('--music-player-height');};});
+  function describeTrack(){const {tracks,index}=get(musicQueue);const track=tracks[index];if(!track||!('mediaSession' in navigator))return;const artwork=track.coverUrl?[{src:imagePreviewUrl(track.coverUrl,640)}]:[];navigator.mediaSession.metadata=new MediaMetadata({title:track.title,artist:track.artist,album:track.album,artwork});}
   function toggle(){musicQueue.update(q=>({...q,playing:!q.playing}));}
   function previous(){if(audio.currentTime>3||$musicQueue.index===0){musicSeek(0);return;}collector?.stop(false,'previous');collector=undefined;musicQueue.update(q=>({...q,index:Math.max(0,q.index-1),playing:true}));}
   onMount(()=>{
@@ -100,7 +102,7 @@
         audio.src=`/api/v1/music/tracks/${encodeURIComponent(track.id)}/content`;audio.volume=volume;audio.load();
         const upcoming=q.tracks[q.index+1]??(q.repeat==='all'&&q.tracks.length>1?q.tracks[0]:undefined);
         if(preloadAudio){if(upcoming){preloadAudio.src=`/api/v1/music/tracks/${encodeURIComponent(upcoming.id)}/content`;preloadAudio.load();}else{preloadAudio.removeAttribute('src');preloadAudio.load();}}
-        if('mediaSession' in navigator){const artwork=track.coverUrl?[{src:imagePreviewUrl(track.coverUrl,640)}]:[];navigator.mediaSession.metadata=new MediaMetadata({title:track.title,artist:track.artist,album:track.album,artwork});}
+        whenMusicOwns(describeTrack);
       }
       if(q.playing&&audio.ended&&!collector)beginStatistics(track);
       if(q.playing&&audio.paused&&!starting){const generation=epoch;starting=true;void audio.play().catch(()=>{if(epoch===generation){error=$t('playback_unavailable_check_the_format_the');musicQueue.update(q=>({...q,playing:false}));}}).finally(()=>{starting=false;if(epoch!==generation&&get(musicQueue).playing){void audio.play().catch(()=>{});}});}
@@ -112,8 +114,8 @@
     const logout=onSessionGenerationChange(()=>clearMusic());
     const videoPlay=(event:Event)=>{if(event.target instanceof HTMLVideoElement)musicQueue.update(q=>({...q,playing:false}));};
     document.addEventListener('play',videoPlay,true);
-    if('mediaSession' in navigator){for(const [action,handler] of Object.entries({play:()=>musicQueue.update(q=>({...q,playing:true})),pause:()=>musicQueue.update(q=>({...q,playing:false})),nexttrack:skipMusic,previoustrack:previous,seekto:(details:MediaSessionActionDetails)=>{if(details.seekTime!==undefined)musicSeek(details.seekTime);}})){try{navigator.mediaSession.setActionHandler(action as MediaSessionAction,handler);}catch{/* Optional platform controls. */}}}
-    return()=>{clearRetry();collector?.stop();unsubscribe();logout();pending?.abort();epoch++;audio.pause();audio.removeAttribute('src');audio.load();if(preloadAudio){preloadAudio.removeAttribute('src');preloadAudio.load();}document.removeEventListener('play',videoPlay,true);if('mediaSession' in navigator){navigator.mediaSession.metadata=null;for(const action of ['play','pause','nexttrack','previoustrack','seekto'] as MediaSessionAction[])navigator.mediaSession.setActionHandler(action,null);}};
+    const releaseSession=ownMusicSession(()=>{setHandlers({play:()=>musicQueue.update(q=>({...q,playing:true})),pause:()=>musicQueue.update(q=>({...q,playing:false})),nexttrack:skipMusic,previoustrack:previous,seekto:details=>{if(details.seekTime!==undefined)musicSeek(details.seekTime);}});describeTrack();});
+    return()=>{clearRetry();collector?.stop();unsubscribe();logout();pending?.abort();epoch++;audio.pause();audio.removeAttribute('src');audio.load();if(preloadAudio){preloadAudio.removeAttribute('src');preloadAudio.load();}document.removeEventListener('play',videoPlay,true);releaseSession();};
   });
 </script>
 <svelte:window onkeydown={event=>{if(event.key==='Escape'&&queueOpen&&!event.defaultPrevented)queueOpen=false;}} />

@@ -54,6 +54,8 @@
   let totalSeries = $state<number | null>(null);
   let moreFilms = $state(false);
   let moreSeries = $state(false);
+  /** The search as typed matches nothing: the works shown have close titles. */
+  let approximate = $state(false);
   let detail = $state<Work | null>(null);
   let selected = $state('');
   let playingEpisode = $state<Work | null>(null);
@@ -474,6 +476,7 @@
     totalSeries = null;
     moreFilms = false;
     moreSeries = false;
+    approximate = false;
     playingEpisode = null;
 
     const kinds = currentSection === 'films'
@@ -498,6 +501,7 @@
         continue;
       }
       cachedKinds++;
+      if (cached.approximate) approximate = true;
       if (!isCatalogFresh(item.key)) pendingRequests.push(item);
       if (item.kind === 'film') { films = cached.items; totalFilms = cached.total; moreFilms = cached.hasMore ?? (cached.total ?? 0) > start + 24; }
       else { series = cached.items; totalSeries = cached.total; moreSeries = cached.hasMore ?? (cached.total ?? 0) > start + 24; }
@@ -564,6 +568,7 @@
                       result = await loadCatalog(key, url, controller.signal);
                     }
                     if (controller.signal.aborted || effectSessionGen !== getSessionGeneration()) return;
+                    if (result.approximate) approximate = true;
                     if (kind === 'film') {
                       films = result.items;
                       totalFilms = result.total;
@@ -738,6 +743,7 @@
       {totalSeries}
       {moreFilms}
       {moreSeries}
+      {approximate}
       loading={busy}
       {pendingCatalogKinds}
       bind:search

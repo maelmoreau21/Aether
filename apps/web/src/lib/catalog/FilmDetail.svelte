@@ -10,6 +10,7 @@
   import PersonalFeedback from './PersonalFeedback.svelte';
   import EditorialCredits from './EditorialCredits.svelte';
   import SimilarWorks from './SimilarWorks.svelte';
+  import CollectionShelf from './CollectionShelf.svelte';
   import DetailHero from './DetailHero.svelte';
   import DetailTabs from './DetailTabs.svelte';
   import WorkDetails from './WorkDetails.svelte';
@@ -147,6 +148,7 @@
     </div>
   </section>
 
+  <CollectionShelf {work} />
   <SimilarWorks {work} candidates={similarCandidates} />
 </div>
 

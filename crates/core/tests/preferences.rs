@@ -93,6 +93,7 @@ async fn preferences_are_account_owned_csrf_protected_bounded_and_persistent() {
         json!({"skipBackSeconds":1.5}),
         json!({"skipForwardSeconds":"30"}),
         json!({"autoplayNextEpisode":"true"}),
+        json!({"askStillWatching":1}),
         json!({"rememberAudioSelections":"yes"}),
         json!({"rememberSubtitleSelections":1}),
         json!({"playDefaultAudioTrack":[]}),
@@ -119,7 +120,7 @@ async fn preferences_are_account_owned_csrf_protected_bounded_and_persistent() {
         body(request(&app, "GET", cookie, "", json!(null)).await).await["homeSections"],
         all_sections["homeSections"]
     );
-    let wanted = json!({"homeSections":["series","continue","films"],"cardSize":"small","cardDensity":"compact","accentColor":"blue","theme":"dark","locale":"en","audioLanguage":"fr","subtitles":"forced","audioTrack":{"mediaId":"media-1","trackId":"audio-2","language":"en"},"offsets":{"audio":0.5,"subtitle":-1.0},"subtitlePreference":{"enabled":true,"language":"fr","forced":true},"autoplayNextEpisode":true,"skipBackSeconds":5,"skipForwardSeconds":30,"rememberAudioSelections":false,"rememberSubtitleSelections":true,"playDefaultAudioTrack":true,"hidePlayedInLatest":true});
+    let wanted = json!({"homeSections":["series","continue","films"],"cardSize":"small","cardDensity":"compact","accentColor":"blue","theme":"dark","locale":"en","audioLanguage":"fr","subtitles":"forced","audioTrack":{"mediaId":"media-1","trackId":"audio-2","language":"en"},"offsets":{"audio":0.5,"subtitle":-1.0},"subtitlePreference":{"enabled":true,"language":"fr","forced":true},"autoplayNextEpisode":true,"askStillWatching":false,"skipBackSeconds":5,"skipForwardSeconds":30,"rememberAudioSelections":false,"rememberSubtitleSelections":true,"playDefaultAudioTrack":true,"hidePlayedInLatest":true});
     assert_eq!(
         request(&app, "PUT", cookie, csrf, wanted.clone())
             .await

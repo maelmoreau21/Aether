@@ -6,12 +6,13 @@ export const SKIP_SECONDS = [5, 10, 15, 30, 60] as const;
 
 /** Default enables automatic episode chaining and ten-second control buttons. */
 export function playbackPreferences(value: {
-  autoplayNextEpisode?: unknown; skipBackSeconds?: unknown; skipForwardSeconds?: unknown;
+  autoplayNextEpisode?: unknown; askStillWatching?: unknown; skipBackSeconds?: unknown; skipForwardSeconds?: unknown;
 }) {
   const skip = (seconds: unknown): number =>
     typeof seconds === 'number' && SKIP_SECONDS.some(option => option === seconds) ? seconds : 10;
   return {
     autoplayNextEpisode: value.autoplayNextEpisode === undefined ? true : value.autoplayNextEpisode === true,
+    askStillWatching: value.askStillWatching !== false,
     skipBackSeconds: skip(value.skipBackSeconds),
     skipForwardSeconds: skip(value.skipForwardSeconds)
   };

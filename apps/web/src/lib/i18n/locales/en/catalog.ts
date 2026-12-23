@@ -1047,4 +1047,12 @@ export const catalog: Readonly<Record<keyof typeof source, string>> = {
   playlist_unknown_album: 'Unknown album',
   playlist_items: '{count} {count#item|items}',
   playlist_done_adding: 'Done',
+  approximate_results: 'No title matches “{query}” exactly. Here are the closest ones:',
+  collection_view: 'View the collection',
+  collection_label: 'Collection',
+  collection_progress: '{watched} of {count} {count#film|films} watched',
+  collection_start: 'Start with {title}',
+  collection_continue: 'Continue with {title}',
+  collection_done: 'You have watched every film in this collection.',
+  collection_empty: 'No film in this collection is available to you.',
 };

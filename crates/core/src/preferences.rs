@@ -79,6 +79,9 @@ struct Preferences {
     trickplay_previews: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     autoplay_next_episode: Option<bool>,
+    /// `false`: episodes keep following one another without asking whether someone is watching.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ask_still_watching: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     skip_back_seconds: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]

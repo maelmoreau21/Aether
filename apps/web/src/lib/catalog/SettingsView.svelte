@@ -399,6 +399,8 @@
           <h3>{$t('playback_controls')}</h3>
           <label class="checkbox-row"><input type="checkbox" bind:checked={playbackDefaults.autoplayNextEpisode} onchange={savePlaybackDefaults} /> {$t('autoplay_next')}</label>
           <p class="muted">{$t('autoplay_note')}</p>
+          <label class="checkbox-row"><input type="checkbox" bind:checked={playbackDefaults.askStillWatching} disabled={!playbackDefaults.autoplayNextEpisode} onchange={savePlaybackDefaults} /> {$t('ask_still_watching')}</label>
+          <p class="muted">{$t('ask_still_watching_note')}</p>
           <label>{$t('back_by')}<select bind:value={playbackDefaults.skipBackSeconds} onchange={savePlaybackDefaults}>{#each SKIP_SECONDS as seconds (seconds)}<option value={seconds}>{seconds} {$t('seconds')}</option>{/each}</select></label>
           <label>{$t('forward_by')}<select bind:value={playbackDefaults.skipForwardSeconds} onchange={savePlaybackDefaults}>{#each SKIP_SECONDS as seconds (seconds)}<option value={seconds}>{seconds} {$t('seconds')}</option>{/each}</select></label>
           <p class="muted">{$t('player_duration_note')}</p>

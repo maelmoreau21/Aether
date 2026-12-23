@@ -38,6 +38,8 @@ export type ControlsProps = {
   onSource: (id: string) => void;
   onSpeed: (speed: number) => void;
   onFullscreen: () => void;
+  /** Video floating above the other windows; no handler when the browser cannot. */
+  pip?: boolean; onPictureInPicture?: () => void;
   aspectRatio?: 'contain' | 'cover' | 'fill';
   onAspectRatio?: (ratio: 'contain' | 'cover' | 'fill') => void;
   repeat?: boolean;

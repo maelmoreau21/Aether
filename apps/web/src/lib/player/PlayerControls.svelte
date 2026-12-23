@@ -34,6 +34,7 @@
     onSource,
     onSpeed,
     onFullscreen,
+    pip = false, onPictureInPicture,
     audioOffset = 0, subtitleOffset = 0, onAudioOffset, onSubtitleOffset,
     subtitleStyle, onSubtitleStyle,
     aspectRatio = 'contain', onAspectRatio, repeat = false, onRepeat, onStats,
@@ -378,6 +379,18 @@
       >
         <Icon name="settings" size={20} />
       </button>
+      {#if onPictureInPicture}
+        <button
+          class="pip-btn"
+          aria-label={pip ? $t('exit_picture_in_picture') : $t('picture_in_picture')}
+          title={pip ? $t('exit_picture_in_picture') : $t('picture_in_picture')}
+          aria-pressed={pip}
+          onclick={onPictureInPicture}
+          disabled={busy}
+        >
+          <Icon name="pip" size={20} />
+        </button>
+      {/if}
       <button
         aria-label={fullscreen ? $t('exit_fullscreen') : $t('fullscreen')}
         onclick={onFullscreen}

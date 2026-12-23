@@ -1,6 +1,6 @@
 <script lang="ts">
   import ReportButton from '../applications/ReportButton.svelte';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { asset } from '$app/paths';
   import Icon from '../ui/Icon.svelte';
@@ -35,6 +35,10 @@
   import { moveFocus } from '../tv/navigation';
   import StreamStatistics from './StreamStatistics.svelte';
   import NextEpisodeCard from './NextEpisodeCard.svelte';
+  import StillWatching from './StillWatching.svelte';
+  import { Attendance } from './still-watching';
+  import { VideoSession } from './media-session';
+  import { imagePreviewUrl } from '../catalog/image-url';
   let { catalogue, createPlayer, nextTitle, nextLabel = '', nextImage = '', onNext, onClose }: {
     catalogue: Media[]; createPlayer: PlayerFactory; nextTitle?: string;
     /** « Saison 1 · Épisode 3 » de l'épisode suivant. */
@@ -45,6 +49,13 @@
     onClose?: () => void;
   } = $props();
   let autoplayNext = $state(false);
+  const attendance = new Attendance();
+  let askingStillWatching = $state(false);
+  let stillWatchingCard = $state<HTMLElement>();
+  let mediaSession: VideoSession | undefined;
+  /** The browser can float this video above the other windows. */
+  let pipAvailable = $state(false);
+  let pip = $state(false);
   let skipBackSeconds = $state(10);
   let skipForwardSeconds = $state(10);
   let syncClient = $state<SyncPartyClient | null>(null);
@@ -156,6 +167,7 @@
   }
   function remoteCommand(command: RemoteCommand) {
     if (!opened || !engine || command.action === 'open') return;
+    attendance.present();
     if (syncClient) { notice = $t('remote_ignored_in_party'); return; }
     notice = $t('remote_command_from', { name: command.fromName });
     if (command.action === 'stop') { close(); return; }
@@ -177,6 +189,8 @@
     playback = { ...snapshot, duration: Number.isFinite(snapshot.duration) ? snapshot.duration : 0 };
     paused = snapshot.paused;
     bufferedUntil = bufferedEnd(playback.position);
+    mediaSession?.update(playback);
+    if (!paused) askingStillWatching = false;
     const running = engine.transcodeState?.() ?? null;
     if (!running) {
       if (transcodeInfo !== null) transcodeInfo = null;
@@ -217,6 +231,40 @@
     const distance = Math.hypot(event.clientX - lastPointer.x, event.clientY - lastPointer.y);
     if (!visible && distance < 4) return;
     lastPointer = { x: event.clientX, y: event.clientY };
+    attendance.present();
+    wake();
+  }
+  // Keyboard and headset keys, lock screen, mini window. Play and pause only act when they change
+  // something: some browsers deliver the same key to the page as well.
+  $effect(() => {
+    const item = active;
+    const next = nextTitle && onNext && !syncClient ? onNext : undefined;
+    if (!opened || !item) return;
+    const here = (run: (details: MediaSessionActionDetails) => void) => (details: MediaSessionActionDetails) => { attendance.present(); run(details); };
+    untrack(() => {
+      mediaSession ??= new VideoSession();
+      mediaSession.describe(item.title, item.workId && !item.synthetic ? imagePreviewUrl(`/api/v1/works/${encodeURIComponent(item.workId)}/poster`, 640) : '', {
+        play: here(() => { if (paused) togglePlayback(); }),
+        pause: here(() => { if (!paused) togglePlayback(); }),
+        stop: here(() => close()),
+        seekbackward: here(details => seek(Math.max(0, playback.position - (details.seekOffset ?? skipBackSeconds)))),
+        seekforward: here(details => seek(Math.min(playback.duration, playback.position + (details.seekOffset ?? skipForwardSeconds)))),
+        seekto: here(details => { if (details.seekTime !== undefined) seek(details.seekTime); }),
+        previoustrack: here(() => seek(0)),
+        nexttrack: next ? here(() => next()) : null
+      });
+      mediaSession.update(playback);
+    });
+  });
+  async function togglePictureInPicture() {
+    if (!pipAvailable) return;
+    try {
+      if (document.pictureInPictureElement === video) { await document.exitPictureInPicture(); return; }
+      // Asked first: the browser only accepts it right after the click.
+      await video.requestPictureInPicture();
+      if (document.fullscreenElement === surface) await document.exitFullscreen().catch(() => {});
+      if (subtitle) notice = $t('picture_in_picture_no_subtitles');
+    } catch { notice = $t('picture_in_picture_refused'); }
     wake();
   }
   function updateSubtitleStyle(next: SubtitleStyle) {
@@ -604,6 +652,8 @@
   }
   export function open(media: Media | Promise<Media>, startAt?: number) {
     if (opened) return false;
+    attendance.present(); askingStillWatching = false;
+    pipAvailable = document.pictureInPictureEnabled === true && !tvActive();
     handoffPosition = startAt !== undefined && Number.isFinite(startAt) && startAt >= 0 ? startAt : undefined;
     generation++; const current = generation;
     manualAudio = undefined; manualSubtitle = undefined; manualForeignSubtitle = undefined;
@@ -636,6 +686,9 @@
     progressTracker = undefined;
     presence?.stop();presence=undefined;
     remote.report(null, true); sendMenu = false;
+    askingStillWatching = false;
+    mediaSession?.release(); mediaSession = undefined;
+    if (document.pictureInPictureElement === video) void document.exitPictureInPicture().catch(() => {});
     opened = false; generation++; const closedGeneration = generation; clearTimeout(idle); clearTimeout(touchTapTimer); clearTimeout(touchSeekTimer); touchSeekIndicator = null; lastTouchTap = null; menu = null; markerEditor = false; sleepTimer = SLEEP_OFF; transcodeInfo = null; bufferedUntil = 0;
     const returnTarget = opener;
     const restoreNavigation = () => {
@@ -656,6 +709,7 @@
   export function changeMedia(media: Media, requireOpen = false) {
     if (!opened) { if (!requireOpen) open(media); return; }
     if (!engine || busy) return;
+    askingStillWatching = false;
     generation++;
     collector?.stop(); collector = undefined; collectorWork = '';
     manualAudio = undefined; manualSubtitle = undefined; manualForeignSubtitle = undefined;
@@ -885,6 +939,11 @@
     // On a TV every key comes from the remote: the controls hide again on their own.
     if (!quietSeek) { keyboardPinned = !tv; wake(); }
     const remoteKey = tvKey(event);
+    if (askingStillWatching && stillWatchingCard && isDirection(remoteKey)) {
+      event.preventDefault();
+      moveFocus(remoteKey, stillWatchingCard);
+      return;
+    }
     const editing = Boolean(target?.closest('input:not([type="range"]), textarea'));
     if (remoteKey === 'back' || (tv && event.key === 'Backspace' && !editing)) {
       event.preventDefault();
@@ -901,7 +960,7 @@
     if (target?.closest('input, select, textarea')) return;
     if ((event.key === ' ' || event.key === 'Enter') && target?.closest('button, a')) return;
     const key = event.key.toLowerCase();
-    const isControlKey = [' ', 'arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'm', 'f', 'k', 'j', 'l', 'c', '0'].includes(key)
+    const isControlKey = [' ', 'arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'm', 'f', 'k', 'j', 'l', 'c', 'p', '0'].includes(key)
       || ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key);
     if (isControlKey) {
       event.preventDefault();
@@ -913,11 +972,14 @@
       else if (key === 'm') mute();
       else if (key === 'f') toggleFullscreen();
       else if (key === 'c') toggleSubtitles();
+      else if (key === 'p') void togglePictureInPicture();
       else if (key === '0') seek(0);
     }
   }
   function windowKeyboard(event: KeyboardEvent) {
-    if (!opened || event.defaultPrevented) return;
+    if (!opened) return;
+    attendance.present();
+    if (event.defaultPrevented) return;
     keyboard(event);
   }
   function cancel(event: Event) { event.preventDefault(); if (menu) controls?.closeMenu(); else close(); }
@@ -926,7 +988,9 @@
     sync(); if (engine) progressTracker?.save(engine.state(), true, true);
     if (sleepTimer.kind === 'end') { sleepTimer = SLEEP_OFF; notice = $t('sleep_timer_paused_playback'); return; }
     if (repeat && active && engine && !syncClient && !error && engine.playbackInfo?.().method !== 'unknown') { collect(active); engine.seek(0); void engine.play().catch(cause => fail(String(cause))); return; }
-    if (!syncClient && autoplayNext && onNext) onNext();
+    if (syncClient || !autoplayNext || !onNext) return;
+    if (attendance.episodeEnded() && preferences().askStillWatching !== false) { menu = null; askingStillWatching = true; return; }
+    onNext();
   }
   $effect(() => {
     if (!opened || !statistics) return;
@@ -946,6 +1010,9 @@
   onMount(() => {
     const change = () => { fullscreen = document.fullscreenElement === surface; wake(); };
     document.addEventListener('fullscreenchange', change);
+    const floating = () => { pip = document.pictureInPictureElement === video; wake(); };
+    video.addEventListener('enterpictureinpicture', floating);
+    video.addEventListener('leavepictureinpicture', floating);
     const unsubscribe = remote.onCommand(remoteCommand);
     return () => { unsubscribe(); close(); document.removeEventListener('fullscreenchange', change); clearTimeout(idle); };
   });
@@ -960,7 +1027,7 @@
     if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !(event.target instanceof HTMLElement && event.target.closest('.player-controls, [role="menu"], input, select, textarea'))) return;
     keyboardPinned = !tvActive(); wake();
   }} onkeydown={keyboard}
-    onpointermove={pointerMoved} onpointerdown={() => { keyboardPinned = false; surface?.focus(); }}>
+    onpointermove={pointerMoved} onpointerdown={() => { attendance.present(); keyboardPinned = false; surface?.focus(); }}>
     <video
       bind:this={video}
       playsinline
@@ -1045,11 +1112,15 @@
       {aspectRatio} onAspectRatio={r => aspectRatio = r} {repeat} onRepeat={r => repeat = r} onStats={() => { statistics = true; wake(); }}
       onPlay={togglePlayback} onVolume={volume} onMute={mute} onSeek={seek} onAudio={selectAudio} onSubtitle={selectSubtitle} onSource={selectSource}
       onSpeed={speed => action(player => { player.setSpeed(speed); collector?.event('speed_change'); })} onFullscreen={toggleFullscreen} onWake={wake}
+      {pip} onPictureInPicture={pipAvailable ? togglePictureInPicture : undefined}
       buffered={bufferedUntil} hideCreditsSkip={showNextCard}
       {quality} {maxKbps} onQuality={setQuality} onMaxKbps={setMaxBitrate} transcode={transcodeInfo}
       {enhancement} onEnhancement={setEnhancement} sleep={sleepShown} onSleep={setSleep} />{/if}
     {#if showNextCard}
       <NextEpisodeCard onDismiss={() => { nextDismissed = true; surface?.focus(); }} {visible} {nextImage} bind:nextImageFailed {nextLabel} {nextTitle} {autoplayNext} {onNext} {postCreditsScene} {active} {seek} {wake} />
+    {/if}
+    {#if askingStillWatching}
+      <StillWatching {nextTitle} bind:card={stillWatchingCard} onStop={close} onContinue={() => { attendance.present(); askingStillWatching = false; surface?.focus(); onNext?.(); }} />
     {/if}
   </div>
 </dialog>

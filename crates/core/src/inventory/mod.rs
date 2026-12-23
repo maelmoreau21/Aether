@@ -22,8 +22,8 @@ pub use crate::{
     node::scanner::{CachedFile, InventoryBatch, ScanReport, ScannedFile},
 };
 pub use catalogue::{
-    BoundedCatalogueCache, CatalogueFilter, EpisodePage, bump_shared_generation, catalogue,
-    catalogue_cache_stats, catalogue_changed, catalogue_filtered, catalogue_page,
+    BoundedCatalogueCache, CatalogueFilter, EpisodePage, approximate_page, bump_shared_generation,
+    catalogue, catalogue_cache_stats, catalogue_changed, catalogue_filtered, catalogue_page,
     catalogue_page_shared, detail, detail_window, detail_window_localized, estimate_json_bytes,
     invalidate_catalogue_cache, resource_library,
 };

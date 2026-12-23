@@ -26,19 +26,20 @@ describe('per-segment player behaviour', () => {
 
 describe('playback account defaults', () => {
   it('enables automatic episode chaining and ten-second skips by default', () => {
-    expect(playbackPreferences({})).toEqual({ autoplayNextEpisode: true, skipBackSeconds: 10, skipForwardSeconds: 10 });
-    expect(playbackPreferences({ autoplayNextEpisode: false })).toEqual({ autoplayNextEpisode: false, skipBackSeconds: 10, skipForwardSeconds: 10 });
+    expect(playbackPreferences({})).toEqual({ autoplayNextEpisode: true, askStillWatching: true, skipBackSeconds: 10, skipForwardSeconds: 10 });
+    expect(playbackPreferences({ askStillWatching: false }).askStillWatching).toBe(false);
+    expect(playbackPreferences({ autoplayNextEpisode: false })).toEqual({ autoplayNextEpisode: false, askStillWatching: true, skipBackSeconds: 10, skipForwardSeconds: 10 });
   });
   it('applies independent backward and forward durations', () => {
     for (const skipBackSeconds of SKIP_SECONDS) {
       expect(playbackPreferences({ autoplayNextEpisode: true, skipBackSeconds, skipForwardSeconds: 60 }))
-        .toEqual({ autoplayNextEpisode: true, skipBackSeconds, skipForwardSeconds: 60 });
+        .toEqual({ autoplayNextEpisode: true, askStillWatching: true, skipBackSeconds, skipForwardSeconds: 60 });
     }
   });
   it('ignores malformed values from an obsolete or unavailable server', () => {
     for (const invalid of [0, -10, 600, 1.5, NaN, Infinity, '30', null]) {
       expect(playbackPreferences({ autoplayNextEpisode: 'true', skipBackSeconds: invalid, skipForwardSeconds: invalid }))
-        .toEqual({ autoplayNextEpisode: false, skipBackSeconds: 10, skipForwardSeconds: 10 });
+        .toEqual({ autoplayNextEpisode: false, askStillWatching: true, skipBackSeconds: 10, skipForwardSeconds: 10 });
     }
   });
 });

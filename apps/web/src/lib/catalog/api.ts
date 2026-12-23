@@ -64,7 +64,9 @@ export function localizedTagline(work: Work | null | undefined, locale?: string)
   const entry = work.translations?.[lang] ?? work.translations?.[shortLang];
   return entry?.tagline || work.outline || '';
 }
-export interface CatalogPage { items: Work[]; total: number | null; hasMore?: boolean; offset: number; limit: number; notice: string }
+export interface CatalogPage { items: Work[]; total: number | null; hasMore?: boolean; offset: number; limit: number; notice: string;
+  /** Nothing matches the search as typed: these are the closest titles, nearest first. */
+  approximate?: boolean }
 export interface FetchDescriptorOptions { revalidate?: boolean }
 
 const MAX_DESCRIPTOR_CACHE_SIZE = 128;

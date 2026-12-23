@@ -1,9 +1,11 @@
 //! Catalogue resource lookups, filtered pages, work details and source availability.
 
+mod approximate;
 mod cache;
 
 use crate::database::{query, query_scalar};
 use crate::identity::IdentityStore;
+pub use approximate::approximate_page;
 pub use cache::{
     BoundedCatalogueCache, bump_shared_generation, catalogue_cache_stats, catalogue_changed,
     estimate_json_bytes, invalidate_catalogue_cache,
@@ -127,6 +129,10 @@ pub struct CatalogueFilter {
     pub codec: Option<String>,
     pub language: Option<String>,
     pub person: Option<String>,
+    /// Provider identity of a film collection (a saga).
+    pub collection: Option<String>,
+    /// Only these works, on top of every other condition.
+    pub works: Option<Vec<String>>,
     /// Seed of the `random` sort: one seed gives one stable order (pagination), another seed
     /// another sample. Ignored by the other sorts.
     pub seed: Option<u64>,
@@ -304,6 +310,26 @@ fn push_catalogue_filters(
             .push(")>0 OR instr(COALESCE(json_extract(w.manual_json,'$.writers'),json_extract(w.editorial_json,'$.writers'),''), ")
             .push_bind(quoted)
             .push(")>0) ");
+    }
+    if let Some(collection) = &filter.collection {
+        // The text search spares parsing the metadata of every film. A manual correction replaces
+        // the provider's collection, including when it removes it.
+        builder
+            .push(" AND (instr(w.editorial_json, ")
+            .push_bind(collection.clone())
+            .push(")>0 OR instr(COALESCE(w.manual_json,''), ")
+            .push_bind(collection.clone())
+            .push(")>0) AND json_extract(CASE WHEN instr(COALESCE(w.manual_json,''),'\"collection\":')>0 THEN json_extract(w.manual_json,'$.collection') ELSE json_extract(w.editorial_json,'$.collection') END,'$.id')=")
+            .push_bind(collection.clone())
+            .push(" ");
+    }
+    if let Some(works) = &filter.works {
+        builder.push(" AND w.id IN (");
+        let mut ids = builder.separated(",");
+        for id in works {
+            ids.push_bind(id.clone());
+        }
+        ids.push_unseparated(") ");
     }
     if filter.hide_watched
         && let Some(user) = &filter.user_id

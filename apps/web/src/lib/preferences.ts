@@ -32,6 +32,8 @@ export type Preferences = {
   skipRecapEnabled?: boolean; autoSkipRecap?: boolean;
   /** `false`: no preview thumbnails when hovering the timeline. Absent: shown. */
   trickplayPreviews?: boolean;
+  /** `false`: never ask whether someone is still watching. Absent: asked. */
+  askStillWatching?: boolean;
   autoplayNextEpisode?: boolean; skipBackSeconds?: number; skipForwardSeconds?: number;
   artworkRotation?: ArtworkRotationPolicy;
   /** Fallback transcoding: `auto`, `original` or a maximum height. */

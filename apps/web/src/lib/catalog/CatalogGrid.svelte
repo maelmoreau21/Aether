@@ -27,6 +27,7 @@
     totalSeries = 0,
     moreFilms = false,
     moreSeries = false,
+    approximate = false,
     loading = false,
     pendingCatalogKinds = 0,
     search = $bindable(''),
@@ -44,6 +45,8 @@
     totalSeries: number | null;
     moreFilms?: boolean;
     moreSeries?: boolean;
+    /** Nothing matches the search as typed: these works have close titles. */
+    approximate?: boolean;
     loading?: boolean;
     pendingCatalogKinds?: number;
     search: string;
@@ -599,6 +602,10 @@
     </div>
   {/if}
 
+  {#if approximate && query && (films.length > 0 || series.length > 0)}
+    <p class="approximate" role="status">{$t('approximate_results', { query })}</p>
+  {/if}
+
   {#if loading && filteredFilms.length === 0 && filteredSeries.length === 0}
     <CatalogSkeleton label={$t('searching')} />
   {/if}
@@ -893,6 +900,8 @@
 </dialog>
 
 <style>
+  .approximate { margin: 0 0 20px; color: var(--mu); font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+
   .catalog-grid-view { display: flex; flex-direction: column; gap: 20px; padding: 12px 0 48px; }
 
   .catalog-header { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px 24px; }

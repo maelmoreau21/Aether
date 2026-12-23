@@ -83,6 +83,8 @@ pub struct CatalogQuery {
     codec: Option<String>,
     language: Option<String>,
     person: Option<String>,
+    /// Films of one collection (saga), by its provider identity.
+    collection: Option<String>,
     kind: Option<String>,
     q: Option<String>,
     sort: Option<String>,
@@ -249,6 +251,9 @@ pub async fn list(
         || query.person.as_ref().is_some_and(|v| {
             v.trim().is_empty() || v.len() > 200 || v.chars().any(char::is_control)
         })
+        || query.collection.as_ref().is_some_and(|v| {
+            v.trim().is_empty() || v.len() > 100 || v.chars().any(char::is_control)
+        })
         || query.year.is_some_and(|v| !(1800..=2200).contains(&v))
         || query.quality.is_some_and(|v| !(1..=16384).contains(&v))
     {
@@ -312,6 +317,8 @@ pub async fn list(
             codec: query.codec,
             language: query.language,
             person: query.person,
+            collection: query.collection,
+            works: None,
             // Only a random page carries a seed: it is part of the page cache key.
             seed: (query.sort.as_deref() == Some("random")).then(|| {
                 query.seed.unwrap_or_else(|| {
@@ -321,7 +328,7 @@ pub async fn list(
             }),
             min_rating: query.min_rating,
         };
-        return match crate::inventory::catalogue_page_shared(
+        let page = crate::inventory::catalogue_page_shared(
             store,
             &visible.0,
             query.kind.as_deref(),
@@ -332,8 +339,29 @@ pub async fn list(
             &filter,
             query.count.unwrap_or(true),
         )
-        .await
-        {
+        .await;
+        // Nothing matches what was typed: propose the closest titles instead of an empty page.
+        let page = match page {
+            Ok(page)
+                if offset == 0
+                    && !search.is_empty()
+                    && query.sort.as_deref() != Some("random")
+                    && page["items"].as_array().is_some_and(Vec::is_empty) =>
+            {
+                crate::inventory::approximate_page(
+                    store,
+                    &visible.0,
+                    query.kind.as_deref(),
+                    &search,
+                    limit,
+                    &filter,
+                )
+                .await
+                .map(|close| close.unwrap_or(page))
+            }
+            page => page,
+        };
+        return match page {
             Ok(value) => Json(value).into_response(),
             Err(cause) => {
                 eprintln!("Catalogue page failed: {cause}");
@@ -349,6 +377,7 @@ pub async fn list(
                 .is_none_or(|v| v.0.0.iter().any(|id| id == work.library_id))
                 && query.kind.as_deref().is_none_or(|kind| work.kind == kind)
                 && query.person.is_none()
+                && query.collection.is_none()
                 && work.title.to_lowercase().contains(&search)
         })
         .collect();

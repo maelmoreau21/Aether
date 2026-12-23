@@ -63,6 +63,11 @@ accessible dans Lecture et dans le lecteur lorsqu’un épisode suivant existe.
 L’enchaînement intervient à la fin du média, reste soumis au parcours autorisé
 de l’épisode suivant, et reste désactivé pour une séance SyncPlay.
 
+`askStillWatching` (booléen, défaut `true`) : après au moins trois épisodes **et**
+90 minutes sans aucune action (pointeur, clavier, télécommande, touches multimédia,
+autre appareil), le lecteur s’arrête à la fin de l’épisode et demande « Vous êtes
+toujours là ? ». `false` : les épisodes s’enchaînent sans limite.
+
 `skipBackSeconds` et `skipForwardSeconds` acceptent indépendamment 5, 10, 15,
 30 ou 60 secondes (défaut 10). Les boutons et les flèches gauche/droite du
 lecteur vidéo utilisent ces durées, bornées entre zéro et la durée du média.

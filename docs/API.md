@@ -663,3 +663,16 @@ Les routes `/api/v1/requests`, `/api/v1/reports`,
 et `/api/v1/admin/acquisition/*` sont conditionnées aux
 extensions officielles activées, avec session, CSRF pour les mutations et droits
 vivants. [Contrat détaillé](REQUESTS_AND_REPORTS.md#connexions-et-api).
+
+## Recherche tolérante et sagas (23 décembre 2026)
+
+`GET /api/v1/catalog?q=…` : quand aucun film ni aucune série accessible ne contient le
+texte saisi, la première page propose les titres les plus proches (faute de frappe, accent,
+mot oublié, ordre des mots) et porte `"approximate": true`. Au plus 24 œuvres, la plus proche
+d'abord (`sort` est ignoré), `hasMore: false`. Les droits, le contrôle parental et les autres
+filtres s'appliquent comme d'habitude. Une recherche qui trouve quelque chose ne change pas ;
+le champ est alors absent. La recherche musicale n'est pas concernée.
+
+`GET /api/v1/catalog?collection={id}` : les films d'une saga, par l'identifiant présent dans
+`collection.id` d'une œuvre (100 caractères au plus). Une correction manuelle de la saga
+l'emporte sur le fournisseur. Page web : `/app/collection/?id={id}`.

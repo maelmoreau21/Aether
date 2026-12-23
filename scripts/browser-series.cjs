@@ -234,8 +234,12 @@ fs.mkdirSync(out, {recursive: true});
     assert.equal(await page.getByRole('combobox',{name:'Chapitres vidéo'}).count(),0);
     // Chapter ticks were replaced by contiguous timeline segments (one per chapter).
     assert.equal(await page.locator('.timeline .track .segment').count(),2);
+    // From the start and paused, so a slow machine cannot already be past the second chapter (1 s).
+    await page.evaluate(()=>{const v=document.querySelector('video');v.pause();v.currentTime=0;});
+    await page.waitForFunction(()=>{const v=document.querySelector('video');return v.paused&&!v.seeking&&v.currentTime===0;});
     await page.getByRole('button',{name:'Chapitre suivant',exact:true}).click();
-    await page.waitForFunction(()=>document.querySelector('video')?.currentTime>=1);
+    // It must land on the chapter itself, not at the end of the episode.
+    await page.waitForFunction(()=>Math.abs(document.querySelector('video').currentTime-1)<0.25);
     report.results.realChapters=true;
 
     // Pause and seek test

@@ -63,6 +63,10 @@ describe('chapters', () => {
     expect(chapterSkipTarget(undefined, 10, 3000, 1)).toBeNull();
     expect(chapterSkipTarget(chapters, 10, 3000, 1)).toBe(600);
     expect(chapterSkipTarget(chapters, 1300, 3000, 1)).toBe(3000);
+    // Juste avant le dernier chapitre : on y va, on ne termine pas l'épisode.
+    expect(chapterSkipTarget(chapters, 1199.2, 3000, 1)).toBe(1200);
+    // Un saut arrivé un rien trop tôt ne reste pas bloqué sur le même chapitre.
+    expect(chapterSkipTarget(chapters, 599.9, 3000, 1)).toBe(1200);
     expect(chapterSkipTarget(chapters, 1300, 0, 1)).toBeNull();
     expect(chapterSkipTarget(chapters, 650, 3000, -1)).toBe(600);
     expect(chapterSkipTarget(chapters, 601, 3000, -1)).toBe(0);

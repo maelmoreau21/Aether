@@ -25,7 +25,9 @@ export function chapterSkipTarget(
   if (!chapters || chapters.length === 0) return null;
   const sorted = [...chapters].sort((a, b) => a.start - b.start);
   if (direction === 1) {
-    const next = sorted.find(c => c.start > position + 1);
+    // Petite marge : un saut peut atterrir juste avant le chapitre visé. Trop large, elle sauterait
+    // le chapitre imminent et, au dernier, terminerait l'épisode.
+    const next = sorted.find(c => c.start > position + 0.25);
     if (next) return next.start;
     return duration ? duration : null;
   }

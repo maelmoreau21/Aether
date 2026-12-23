@@ -28,12 +28,7 @@ pub(crate) async fn automatic_collections(
             continue;
         }
         let mut metadata: Value = serde_json::from_str(&editorial).unwrap_or(Value::Null);
-        if let Some(manual) = manual.and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            && let Some(fields) = manual.as_object()
-            && let Some(target) = metadata.as_object_mut()
-        {
-            target.extend(fields.clone());
-        }
+        crate::manual_metadata::overlay_text(&mut metadata, manual.as_deref());
         let collection = &metadata["collection"];
         let (Some(identity), Some(name)) = (collection["id"].as_str(), collection["name"].as_str())
         else {

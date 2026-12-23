@@ -105,7 +105,7 @@ async fn seed(store: &IdentityStore) {
         "sc-removed",
         "Les Anneaux de Pouvoir",
         2022,
-        json!({"editorial":saga("119"),"manual":{"collection":null}}),
+        json!({"editorial":saga("119"),"manual":{"collection":{},"cleared_fields":["collection"]}}),
     )
     .await;
     add(

@@ -42,20 +42,8 @@ pub async fn apply_missing_metadata(
                     .collect()
             })
             .unwrap_or_default();
-        let is_field_locked = |dest: &str| -> bool {
-            let group = match dest {
-                "title" | "original_title" | "sort_title" => "title",
-                "plot" | "outline" | "tagline" => "plot",
-                "genres" => "genres",
-                "mpaa" => "mpaa",
-                "directors" | "writers" | "actors" | "crewCredits" => "people",
-                "countries" => "countries",
-                "studios" => "studios",
-                "tags" => "tags",
-                other => other,
-            };
-            locked_fields.iter().any(|f| f == dest || f == group)
-        };
+        let is_field_locked =
+            |dest: &str| -> bool { crate::manual_metadata::field_locked(&locked_fields, dest) };
         let priority: i64 = query_scalar(
             "SELECT COALESCE((SELECT priority FROM automation_policies WHERE extension_id=? \
                 AND library_id=?),(SELECT priority FROM automation_policies WHERE extension_id=? \

@@ -301,6 +301,7 @@ impl IdentityStore {
         let mut conn = pool.acquire().await?;
         crate::database::initialize_fresh_schema(&mut conn).await?;
         crate::inventory::backfill_title_sort_unicode(&mut conn).await?;
+        crate::manual_metadata::clean_previous(&mut conn).await?;
         let store = Self {
             assets: open_assets(&pool, None)?,
             pool,
@@ -438,6 +439,7 @@ impl IdentityStore {
         crate::database::initialize_fresh_schema(&mut conn).await?;
         let mut tx = crate::database::begin_write(&mut conn).await?;
         crate::inventory::backfill_title_sort_unicode(&mut tx).await?;
+        crate::manual_metadata::clean_previous(&mut tx).await?;
         tx.commit().await?;
         crate::database::query("PRAGMA foreign_keys = ON")
             .execute(&mut *conn)

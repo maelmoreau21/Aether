@@ -133,13 +133,7 @@ pub(crate) fn decorate_credits(work: &str, credits: &[Value]) -> Vec<Value> {
 /// Same merge as the catalogue: manual fields replace provider fields.
 fn credits_of(editorial: &str, manual: Option<&str>) -> Vec<Value> {
     let mut metadata: Value = serde_json::from_str(editorial).unwrap_or_else(|_| json!({}));
-    if let Some(manual) = manual
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .and_then(|v| v.as_object().cloned())
-        && let Some(object) = metadata.as_object_mut()
-    {
-        object.extend(manual);
-    }
+    crate::manual_metadata::overlay_text(&mut metadata, manual);
     ["actors", "crewCredits"]
         .into_iter()
         .filter_map(|key| metadata[key].as_array())

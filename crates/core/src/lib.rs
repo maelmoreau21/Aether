@@ -31,6 +31,7 @@ pub mod database;
 pub mod dlna;
 pub mod extensions;
 pub mod groups;
+mod manual_metadata;
 pub mod mcp;
 pub mod oidc;
 pub mod postgres_backup;

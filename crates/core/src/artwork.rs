@@ -476,6 +476,7 @@ pub(crate) async fn original_language(
         .unwrap_or(Value::Null);
     let language = manual
         .get("original_language")
+        .filter(|value| !value.is_null())
         .unwrap_or(&editorial["original_language"]);
     Ok(language
         .as_str()

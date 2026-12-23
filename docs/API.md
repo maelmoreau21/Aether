@@ -676,3 +676,14 @@ le champ est alors absent. La recherche musicale n'est pas concernée.
 `GET /api/v1/catalog?collection={id}` : les films d'une saga, par l'identifiant présent dans
 `collection.id` d'une œuvre (100 caractères au plus). Une correction manuelle de la saga
 l'emporte sur le fournisseur. Page web : `/app/collection/?id={id}`.
+
+## Corrections manuelles et découvertes ultérieures (23 décembre 2026)
+
+`PUT /api/v1/admin/works/{work}/metadata` ne garde que ce qui a été décidé. Un champ envoyé vide
+alors qu'aucune valeur n'était connue n'est pas enregistré : ce qu'un scan ou un fournisseur trouve
+plus tard s'affiche. Un champ vidé alors qu'une valeur existait, ou verrouillé (`lockedFields`),
+reste vide. L'enregistrement ne modifie plus le verrou des images.
+
+Les corrections enregistrées auparavant contenaient tous les champs vides, sans dire lesquels
+étaient voulus. Au démarrage, le Core retire ces champs vides (sauf ceux qui sont verrouillés) :
+un champ vidé exprès avant cette version peut donc réapparaître, et il suffit de le vider de nouveau.

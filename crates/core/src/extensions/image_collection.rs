@@ -185,14 +185,7 @@ fn page_size() -> usize {
 
 fn effective_title(title: String, editorial: &str, manual: Option<&str>) -> String {
     let mut value: Value = serde_json::from_str(editorial).unwrap_or_else(|_| json!({}));
-    if let (Some(target), Some(fields)) = (
-        value.as_object_mut(),
-        manual
-            .and_then(|text| serde_json::from_str::<Value>(text).ok())
-            .and_then(|v| v.as_object().cloned()),
-    ) {
-        target.extend(fields);
-    }
+    crate::manual_metadata::overlay_text(&mut value, manual);
     value["title"].as_str().map(str::to_owned).unwrap_or(title)
 }
 

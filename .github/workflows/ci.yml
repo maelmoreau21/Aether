@@ -259,7 +259,7 @@ jobs:
           MEDIA_TEST_POSTGRES_URL: postgres://media_test:ci-only-disposable-password@127.0.0.1:5432/media_test?sslmode=disable
         run: |
           cargo test --locked --all-features -p aether-core --test postgres -- --ignored --test-threads=1
-          cargo test --locked --all-features -p aether-core --test search_and_collections -- --ignored
+          cargo test --locked --all-features -p aether-core --test search_and_collections --test manual_metadata -- --ignored
           cargo test --locked --all-features -p aether-core --lib oidc::tests -- --test-threads=1
           cargo test --locked --all-features -p aether-core --test distributed_multi_node -- --test-threads=1
 

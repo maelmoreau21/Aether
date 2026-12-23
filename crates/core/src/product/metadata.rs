@@ -128,16 +128,7 @@ pub(crate) async fn get_metadata(
 
     let lib_options = crate::library_options::LibraryOptions::from_json(&lib_options_raw);
     let mut merged: Value = serde_json::from_str(&editorial_raw).unwrap_or_else(|_| json!({}));
-    if let Some(manual_str) = manual_raw
-        && let Ok(Value::Object(manual_map)) = serde_json::from_str::<Value>(&manual_str)
-        && let Some(obj) = merged.as_object_mut()
-    {
-        for (k, v) in manual_map {
-            if !v.is_null() {
-                obj.insert(k, v);
-            }
-        }
-    }
+    crate::manual_metadata::overlay_text(&mut merged, manual_raw.as_deref());
 
     let mut ext_ids: std::collections::BTreeMap<String, String> =
         serde_json::from_str(&ext_ids_raw).unwrap_or_default();
@@ -316,14 +307,15 @@ pub(crate) async fn metadata(
         normalized_translations.push((norm, tr_val.clone()));
     }
     // A correction scoped to one language must not turn the neutral texts into that language.
-    let previous: Option<Value> =
-        query_scalar::<_, Option<String>>("SELECT manual_json FROM inventory_works WHERE id=?")
+    let (editorial, previous): (String, Option<String>) =
+        query_as("SELECT editorial_json,manual_json FROM inventory_works WHERE id=?")
             .bind(&work)
             .fetch_optional(&auth.store.pool)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-            .flatten()
-            .and_then(|text| serde_json::from_str(&text).ok());
+            .ok_or(StatusCode::NOT_FOUND)?;
+    let editorial: Value = serde_json::from_str(&editorial).unwrap_or(Value::Null);
+    let previous: Option<Value> = previous.and_then(|text| serde_json::from_str(&text).ok());
     let kept = |key: &str| {
         previous
             .as_ref()
@@ -383,8 +375,20 @@ pub(crate) async fn metadata(
         "locked_fields": input.locked_fields,
         "poster_url": input.poster_url,
         "backdrop_url": input.backdrop_url,
-        "provenance": "extension"
+        "provenance": "extension",
+        // Not part of this form: saving a title must not unlock its images.
+        "artwork_locked": kept("artwork_locked"),
     });
+    let mut untouched = vec!["sort_title", "artwork_locked"];
+    if scoped.is_some() {
+        untouched.extend(["title", "tagline", "outline", "plot"]);
+    }
+    let value = crate::manual_metadata::to_store(
+        value.as_object().cloned().unwrap_or_default(),
+        &editorial,
+        &input.locked_fields,
+        &untouched,
+    );
     let mut conn = auth
         .store
         .pool

@@ -32,14 +32,7 @@ pub(super) fn metadata_input(
     }
     let mut editorial: Value =
         serde_json::from_str(&context.editorial_json).unwrap_or_else(|_| json!({}));
-    if let Some(manual) = context
-        .manual_json
-        .as_deref()
-        .and_then(|v| serde_json::from_str::<Value>(v).ok())
-        && let (Some(target), Some(fields)) = (editorial.as_object_mut(), manual.as_object())
-    {
-        target.extend(fields.clone());
-    }
+    crate::manual_metadata::overlay_text(&mut editorial, context.manual_json.as_deref());
     let mut ids: std::collections::BTreeMap<String, String> =
         serde_json::from_str(&context.external_ids_json).unwrap_or_default();
     if let Some(extra) = editorial.get("external_ids").and_then(Value::as_object) {

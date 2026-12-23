@@ -131,14 +131,8 @@ async fn credits(auth: &AuthState, weights: &[(String, f64)]) -> Outcome<Vec<(Va
             let id: String = row.get("id");
             let mut metadata: Value = serde_json::from_str(&row.get::<String, _>("editorial_json"))
                 .unwrap_or(Value::Null);
-            if let Some(manual) = row
-                .get::<Option<String>, _>("manual_json")
-                .and_then(|m| serde_json::from_str::<Value>(&m).ok())
-                .and_then(|m| m.as_object().cloned())
-                && let Some(object) = metadata.as_object_mut()
-            {
-                object.extend(manual);
-            }
+            let manual: Option<String> = row.get("manual_json");
+            crate::manual_metadata::overlay_text(&mut metadata, manual.as_deref());
             if let Some((_, seconds)) = chunk.iter().find(|(work, _)| *work == id) {
                 out.push((metadata, *seconds));
             }

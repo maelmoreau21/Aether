@@ -38,16 +38,8 @@ pub async fn resource_library(
 fn work(row: &sqlx::any::AnyRow) -> Value {
     let mut metadata: Value =
         serde_json::from_str(row.get("editorial_json")).unwrap_or_else(|_| json!({}));
-    if let Some(manual) = row
-        .try_get::<Option<String>, _>("manual_json")
-        .ok()
-        .flatten()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|v| v.as_object().cloned())
-        && let Some(object) = metadata.as_object_mut()
-    {
-        object.extend(manual);
-    }
+    let manual: Option<String> = row.try_get("manual_json").ok().flatten();
+    crate::manual_metadata::overlay_text(&mut metadata, manual.as_deref());
     let kind: String = row.try_get("kind").unwrap_or_else(|_| "film".to_string());
     let season_count: Option<i64> = row.try_get("season_count").ok().flatten();
     let episode_count: Option<i64> = row.try_get("episode_count").ok().flatten();
@@ -312,14 +304,14 @@ fn push_catalogue_filters(
             .push(")>0) ");
     }
     if let Some(collection) = &filter.collection {
-        // The text search spares parsing the metadata of every film. A manual correction replaces
-        // the provider's collection, including when it removes it.
+        // The text search spares parsing the metadata of every film. A correction replaces the
+        // provider's collection; removed by hand, it is an empty object.
         builder
             .push(" AND (instr(w.editorial_json, ")
             .push_bind(collection.clone())
             .push(")>0 OR instr(COALESCE(w.manual_json,''), ")
             .push_bind(collection.clone())
-            .push(")>0) AND json_extract(CASE WHEN instr(COALESCE(w.manual_json,''),'\"collection\":')>0 THEN json_extract(w.manual_json,'$.collection') ELSE json_extract(w.editorial_json,'$.collection') END,'$.id')=")
+            .push(")>0) AND json_extract(COALESCE(json_extract(w.manual_json,'$.collection'),json_extract(w.editorial_json,'$.collection')),'$.id')=")
             .push_bind(collection.clone())
             .push(" ");
     }

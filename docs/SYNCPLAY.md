@@ -1,5 +1,32 @@
 # Watch Party (SyncPlay) — Documentation Technique et Architecture
 
+## Refonte de la synchronisation — 23 décembre 2026
+
+Bugs reproduits puis corrigés avec deux vrais navigateurs contre un vrai Core :
+
+- **Recalage en douceur** : il demandait 0,95×/1,05× à un moteur qui n'acceptait que les vitesses du
+  menu ; il n'avait donc jamais fonctionné et inscrivait un faux changement de vitesse par rafraîchissement.
+- **Mise en tampon** : le groupe s'arrête à **sa** position, plus à celle du participant qui charge. Un
+  chargement n'est signalé qu'après 0,7 s, une seule fois, et la reprise attend 4 s de réserve. Le groupe
+  attend 20 s au plus (`LOADING_PATIENCE`). Un saut coûte un message par écran au lieu d'une cascade
+  pause/reprise.
+- **Écran arrêté seul** (appel, casque, minuterie, lecture automatique refusée) : bouton « Reprendre avec
+  le groupe ». Relancer depuis cet écran ne ramène plus tout le monde en arrière.
+- **Fin de séance, exclusion, séance disparue** : la vidéo continue et les commandes répondent de nouveau.
+  La reconnexion demande au Core si la séance existe encore au lieu d'insister sans fin.
+- **Hôte absent** : après 45 s (`HOST_ABSENCE`), un membre connecté prend le relais.
+- **Départ depuis le lecteur** : la séance démarre à la scène en cours, plus au début.
+- **Lien d'invitation sans effet** (7 ouvertures sur 42 mesurées) : le rafraîchissement du catalogue annulait
+  le lancement. Il fermait aussi le lecteur d'une fiche en pleine lecture ; il ne touche plus à ce qui joue.
+- **Panneau de la séance** : son style avait disparu lors d'un découpage de fichier ; il s'affiche de
+  nouveau par-dessus l'image.
+
+Ajouts : enchaînement pour tout le groupe (file d'attente, puis épisode suivant) avec départ automatique
+quand chacun a chargé (`autoStart`) ; ajout de titres à la file ; demande de contrôle ; messages non lus.
+
+Côté navigateur, `syncplay/party-playback.svelte.ts` est seul à déplacer le lecteur pour le groupe.
+`npm run test:e2e -- party` rejoue le parcours d'un participant.
+
 ## Corrections vérifiables du 2 novembre 2026
 
 - La création HTTP de séance échouait en `500`, même pour un film : sa requête
@@ -53,8 +80,8 @@ réussi, 7 tests Web réussis et `svelte-check` sans erreur ni avertissement.
     - En lecture : $\text{targetPosition} = \text{position\_s} + \frac{(\text{now\_ms} + \text{offset} - \text{updated\_ms})}{1000.0}$
 - **Compensation de dérive douce (Smooth Drift Correction)** :
   - Décalage $< 0.25\,\text{s}$ : aucune correction (`playbackRate = 1.0`).
-  - Décalage modéré ($0.25\,\text{s} \le |\text{drift}| \le 1.5\,\text{s}$) : micro-ajustement de la vitesse de lecture sans coupure sonore (`0.95x` si en avance, `1.05x` si en retard).
-  - Décalage important ($> 1.5\,\text{s}$) : recalage précis via `seek()` instantané.
+  - Décalage modéré ($\le 3\,\text{s}$) : vitesse ajustée de 5 % (10 % au-delà d'une seconde) jusqu'à moins de 0,06 s d'écart.
+  - Décalage important ($> 3\,\text{s}$) : `seek()` en visant plus loin du temps de chargement observé ; au moins 4 s entre deux sauts, délai doublé à chaque nouvel essai (30 s au plus).
 
 ---
 

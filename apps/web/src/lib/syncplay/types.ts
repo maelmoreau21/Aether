@@ -80,6 +80,8 @@ export interface PartyStatePayload {
   positionUpdatedServerMs: number;
   isLocked: boolean;
   waitForBuffering: boolean;
+  /** Waiting only for everyone to load the next title: it starts by itself. */
+  autoStart?: boolean;
   createdAt: number;
 }
 
@@ -101,16 +103,15 @@ export type ClientMessage =
   | { type: 'play'; position: number; countdown?: number }
   | { type: 'pause'; position: number }
   | { type: 'seek'; position: number }
-  | { type: 'reportPosition'; position: number }
   | { type: 'chatMessage'; content: string }
   | { type: 'reaction'; emoji: string }
   | { type: 'requestControl' }
   | { type: 'grantControl'; userId: string }
   | { type: 'revokeControl'; userId: string }
-  | { type: 'changeMedia'; mediaId: string }
+  | { type: 'changeMedia'; mediaId: string; autoStart?: boolean }
   | { type: 'addToQueue'; mediaId: string }
   | { type: 'moveQueueItem'; queueId: string; newIndex: number }
-  | { type: 'playQueueItem'; queueId: string }
+  | { type: 'playQueueItem'; queueId: string; autoStart?: boolean }
   | { type: 'removeFromQueue'; queueId: string }
   | { type: 'createPoll'; question: string; options: string[] }
   | { type: 'votePoll'; pollId: string; optionIndex: number }
@@ -144,6 +145,7 @@ export type ServerMessage =
     }
   | {
       type: 'playbackUpdate';
+      action: 'play' | 'pause' | 'seek' | 'buffering' | 'resume';
       state: PartyState;
       position: number;
       serverEpochMs: number;
@@ -169,6 +171,8 @@ export type ServerMessage =
       userId: string;
       displayName: string;
       reason?: string;
+      /** Left on purpose, rather than disconnected and expected back. */
+      gone: boolean;
     }
   | {
       type: 'memberStatus';
@@ -222,6 +226,8 @@ export type ServerMessage =
       mediaId: string;
       mediaTitle: string;
       causedByName: string;
+      autoStart: boolean;
+      seq: number;
     }
   | {
       type: 'partyEnded';

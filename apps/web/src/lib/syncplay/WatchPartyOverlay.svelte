@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from '../ui/Icon.svelte';
   import type { SyncPartyClient } from './sync-client.svelte';
+  import { session } from '../auth/session';
   import { t } from '../i18n';
   import CommunityDrawer from './CommunityDrawer.svelte';
   import WaitingRoom from './WaitingRoom.svelte';
@@ -8,19 +9,36 @@
   let {
     client,
     controlsVisible = true,
+    detached = null,
+    onRejoin,
     onCloseParty
   }: {
     client: SyncPartyClient;
     /** The reaction bar follows the player controls: it hides with them during playback. */
     controlsVisible?: boolean;
+    /** This screen is stopped while the group plays: refused by the browser, or paused from outside. */
+    detached?: 'blocked' | 'paused' | null;
+    onRejoin?: () => void;
     onCloseParty?: () => void;
   } = $props();
 
+  const openedAt = Date.now() - 1000;
   let drawerOpen = $state(false);
   let muteOverlay = $state(false);
 
+  // Messages received while the panel was closed.
+  let lastRead = $state('');
+  $effect(() => { if (drawerOpen) lastRead = client.messages.at(-1)?.id ?? ''; });
+  const unread = $derived.by(() => {
+    if (drawerOpen) return 0;
+    const read = client.messages.findIndex(m => m.id === lastRead);
+    return client.messages.slice(read + 1).filter(m => m.userId !== $session?.user.id && (read >= 0 || m.createdAt * 1000 > openedAt)).length;
+  });
   const isHost = $derived(client.isHost);
-  const isWaiting = $derived(client.party?.state === 'waiting');
+  // The next title of the group starts by itself: no waiting room between two episodes.
+  const isWaiting = $derived(client.party?.state === 'waiting' && !client.party.autoStart);
+  const loadingNext = $derived(client.party?.state === 'waiting' && client.party.autoStart === true);
+  const missing = $derived(client.members.filter(m => m.isOnline && !m.isReady).map(m => m.displayName));
 
   const onlineMembers = $derived(client.members.filter(m => m.isOnline));
 
@@ -46,6 +64,18 @@
     <Icon name="sparkles" size={16} />
     <span>{client.lastNotification.text}</span>
   </div>
+{/if}
+
+<!-- What this screen is waiting for -->
+{#if !client.connected && client.party}
+  <div class="party-state" role="status">{$t('party_reconnecting')}</div>
+{:else if detached}
+  <button type="button" class="party-state rejoin" onclick={onRejoin}>
+    <Icon name="play" size={20} />
+    <span>{$t(detached === 'blocked' ? 'party_click_to_join' : 'party_rejoin')}</span>
+  </button>
+{:else if loadingNext}
+  <div class="party-state" role="status">{missing.length ? $t('party_loading_next_for', { names: missing.join(', ') }) : $t('party_loading_next')}</div>
 {/if}
 
 <!-- Countdown Display -->
@@ -74,12 +104,14 @@
   >
     <Icon name="users" size={16} />
     <span>{onlineMembers.length}</span>
+    {#if unread}<span class="asking" title={$t('party_unread', { count: unread })}>{unread}</span>{/if}
+    {#if isHost && client.controlRequests.length}<span class="asking" title={$t('party_control_requests')}>{client.controlRequests.length}</span>{/if}
   </button>
 </div>
 
 <!-- Bottom Quick Reactions Bar (when controls are visible or hover) -->
 {#if !isWaiting && !muteOverlay && (controlsVisible || drawerOpen)}
-  <div class="quick-reactions-bar" aria-label={$t('quick_reactions')}>
+  <div class="quick-reactions-bar" class:beside={drawerOpen} aria-label={$t('quick_reactions')}>
     {#each quickEmojis as emoji (emoji)}
       <button
         type="button"
@@ -99,6 +131,35 @@
 {/if}
 
 <style>
+  /* Above the timeline and its preview, beside the panel when it is open. */
+  .quick-reactions-bar { --above: calc(max(20px, env(safe-area-inset-bottom)) + 112px); }
+  @media (max-width: 700px) { .quick-reactions-bar { --above: 184px; } }
+  @media (min-width: 769px) { .quick-reactions-bar.beside { right: calc(min(400px, 100% - 24px) + 28px); } }
+  .party-state {
+    position: absolute;
+    z-index: 7;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    max-width: calc(100% - 40px);
+    padding: 14px 22px;
+    border: 0;
+    border-radius: var(--r-md);
+    background: rgb(17 21 31 / 0.9);
+    color: #f4f6fb;
+    font: 700 15px/1.4 var(--font);
+    text-align: center;
+    pointer-events: none;
+  }
+  .rejoin { min-height: 56px; background: rgb(248 249 252 / 0.96); color: #0b0e18; cursor: pointer; pointer-events: auto; box-shadow: 0 16px 48px rgb(0 0 0 / 0.5); }
+  .rejoin:hover { background: #fff; }
+  .rejoin :global(svg) { fill: currentColor; }
+  .rejoin:focus-visible { outline: 3px solid var(--ac); outline-offset: 3px; }
+  .asking { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--ac); color: #0b0e18; font-size: 12px; font-weight: 800; }
+
   /* Halo — couche Watch Party posée sur le lecteur vidéo.
      Le lecteur est toujours sombre : les surfaces reprennent les valeurs
      littérales du panneau flottant de PlayerControls.svelte ; les états
@@ -229,8 +290,9 @@
   /* Pastille d'ouverture du panneau (pendant la lecture) */
   .party-status-pill {
     position: absolute;
-    top: max(24px, env(safe-area-inset-top));
-    right: 90px;
+    /* Under the top bar, whose right side already has its own buttons. */
+    top: calc(max(24px, env(safe-area-inset-top)) + 60px);
+    right: 36px;
     z-index: 10;
   }
 
@@ -268,7 +330,7 @@
   /* Barre de réactions rapides */
   .quick-reactions-bar {
     position: absolute;
-    bottom: 90px;
+    bottom: var(--above);
     right: 36px;
     display: flex;
     align-items: center;

@@ -342,6 +342,9 @@
 </form>
 
 <style>
+  fieldset.visibility { min-width: 0; margin: 0; padding: 0; border: 0; }
+  /* A finger-sized target around a small cross. */
+  .btn-remove-chip::before { content: ''; position: absolute; inset: -6px; }
   .expiry-note { margin: 4px 0 0; font-size: 13px; line-height: 1.5; color: var(--mu, #9aa3b2); }
 
   .visibility legend {

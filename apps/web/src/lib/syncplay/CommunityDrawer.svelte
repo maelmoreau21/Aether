@@ -2,7 +2,7 @@
   import { session } from '../auth/session';
   import Icon from '../ui/Icon.svelte';
   import type { SyncPartyClient } from './sync-client.svelte';
-  import { initials } from './party-api';
+  import { initials, searchCatalogWorks, type CatalogWorkOption } from './party-api';
   import { t, fmt } from '../i18n';
 
   let { client, isHost, onlineMembers, drawerOpen = $bindable(), muteOverlay = $bindable() }: { client: SyncPartyClient; isHost: boolean; onlineMembers: SyncPartyClient['members']; drawerOpen: boolean; muteOverlay: boolean } = $props();
@@ -10,12 +10,43 @@
   let activeTab = $state<'chat' | 'members' | 'queue' | 'polls'>('chat');
   let chatInput = $state('');
 
+  // What to watch next, added to the queue by whoever has the controls.
+  let queueSearch = $state('');
+  let queueResults = $state<CatalogWorkOption[]>([]);
+  let queueSearched = $state(false);
+  let queueRevision = 0;
+  async function searchQueue(event: SubmitEvent) {
+    event.preventDefault();
+    if (!queueSearch.trim()) return;
+    const revision = ++queueRevision;
+    const works = await searchCatalogWorks(queueSearch);
+    if (revision !== queueRevision) return;
+    queueResults = works ?? [];
+    queueSearched = true;
+  }
+  function addToQueue(work: CatalogWorkOption) {
+    client.addToQueue(work.id);
+    queueRevision++;
+    queueSearch = ''; queueResults = []; queueSearched = false;
+  }
+  let controlAsked = $state(false);
+  $effect(() => { if (client.canControl) controlAsked = false; });
+
   // Poll creation state
   let pollQuestion = $state('');
   let pollOption1 = $state('');
   let pollOption2 = $state('');
   let pollOption3 = $state('');
   let pollCreating = $state(false);
+
+  // Follows the conversation, unless the reader went back up to an older message.
+  let messageList = $state<HTMLDivElement>();
+  let atEnd = true;
+  $effect(() => {
+    void client.messages.length;
+    void activeTab;
+    if (messageList && atEnd) messageList.scrollTop = messageList.scrollHeight;
+  });
 
   function sendChatMessage() {
     if (!chatInput.trim()) return;
@@ -108,7 +139,7 @@
   <div class="drawer-content">
     {#if activeTab === 'chat'}
       <div class="chat-pane">
-        <div class="chat-messages" role="log" aria-live="polite">
+        <div class="chat-messages" role="log" aria-live="polite" bind:this={messageList} onscroll={event => { const list = event.currentTarget; atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40; }}>
           {#each client.messages as msg (msg.id)}
             <div class="chat-bubble" class:is-self={msg.userId === $session?.user.id}>
               <div class="chat-author">
@@ -142,6 +173,11 @@
       </div>
     {:else if activeTab === 'members'}
       <div class="members-pane">
+        {#if client.party?.controlMode === 'request' && !client.canControl}
+          <button type="button" class="btn-send ask-control" disabled={controlAsked} onclick={() => { client.requestControl(); controlAsked = true; }}>
+            {controlAsked ? $t('party_control_asked') : $t('party_request_control')}
+          </button>
+        {/if}
         <div class="members-list">
           {#each client.members as m (m.userId)}
             <div class="member-card" class:offline={!m.isOnline}>
@@ -161,7 +197,7 @@
                     class:online={m.isOnline}
                     class:buffering={m.isOnline && m.isBuffering}
                   ></span>
-                  <span>{m.isOnline ? (m.isBuffering ? 'Chargement…' : $t('online')) : 'Absent'}</span>
+                  <span>{m.isOnline ? (m.isBuffering ? $t('party_member_loading') : $t('online')) : $t('party_member_absent')}</span>
                 </div>
               </div>
 
@@ -172,10 +208,11 @@
                     <button
                       type="button"
                       class="btn-action-small"
+                      class:asked={client.controlRequests.includes(m.userId)}
                       title={m.hasControl ? $t('remove_control') : $t('give_control')}
                       onclick={() => m.hasControl ? client.revokeControl(m.userId) : client.grantControl(m.userId)}
                     >
-                      {m.hasControl ? 'Retirer' : 'Autoriser'}
+                      {m.hasControl ? $t('party_revoke') : client.controlRequests.includes(m.userId) ? $t('party_accept_request') : $t('party_allow')}
                     </button>
                   {/if}
                   <button
@@ -204,6 +241,19 @@
       </div>
     {:else if activeTab === 'queue'}
       <div class="queue-pane">
+        {#if client.canControl}
+          <form class="queue-add" onsubmit={searchQueue}>
+            <input type="search" maxlength="200" placeholder={$t('party_queue_search')} aria-label={$t('party_queue_search')} bind:value={queueSearch} />
+            <button type="submit" class="btn-send" disabled={!queueSearch.trim()}>{$t('party_find')}</button>
+          </form>
+          {#each queueResults as work (work.id)}
+            <button type="button" class="queue-result" onclick={() => addToQueue(work)}>
+              <span>{work.title}{work.year ? ` (${work.year})` : ''}</span><strong>{$t('party_add')}</strong>
+            </button>
+          {:else}
+            {#if queueSearched}<p class="empty-state">{$t('no_results_search')}</p>{/if}
+          {/each}
+        {/if}
         <div class="queue-list">
           {#each client.queue as item, idx (item.id)}
             <div class="queue-card">
@@ -296,7 +346,8 @@
               </button>
             {/if}
           </div>
-        {:else if isHost}
+        {/if}
+        {#if isHost && (!client.poll || client.poll.isClosed)}
           {#if pollCreating}
             <div class="create-poll-form">
               <h4>{$t('create_a_poll')}</h4>
@@ -323,13 +374,13 @@
             </div>
           {:else}
             <div class="empty-state">
-              <p>{$t('no_active_poll')}</p>
+              {#if !client.poll}<p>{$t('no_active_poll')}</p>{/if}
               <button type="button" class="btn-send" onclick={() => (pollCreating = true)}>
                 {$t('create_a_poll')}
               </button>
             </div>
           {/if}
-        {:else}
+        {:else if !client.poll}
           <p class="empty-state">{$t('no_poll_in_progress')}</p>
         {/if}
       </div>
@@ -338,6 +389,42 @@
 </aside>
 
 <style>
+  /* Over the picture, never beside or under it: the film keeps its size. */
+  .community-drawer {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    bottom: 12px;
+    z-index: 18;
+    display: flex;
+    flex-direction: column;
+    width: min(400px, calc(100% - 24px));
+    overflow: hidden;
+    border: 0;
+    border-radius: var(--r-lg);
+    background: rgb(17 21 31 / 0.92);
+    backdrop-filter: blur(24px);
+    box-shadow: 0 20px 60px rgb(0 0 0 / 0.5);
+    color: #eef1f8;
+    font-family: var(--font);
+    animation: slideInRight var(--t-med) var(--ease);
+  }
+  @keyframes slideInRight {
+    from { transform: translateX(24px); opacity: 0; }
+    to { transform: none; opacity: 1; }
+  }
+  .community-drawer button:focus-visible { outline: 2px solid var(--ac); outline-offset: 3px; }
+  @media (max-width: 768px) {
+    .community-drawer { top: auto; right: 0; bottom: 0; left: 0; width: 100%; height: min(72dvh, 100%); border-radius: var(--r-lg) var(--r-lg) 0 0; }
+  }
+  .queue-add { display: flex; gap: 8px; margin-bottom: 12px; }
+  .queue-add input { flex: 1; min-width: 0; min-height: 40px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: rgb(255 255 255 / 0.1); color: inherit; font: inherit; font-size: 14px; }
+  .queue-result { display: flex; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; margin-bottom: 6px; padding: 10px 12px; border: 0; border-radius: var(--r-sm); background: rgb(255 255 255 / 0.06); color: inherit; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+  .queue-result:hover { background: rgb(255 255 255 / 0.14); }
+  .queue-result:focus-visible, .queue-add input:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
+  .ask-control { width: 100%; margin-bottom: 12px; }
+  .asked { background: var(--ac); color: #0b0e18; }
+
   .card-avatar {
     flex-shrink: 0;
     width: 40px;

@@ -1063,4 +1063,8 @@
     border-color: rgba(239, 68, 68, 0.35);
     color: #fca5a5;
   }
+
+  .secondary-btn:hover:not(:disabled) { background: var(--pn-3); }
+
+  .danger-btn:hover:not(:disabled) { background: rgba(239, 68, 68, 0.26); }
 </style>

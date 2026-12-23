@@ -13,6 +13,25 @@ pub(super) const DEFAULT_INVITE_EXPIRY_SECONDS: i64 = 86400; // 24 hours
 pub(super) const MIN_INVITE_EXPIRY_SECONDS: i64 = 60;
 pub(super) const MAX_INVITE_EXPIRY_SECONDS: i64 = 7 * 86400;
 
+/// How long the room waits for a member who is loading before going on without them, and for
+/// everyone to load the next title before starting it.
+pub(super) const LOADING_PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
+/// How long a host may be disconnected (reload, network change) before someone else takes over.
+pub(super) const HOST_ABSENCE: std::time::Duration = std::time::Duration::from_secs(45);
+/// Countdown before the next title starts by itself.
+pub(super) const AUTO_START_COUNTDOWN_S: u32 = 3;
+/// No title is longer than a week: keeps a client from storing an absurd position.
+const MAX_POSITION_S: f64 = 7.0 * 86_400.0;
+
+/// A position sent by a client, made usable.
+pub(super) fn valid_position(position: f64) -> f64 {
+    if position.is_finite() {
+        position.clamp(0.0, MAX_POSITION_S)
+    } else {
+        0.0
+    }
+}
+
 /// A session name as shown to its members: trimmed, printable, bounded.
 pub(super) fn party_name(raw: &str) -> Option<String> {
     let name: String = raw

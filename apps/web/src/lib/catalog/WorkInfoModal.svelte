@@ -396,6 +396,8 @@
     max-width: 800px;
   }
 
+  .modal-card.info-card { max-width: 860px; }
+
   .modal-header {
     display: flex;
     align-items: center;

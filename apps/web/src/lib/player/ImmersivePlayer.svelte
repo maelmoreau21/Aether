@@ -25,7 +25,7 @@
   import { revalidateMediaDescriptor } from '../catalog/api';
   import { bufferedAhead } from './startup-buffer';
   import { SyncPartyClient } from '../syncplay/sync-client.svelte';
-  import { applyPartyPlayback } from '../syncplay/player-sync';
+  import { PartyPlayback } from '../syncplay/party-playback.svelte';
   import WatchPartyOverlay from '../syncplay/WatchPartyOverlay.svelte';
   import WatchPartyModal from '../syncplay/WatchPartyModal.svelte';
   import { t } from '../i18n';
@@ -39,7 +39,8 @@
   import { Attendance } from './still-watching';
   import { VideoSession } from './media-session';
   import { imagePreviewUrl } from '../catalog/image-url';
-  let { catalogue, createPlayer, nextTitle, nextLabel = '', nextImage = '', onNext, onClose }: {
+  import { rememberVolume, rememberedVolume } from './volume';
+  let { catalogue, createPlayer, nextTitle, nextLabel = '', nextImage = '', onNext, onClose, nextWorkId, onPartyMedia }: {
     catalogue: Media[]; createPlayer: PlayerFactory; nextTitle?: string;
     /** « Saison 1 · Épisode 3 » de l'épisode suivant. */
     nextLabel?: string;
@@ -47,6 +48,10 @@
     nextImage?: string;
     onNext?: () => void;
     onClose?: () => void;
+    /** The next episode, so that the organiser can take the whole group to it. */
+    nextWorkId?: string;
+    /** The group moved to another title, loaded here without the page having chosen it. */
+    onPartyMedia?: (media: Media) => void;
   } = $props();
   let autoplayNext = $state(false);
   const attendance = new Attendance();
@@ -59,6 +64,9 @@
   let skipBackSeconds = $state(10);
   let skipForwardSeconds = $state(10);
   let syncClient = $state<SyncPartyClient | null>(null);
+  let party = $state<PartyPlayback | null>(null);
+  /** The group changed title while this one was still loading. */
+  let pendingMedia: Media | undefined;
   let dialog: HTMLDialogElement;
   let surface: HTMLDivElement;
   let video: HTMLVideoElement;
@@ -88,6 +96,8 @@
   let opened = $state(false);
   let active = $state<Media | undefined>();
   let busy = $state(false);
+  /** Playback was asked for and waits for data: pausing or seeking stays possible meanwhile. */
+  let starting = $state(false);
   let error = $state('');
   let errorKind = $state<PlaybackFailureKind | ''>('');
   let notice = $state('');
@@ -141,6 +151,8 @@
   let visible = $state(true);
   let keyboardPinned = $state(false);
   let paused = $state(true);
+  /** What the play button shows, and what every play or pause command refers to. */
+  const stopped = $derived(paused && !starting);
   let playback = $state<PlaybackState>({ position: 0, duration: 0, paused: true, volume: 1, speed: 1 });
   // Fin de la plage déjà chargée, exprimée dans le temps du lecteur (pas de la balise vidéo).
   let bufferedUntil = $state(0);
@@ -172,7 +184,7 @@
     notice = $t('remote_command_from', { name: command.fromName });
     if (command.action === 'stop') { close(); return; }
     if (command.action === 'seek' && command.position !== undefined) { seek(command.position); reportRemote(true); return; }
-    if ((command.action === 'play') === paused) togglePlayback();
+    if ((command.action === 'play') === stopped) togglePlayback();
   }
   /** Hands this title over to another device at the current position. */
   function sendTo(device: RemoteDevice) {
@@ -198,21 +210,7 @@
       transcodeInfo = { height: running.plan.height, kbps: running.plan.kbps, reason: running.plan.reason, encoder: running.encoder, tonemap: running.tonemap };
     }
     if (!busy) { progressTracker?.save(playback); reportRemote(); }
-    if (!busy && !paused && syncClient?.connected && syncClient.party?.state === 'playing'
-      && syncClient.party.positionUpdatedServerMs <= syncClient.getCurrentServerEpochMs()) {
-      const correction = syncClient.evaluateDrift(playback.position);
-      if (correction.action === 'rate') {
-        const changed = Math.abs(snapshot.speed - correction.playbackRate) > .001;
-        engine.setSpeed(correction.playbackRate);
-        if (changed) collector?.event('speed_change', { origin: 'sync' });
-      } else if (correction.action === 'seek') {
-        measuredSeek(correction.targetPosition, 'seek', 'sync');
-        engine.setSpeed(1.0);
-      } else if (video.playbackRate !== 1.0) {
-        engine.setSpeed(1.0);
-        collector?.event('speed_change', { origin: 'sync' });
-      }
-    }
+    party?.tick();
   }
   function bufferedEnd(position: number): number {
     if (!video) return position;
@@ -244,8 +242,8 @@
     untrack(() => {
       mediaSession ??= new VideoSession();
       mediaSession.describe(item.title, item.workId && !item.synthetic ? imagePreviewUrl(`/api/v1/works/${encodeURIComponent(item.workId)}/poster`, 640) : '', {
-        play: here(() => { if (paused) togglePlayback(); }),
-        pause: here(() => { if (!paused) togglePlayback(); }),
+        play: here(() => { if (stopped) togglePlayback(); }),
+        pause: here(() => { if (!stopped) togglePlayback(); }),
         stop: here(() => close()),
         seekbackward: here(details => seek(Math.max(0, playback.position - (details.seekOffset ?? skipBackSeconds)))),
         seekforward: here(details => seek(Math.min(playback.duration, playback.position + (details.seekOffset ?? skipForwardSeconds)))),
@@ -447,11 +445,23 @@
     engine?.pause();
     // An equivalent copy is the same file or the same runtime: a codec, container or
     // permission refusal would only repeat on it, so skip the detour and say why.
-    const show = () => { errorKind = kind ?? ''; error = message; busy = false; sync(); wake(); };
+    // Nobody should wait for a screen that cannot play.
+    const show = () => { errorKind = kind ?? ''; error = message; busy = false; party?.setLoaded(false); sync(); wake(); };
     if (!failoverHelps(kind)) { show(); return; }
     void tryAutomaticFailover().then(recovered => {
       if (!recovered && opened) show();
     });
+  }
+  /** Starts playing, unless the viewer changes their mind while the data arrives. */
+  async function start(player: Player) {
+    starting = true;
+    try { await player.play(); }
+    catch (cause) {
+      if (!starting) return;
+      // Opened from another device or a link: the browser wants a click on this page first.
+      if (cause instanceof DOMException && cause.name === 'NotAllowedError') { notice = $t('press_play_to_start'); return; }
+      throw cause;
+    } finally { starting = false; }
   }
   async function action(operation: (player: Player) => void | Promise<void>) {
     if (!engine || busy) return;
@@ -463,7 +473,7 @@
         else fail(e instanceof Error ? e.message : String(e), failureKindOf(e));
       }
     }
-    finally { if (current === generation) { busy = false; sync(); wake(); } }
+    finally { if (current === generation) { busy = false; settled(); } }
   }
   async function prepare(media: Media, restore?: PlaybackState, failoverNotice?: string) {
     const current = generation;
@@ -473,6 +483,7 @@
     if (media.requestedId) triedMediaIds.add(media.requestedId);
     if (media.failoverFrom) triedMediaIds.add(media.failoverFrom);
     busy = true; error = ''; notice = ''; wake();
+    party?.setLoaded(false);
     try {
       // Progress and account preferences are independent reads. Start both
       // before choosing a track so a cold preferences request does not delay
@@ -547,17 +558,21 @@
       presence?.stop();presence=undefined;
       if(media.workId&&!media.synthetic)presence=new PlaybackPresence(media.workId,()=>engine?.state(),cmd=>{if(cmd==='stop'){close();}else if(cmd==='pause'){engine?.pause();sync();presence?.ping();}else if(cmd==='play'){void engine?.play().then(()=>{sync();presence?.ping();}).catch(()=>{});}});
       if (syncClient) {
-        await applyPartyPlayback(engine, syncClient.party?.state === 'playing'
-          && syncClient.party.positionUpdatedServerMs <= syncClient.getCurrentServerEpochMs() ? 'playing' : 'paused',
-          syncClient.getComputedPartyPosition());
-        syncClient.setReady(true);
-        syncClient.setBuffering(false, engine.state().position);
+        // The group decides when to start; `finally` hands the loaded player over to it.
+        party?.setLoaded(true);
       } else if (!restore || !restore.paused) {
         if (error || engine.playbackInfo?.().method === 'unknown') return;
-        await engine.play();
+        await start(engine);
       }
     } catch (e) { if (current === generation) fail(e instanceof Error ? e.message : String(e), failureKindOf(e)); }
-    finally { if (current === generation) { busy = false; sync(); wake(); } }
+    finally { if (current === generation) { busy = false; settled(); } }
+  }
+  /** Loading or changing a track is over: catch up with what the group did meanwhile. */
+  function settled() {
+    const next = pendingMedia; pendingMedia = undefined;
+    if (next && next.id !== active?.id) { changeMedia(next); return; }
+    if (!error) void party?.apply();
+    sync(); wake();
   }
   function readPlaybackPreferences() {
     const languages = languageDefaults(preferences());
@@ -668,6 +683,7 @@
     // Requested synchronously from the opening user gesture, before any network await.
     requestFullscreen();
     engine = createPlayer(video, (message, kind) => { if (current === generation) fail(message, kind); });
+    engine.setVolume(rememberedVolume());
     engine.setStatusListener?.(message=>{if(current===generation)loadStage=message;});
     if (media instanceof Promise) {
       void media.then(item => { if (current === generation && opened) { active = item; void prepare(item); } })
@@ -678,10 +694,7 @@
   export function close() {
     if (!opened) return;
     collector?.stop(); collector = undefined; collectorWork = '';
-    if (syncClient) {
-      syncClient.leave();
-      syncClient = null;
-    }
+    leaveParty();
     if (engine) progressTracker?.save(engine.state(), true);
     progressTracker = undefined;
     presence?.stop();presence=undefined;
@@ -708,7 +721,8 @@
   }
   export function changeMedia(media: Media, requireOpen = false) {
     if (!opened) { if (!requireOpen) open(media); return; }
-    if (!engine || busy) return;
+    if (!engine) return;
+    if (busy) { if (syncClient) pendingMedia = media; return; }
     askingStillWatching = false;
     generation++;
     collector?.stop(); collector = undefined; collectorWork = '';
@@ -723,62 +737,67 @@
     void prepare(media);
   }
   export function reportError(message: string) { fail(message); }
-  /** The host keeps the scene: once the new session is connected, it starts where playback was. */
+  /** The host keeps the scene: once connected, the waiting room is moved to where playback was. */
   function startPartyFromPlayer(partyId: string) {
     partyModal = false;
     const current = active;
     if (!current) return;
-    const position = playback.position;
-    joinParty(partyId, current);
-    const client = syncClient;
-    const started = Date.now();
-    const timer = setInterval(() => {
-      if (syncClient !== client || !client || Date.now() - started > 15000) { clearInterval(timer); return; }
-      if (client.connected) { clearInterval(timer); if (position > 1) client.seek(position); }
-    }, 250);
+    joinParty(partyId, current, playback.position);
   }
-  export function joinParty(partyId: string, media: Media | Promise<Media>) {
-    if (syncClient) {
-      syncClient.leave();
-      syncClient = null;
-    }
-    syncClient = new SyncPartyClient(partyId, $session?.user.id ?? '');
-    setupSyncClientHooks();
+  function leaveParty(tellServer = true) {
+    const client = syncClient;
+    pendingMedia = undefined;
+    party?.destroy(); party = null;
+    syncClient = null;
+    if (!client) return;
+    if (tellServer) client.leave(); else client.destroy();
+  }
+  /** The group is over for this screen: what is playing here belongs to the viewer again. */
+  function partyOver(message: string) {
+    leaveParty(false);
+    notice = message;
+    wake();
+  }
+  export function joinParty(partyId: string, media: Media | Promise<Media>, scene = 0) {
+    leaveParty();
+    const client = new SyncPartyClient(partyId, $session?.user.id ?? '');
+    syncClient = client;
+    const mine = <T extends unknown[]>(run: (...values: T) => void) => (...values: T) => { if (syncClient === client) run(...values); };
+    const group = new PartyPlayback(client, {
+      player: () => (opened ? engine : undefined),
+      busy: () => busy || Boolean(error),
+      stalled: () => video.readyState < 3 && !video.ended,
+      ahead: () => bufferedAhead(video),
+      onJump: (to, from) => collector?.seek(to, from, 'seek', 'sync'),
+      onProblem: message => { notice = message; }
+    });
+    party = group;
+    client.onPlaybackUpdate = mine(() => {
+      if (video.ended && active && !collector) collect(active);
+      void group.apply().then(() => { if (party === group) sync(); });
+    });
+    client.onSnapshot = mine(() => {
+      if (scene > 1 && client.isHost && client.party?.state === 'waiting') client.seek(scene);
+      scene = 0;
+      group.reconnected();
+    });
+    client.onError = mine(message => { notice = message; wake(); });
+    client.onPartyEnded = mine(partyOver);
+    client.onKicked = mine(() => partyOver($t('party_removed')));
+    client.onMediaChanged = mine((id: string) => {
+      const found = catalogue.find(m => m.id === id || m.workId === id);
+      void (found ? Promise.resolve(found) : revalidateMediaDescriptor(id)).then(item => {
+        // A newer change may have arrived while this one was being described.
+        if (syncClient !== client || !opened || client.party?.mediaId !== id) return;
+        onPartyMedia?.(item);
+        changeMedia(item);
+      }).catch(cause => { if (syncClient === client) notice = cause instanceof Error ? cause.message : $t('media_unavailable'); });
+    });
     if (!opened) open(media);
     else if (media instanceof Promise) {
-      const client = syncClient;
       void media.then(item => { if (syncClient === client && opened) changeMedia(item); })
         .catch(cause => { if (syncClient === client) fail(cause instanceof Error ? cause.message : String(cause), failureKindOf(cause)); });
     } else changeMedia(media);
-  }
-  function setupSyncClientHooks() {
-    if (!syncClient) return;
-    const client = syncClient;
-    syncClient.onPlaybackUpdate = (state, position) => {
-      // Received commands apply locally even in host_only mode. Never send a
-      // command back through the user-control path (which caused seek loops).
-      if (!engine || busy) return;
-      if (state === 'playing' && video.ended && active && !collector) collect(active);
-      const before = engine.state().position;
-      client.setReady(true);
-      void applyPartyPlayback(engine, state, position).then(() => {
-        if (engine && Math.abs(engine.state().position - before) > 1) collector?.seek(engine.state().position, before, 'seek', 'sync');
-      }).catch(cause => {
-        notice = cause instanceof Error ? cause.message : $t('group_playback_unavailable');
-      });
-    };
-    syncClient.onMediaChanged = (newMediaId) => {
-      const found = catalogue.find(m => m.id === newMediaId || m.workId === newMediaId);
-      if (found) changeMedia(found);
-      else void revalidateMediaDescriptor(newMediaId).then(media => {
-        if (syncClient === client && opened) changeMedia(media);
-      }).catch(cause => { notice = cause instanceof Error ? cause.message : $t('media_unavailable'); });
-    };
-  }
-  function reportBuffering(buffering: boolean) {
-    if (!busy && engine && syncClient?.connected) {
-      syncClient.setBuffering(buffering, engine.state().position);
-    }
   }
 
   function requestFullscreen() {
@@ -792,15 +811,22 @@
     else requestFullscreen();
     wake();
   }
+  /** Whether this viewer may act on the group; says why not. */
+  function mayControl(): boolean {
+    if (!syncClient || syncClient.canControl) return true;
+    notice = $t(syncClient.party?.controlMode === 'request' ? 'party_ask_for_control' : 'controls_reserved_for_the_organiser');
+    wake();
+    return false;
+  }
   function togglePlayback() {
-    if (syncClient && !syncClient.canControl) {
-      notice = $t('controls_reserved_for_the_organiser');
-      wake();
-      return;
-    }
+    // This screen alone is stopped: come back to the group, instead of taking everyone back here.
+    if (party && !error && paused && party.goal()?.playing) { party.rejoin(); wake(); return; }
+    if (!error && !mayControl()) return;
+    if (starting) { starting = false; engine?.pause(); sync(); return; }
     if (video.ended && active && !collector) collect(active);
-    if (syncClient) {
-      if (paused) syncClient.play(playback.position);
+    if (syncClient && !error) {
+      const over = playback.duration > 0 && playback.position >= playback.duration - 0.5;
+      if (paused) syncClient.play(over ? 0 : playback.position);
       else syncClient.pause(playback.position);
       return;
     }
@@ -808,21 +834,20 @@
       void prepare(active, { ...playback, paused: false });
       return;
     }
-    void action(async player => { if (player.state().paused) await player.play(); else player.pause(); });
+    void action(async player => { if (player.state().paused) await start(player); else player.pause(); });
   }
-  function volume(value: number) { engine?.setVolume(value); if (value > 0) previousVolume = value; sync(); wake(); }
+  function volume(value: number) { engine?.setVolume(value); if (value > 0) { previousVolume = value; rememberVolume(value); } sync(); wake(); }
   function mute() { volume(playback.volume === 0 ? previousVolume || 1 : 0); }
   function seek(value: number, kind: EventKind = 'seek', reveal = true) {
-    if (syncClient && !syncClient.canControl) {
-      notice = $t('controls_reserved_for_the_organiser');
-      wake();
-      return;
-    }
+    if (!mayControl()) return;
     if (syncClient) {
       syncClient.seek(value);
+      // Shown at once: pressing the arrow three times must add up, not ask three times for the same place.
+      playback = { ...playback, position: value };
+      if (reveal) wake();
       return;
     }
-    if (!busy) { measuredSeek(value, kind); sync(); if (reveal) wake(); }
+    if (!busy || starting) { measuredSeek(value, kind); sync(); if (reveal) wake(); }
   }
   function selectAudio(id: string) {
     const current = generation;
@@ -891,7 +916,7 @@
   }
   /** Media keys of keyboards and TV remotes, whatever has the focus. */
   function mediaKey(key: TvKey | null): boolean {
-    if (key === 'playPause' || (key === 'play' && paused) || (key === 'pause' && !paused)) togglePlayback();
+    if (key === 'playPause' || (key === 'play' && stopped) || (key === 'pause' && !stopped)) togglePlayback();
     else if (key === 'play' || key === 'pause') wake();
     else if (key === 'stop') close();
     else if (key === 'forward') seek(Math.min(playback.duration, playback.position + skipForwardSeconds));
@@ -988,7 +1013,16 @@
     sync(); if (engine) progressTracker?.save(engine.state(), true, true);
     if (sleepTimer.kind === 'end') { sleepTimer = SLEEP_OFF; notice = $t('sleep_timer_paused_playback'); return; }
     if (repeat && active && engine && !syncClient && !error && engine.playbackInfo?.().method !== 'unknown') { collect(active); engine.seek(0); void engine.play().catch(cause => fail(String(cause))); return; }
-    if (syncClient || !autoplayNext || !onNext) return;
+    if (syncClient) {
+      // One screen speaks for the group, or each would skip a title.
+      if (!syncClient.isHost) return;
+      const queued = syncClient.queue[0];
+      if (queued) syncClient.playQueueItem(queued.id, true);
+      else if (autoplayNext && nextWorkId) syncClient.changeMedia(nextWorkId, true);
+      else syncClient.pause(playback.duration);
+      return;
+    }
+    if (!autoplayNext || !onNext) return;
     if (attendance.episodeEnded() && preferences().askStillWatching !== false) { menu = null; askingStillWatching = true; return; }
     onNext();
   }
@@ -1041,9 +1075,9 @@
       style:--sub-shadow={activeSubtitleCss.textShadow}
       ontimeupdate={sync}
       ondurationchange={sync}
-      onwaiting={() => reportBuffering(true)}
-      oncanplay={() => reportBuffering(false)}
-      onplaying={() => reportBuffering(false)}
+      onwaiting={() => party?.stalled()}
+      oncanplay={() => party?.ready()}
+      onplaying={() => party?.ready()}
       onplay={sync}
       onprogress={sync}
       onpause={() => { sync(); if (!busy && engine) progressTracker?.save(engine.state(), true); }}
@@ -1059,7 +1093,7 @@
       <button class="return" aria-label={$t('back_to_home')} onclick={close}><Icon name="back" size={24} /></button>
       <div class="title"><span>{active?.title ?? $t('your_session')}</span></div>
       {#if active && !active.synthetic}<ReportButton variant="player" workId={active.workId} assetId={active.id} title={active.title} positionSeconds={playback.position} context={() => ({ engine: engine?.playbackInfo?.().method, audioTrackId: selectedSource?.reportTrackId, subtitleTrackId: active?.subtitles.find(track => track.id === subtitle)?.reportTrackId })} />{/if}
-      {#if nextTitle && onNext && !syncClient}<div class="next-episode"><label title={nextTitle}><input type="checkbox" bind:checked={autoplayNext} onchange={() => savePreferences({ autoplayNextEpisode: autoplayNext })} /> {$t('play_next_automatically')}</label></div>{/if}
+      {#if nextTitle && onNext && (!syncClient || syncClient.isHost)}<div class="next-episode"><label title={nextTitle}><input type="checkbox" bind:checked={autoplayNext} onchange={() => savePreferences({ autoplayNextEpisode: autoplayNext })} /> {$t('play_next_automatically')}</label></div>{/if}
       {#if $watchTogetherEnabled && active && !active.synthetic && !syncClient}<button type="button" class="watch-together" title={$t('watch_together_from_player')} aria-label={$t('watch_together')} onclick={() => { menu = null; partyModal = true; }}><Icon name="users" size={20} /></button>{/if}
       {#if active?.workId && !active.synthetic && !syncClient && sendTargets.length}
         <div class="send-to">
@@ -1102,16 +1136,16 @@
     <StreamStatistics bind:statistics {busy} {error} {wake} {active} {subtitle} {audio} {transcodeInfo} {paused} {playback} {metrics} {selectedSource} {loadStage} />
     <p class="fullscreen-notice" role="status">{notice}</p>
     {#if syncClient}
-      <WatchPartyOverlay client={syncClient} controlsVisible={visible} onCloseParty={() => { syncClient?.leave(); syncClient = null; }} />
+      <WatchPartyOverlay client={syncClient} detached={party?.detached ?? null} onRejoin={() => { party?.rejoin(); wake(); }} controlsVisible={visible} onCloseParty={() => leaveParty()} />
     {/if}
     {#if partyModal && active && $watchTogetherEnabled}
       <WatchPartyModal mediaId={active.workId ?? active.id} mediaTitle={active.title} onClose={() => partyModal = false} onJoinParty={partyId => startPartyFromPlayer(partyId)} />
     {/if}
-    {#if active}<PlayerControls bind:this={controls} bind:menu {audioOffset} {subtitleOffset} onAudioOffset={(v) => offset('audio', v)} onSubtitleOffset={(v) => offset('subtitle', v)} {subtitleStyle} onSubtitleStyle={updateSubtitleStyle} state={playback} media={active} {catalogue} {audio} {subtitle} {visible} {busy} {fullscreen}
+    {#if active}<PlayerControls bind:this={controls} bind:menu {audioOffset} {subtitleOffset} onAudioOffset={(v) => offset('audio', v)} onSubtitleOffset={(v) => offset('subtitle', v)} {subtitleStyle} onSubtitleStyle={updateSubtitleStyle} state={{ ...playback, paused: stopped }} media={active} {catalogue} {audio} {subtitle} {visible} busy={busy && !starting} {fullscreen}
       {skipBackSeconds} {skipForwardSeconds}
       {aspectRatio} onAspectRatio={r => aspectRatio = r} {repeat} onRepeat={r => repeat = r} onStats={() => { statistics = true; wake(); }}
       onPlay={togglePlayback} onVolume={volume} onMute={mute} onSeek={seek} onAudio={selectAudio} onSubtitle={selectSubtitle} onSource={selectSource}
-      onSpeed={speed => action(player => { player.setSpeed(speed); collector?.event('speed_change'); })} onFullscreen={toggleFullscreen} onWake={wake}
+      onSpeed={speed => { if (syncClient) { notice = $t('party_speed_shared'); wake(); return; } void action(player => { player.setSpeed(speed); collector?.event('speed_change'); }); }} onFullscreen={toggleFullscreen} onWake={wake}
       {pip} onPictureInPicture={pipAvailable ? togglePictureInPicture : undefined}
       buffered={bufferedUntil} hideCreditsSkip={showNextCard}
       {quality} {maxKbps} onQuality={setQuality} onMaxKbps={setMaxBitrate} transcode={transcodeInfo}
@@ -1233,7 +1267,9 @@
     text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9);
   }
 
-  .loading { z-index:5; }
+  /* Only a wait worth mentioning: resuming usually takes a few milliseconds. */
+  .loading { z-index:5; animation: loading-in 160ms ease 300ms backwards; }
+  @keyframes loading-in { from { opacity: 0; } }
 
   .loading button { pointer-events:auto;min-height:44px;padding:10px 20px; }
 

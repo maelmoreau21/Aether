@@ -9,6 +9,7 @@
   import { session } from '../auth/session';
   import { playbackIds, type Work } from './api';
   import type { Media } from '../player/types';
+  import { copyText } from '../ui/copy-text';
   import Icon from '../ui/Icon.svelte';
   import { dismissibleDetails } from '../ui/dismissible-details';
   import { t } from '../i18n';
@@ -129,36 +130,10 @@
     }
   }
 
-  function copyText(key: string, text: string) {
-    const markCopied = () => {
-      copiedKey = key;
-      setTimeout(() => { if (copiedKey === key) copiedKey = ''; }, 2000);
-    };
-    if (navigator?.clipboard?.writeText) {
-      void navigator.clipboard.writeText(text).then(markCopied).catch(() => {
-        fallbackCopyText(text, markCopied);
-      });
-      return;
-    }
-    fallbackCopyText(text, markCopied);
-  }
-
-  function fallbackCopyText(text: string, onSuccess: () => void) {
-    if (typeof document === 'undefined') return;
-    const area = document.createElement('textarea');
-    area.value = text;
-    area.setAttribute('readonly', '');
-    area.style.position = 'fixed';
-    area.style.opacity = '0';
-    document.body.appendChild(area);
-    area.select();
-    try {
-      if (document.execCommand('copy')) onSuccess();
-    } catch {
-      // Ignore copy errors when clipboard access is blocked.
-    } finally {
-      area.remove();
-    }
+  async function copyValue(key: string, text: string) {
+    if (!await copyText(text)) return;
+    copiedKey = key;
+    setTimeout(() => { if (copiedKey === key) copiedKey = ''; }, 2000);
   }
 
   function handleKeydown(event: KeyboardEvent) {
@@ -447,7 +422,7 @@
 
 <!-- Modal: Informations média (fichiers par version : Media Node, chemin, pistes, conteneur) -->
 {#if infoOpen}
-  <WorkInfoModal {work} {selectedMedia} {copiedKey} {detailsById} {assetIds} {closeInfo} {copyText} {loadDetails} />
+  <WorkInfoModal {work} {selectedMedia} {copiedKey} {detailsById} {assetIds} {closeInfo} copyText={copyValue} {loadDetails} />
 {/if}
 
 <!-- Modal: Modifier les métadonnées (Admin) -->

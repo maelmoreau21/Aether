@@ -822,7 +822,8 @@ export class NativePlayer implements Player {
       if (typeof VTTCue !== 'undefined' && cue instanceof VTTCue) { cue.snapToLines = false; cue.line = line; }
     }
   }
-  setSpeed(speed: number) { if ([0.5, 1, 1.5, 2].includes(speed)) this.video.playbackRate = speed; }
+  /** The speeds of the menu, and the slight ones that realign a screen with its group. */
+  setSpeed(speed: number) { if ([0.5, 1, 1.5, 2].includes(speed) || (speed >= 0.9 && speed <= 1.1)) this.video.playbackRate = speed; }
   destroy() {
     this.destroyed = true;
     this.subtitleAbort?.abort();

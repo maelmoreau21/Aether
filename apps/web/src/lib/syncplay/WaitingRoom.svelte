@@ -6,14 +6,16 @@
   import { initials, partyInviteUrl } from './party-api';
   import { t } from '../i18n';
   import { resolve } from '$app/paths';
+  import { copyText } from '../ui/copy-text';
 
   let { client, isHost, onCloseParty }: { client: SyncPartyClient; isHost: boolean; onCloseParty?: () => void } = $props();
 
   const selfMember = $derived(client.members.find(m => m.userId === $session?.user.id));
   const isReady = $derived(selfMember?.isReady ?? false);
-  const allReady = $derived(
-    client.members.length > 0 && client.members.every(m => m.isReady || m.role === 'host')
-  );
+  // Someone who closed the page is not waited for: they join when they come back.
+  const allReady = $derived(client.members.every(m => m.isReady || !m.isOnline || m.role === 'host'));
+  let copied = $state(false);
+  let link = $state('');
 
   function toggleReady() {
     client.setReady(!isReady);
@@ -22,15 +24,17 @@
   function startParty() {
     if (!isHost) return;
     // Launch with a 3-second countdown
-    client.play(0, 3);
+    // Started from the player, the session resumes where the organiser was.
+    client.play(client.party?.position ?? 0, 3);
   }
 
-  function copyInviteLink() {
-    if (typeof window === 'undefined' || !client.party) return;
+  async function copyInviteLink() {
+    if (!client.party) return;
     const url = partyInviteUrl(`${window.location.origin}${resolve('/')}`, client.party.id);
-    if (navigator?.clipboard) {
-      void navigator.clipboard.writeText(url);
-    }
+    copied = await copyText(url);
+    // Copying refused: show the address, to select it by hand.
+    link = copied ? '' : url;
+    if (copied) setTimeout(() => { copied = false; }, 2500);
   }
 
   function updateControlMode(mode: ControlMode) {
@@ -64,14 +68,15 @@
       <div class="lobby-header">
         <h3>{$t('participants', { count: client.members.length })}</h3>
         <button type="button" class="btn-copy-invite" onclick={copyInviteLink}>
-          <Icon name="copy" size={14} />
-          <span>{$t('copy_the_invitation_link')}</span>
+          <Icon name={copied ? 'check' : 'copy'} size={14} />
+          <span aria-live="polite">{copied ? $t('party_link_copied') : $t('copy_the_invitation_link')}</span>
         </button>
       </div>
+      {#if link}<input class="invite-link" readonly value={link} aria-label={$t('copy_the_invitation_link')} onfocus={event => event.currentTarget.select()} />{/if}
 
       <div class="members-grid">
         {#each client.members as member (member.userId)}
-          <div class="member-pill" class:is-ready={member.isReady} class:is-host={member.role === 'host'}>
+          <div class="member-pill" class:absent={!member.isOnline} class:is-ready={member.isReady} class:is-host={member.role === 'host'}>
             <div class="member-avatar">
               {initials(member.displayName)}
             </div>
@@ -80,6 +85,8 @@
               <span class="member-role">
                 {#if member.role === 'host'}
                   <Icon name="star" size={14} /> {$t('organiser')}
+                {:else if !member.isOnline}
+                  {$t('party_member_absent')}
                 {:else if member.isReady}
                   <Icon name="check" size={14} /> {$t('ready')}
                 {:else}
@@ -146,7 +153,7 @@
         <button
           type="button"
           class="btn-start"
-          disabled={!allReady && client.members.length > 1}
+          disabled={!allReady}
           onclick={startParty}
         >
           <Icon name="play" size={20} />
@@ -169,6 +176,9 @@
 </div>
 
 <style>
+  .absent { opacity: 0.55; }
+  .invite-link { width: 100%; min-height: 40px; margin-bottom: 12px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: rgb(255 255 255 / 0.08); color: inherit; font: inherit; font-size: 13px; }
+
   /* Salon d'attente */
   .waiting-room-overlay {
     position: absolute;

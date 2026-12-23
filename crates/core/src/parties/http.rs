@@ -611,6 +611,7 @@ pub(super) async fn leave_party(
             user_id: actor.user.id.clone(),
             display_name,
             reason: Some("A quitté la séance".to_string()),
+            gone: true,
         });
 
         // The host role passes to someone still connected; nobody left ends the party.
@@ -728,7 +729,8 @@ pub(super) async fn update_party_settings(
             .unwrap_or(None)
             .unwrap_or_else(|| room.host_user_id.clone());
 
-    let payload = room.to_state_payload(host_name);
+    let payload = room.to_state_payload(host_name.clone());
+    let _ = room.broadcast_tx.send(room.snapshot(host_name));
 
     Ok(Json(json!({ "party": payload })))
 }

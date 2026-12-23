@@ -10,13 +10,19 @@ import type {
 } from './types';
 import {
   calculateClockOffset,
-  calculateTargetPosition,
-  evaluateDriftCorrection,
-  type DriftCorrection,
-  type DriftOptions
+  calculateTargetPosition
 } from './sync-math';
 
+import { clock } from '../player/controls-format';
 import { tr } from '../i18n';
+
+/** Without an answer for this long the connection is dead, even if the browser has not noticed. */
+const PONG_TIMEOUT_MS = 10_000;
+const PING_INTERVAL_MS = 15_000;
+/** Measurements taken at once on connection: the fastest round trip gives the best clock. */
+const FIRST_PINGS = 4;
+const KEPT_PINGS = 8;
+
 export class SyncPartyClient {
   public party = $state<PartyStatePayload | null>(null);
   public members = $state<MemberPayload[]>([]);
@@ -29,7 +35,8 @@ export class SyncPartyClient {
   public countdownSeconds = $state<number | null>(null);
   public lastNotification = $state<{ text: string; id: number } | null>(null);
   public recentReactions = $state<{ id: string; emoji: string; name: string }[]>([]);
-  public errorMessage = $state<string | null>(null);
+  /** Members who asked the organiser for the controls. */
+  public controlRequests = $state<string[]>([]);
 
   private ws: WebSocket | null = null;
   private partyId: string;
@@ -38,7 +45,9 @@ export class SyncPartyClient {
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingInterval: ReturnType<typeof setInterval> | null = null;
-  private lastPingSent = 0;
+  private pongTimer: ReturnType<typeof setTimeout> | null = null;
+  private clockSamples: { offsetMs: number; roundTripMs: number }[] = [];
+  private pings = 0;
   private playbackTimer: ReturnType<typeof setTimeout> | null = null;
   private countdownInterval: ReturnType<typeof setInterval> | null = null;
   private latestSeq = 0;
@@ -48,7 +57,9 @@ export class SyncPartyClient {
 
   // External hooks for player coordination
   public onPlaybackUpdate?: (state: string, position: number, causedByName: string) => void;
-  public onCountdown?: (seconds: number, targetPosition: number) => void;
+  /** A full picture of the session was received: on arrival and after every reconnection. */
+  public onSnapshot?: () => void;
+  public onError?: (message: string) => void;
   public onMediaChanged?: (mediaId: string, mediaTitle: string) => void;
   public onKicked?: () => void;
   public onPartyEnded?: (reason: string) => void;
@@ -75,60 +86,86 @@ export class SyncPartyClient {
     if (typeof window === 'undefined') return;
     this.shouldReconnect = true;
 
+    this.reconnectTimer = null;
+    let opened = false;
+    let socket: WebSocket;
     try {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const url = `${protocol}//${window.location.host}/api/v1/parties/${encodeURIComponent(this.partyId)}/ws`;
-      this.ws = new WebSocket(url);
-
-      this.ws.onopen = () => {
-        this.connected = true;
-        this.reconnectAttempts = 0;
-        this.errorMessage = null;
-        this.startPingLoop();
-      };
-
-      this.ws.onmessage = (event) => {
-        try {
-          const msg = JSON.parse(event.data) as ServerMessage;
-          this.handleServerMessage(msg);
-        } catch {}
-      };
-
-      this.ws.onclose = () => {
-        this.connected = false;
-        this.stopPingLoop();
-        this.clearPlaybackSchedule();
-        if (this.shouldReconnect) {
-          const delay = Math.min(1000 * 2 ** this.reconnectAttempts, 10000);
-          this.reconnectAttempts += 1;
-          this.reconnectTimer = setTimeout(() => this.connect(), delay);
-        }
-      };
-
-      this.ws.onerror = () => {
-        this.connected = false;
-      };
+      socket = new WebSocket(`${protocol}//${window.location.host}/api/v1/parties/${encodeURIComponent(this.partyId)}/ws`);
     } catch (e) {
-      this.errorMessage = e instanceof Error ? e.message : tr('websocket_error');
+      this.onError?.(e instanceof Error ? e.message : tr('websocket_error'));
+      return;
     }
+    this.ws = socket;
+    socket.onopen = () => {
+      opened = true;
+      this.connected = true;
+      this.reconnectAttempts = 0;
+      this.startPingLoop();
+    };
+    socket.onmessage = (event) => {
+      let msg: ServerMessage;
+      try { msg = JSON.parse(event.data) as ServerMessage; } catch { return; }
+      this.handleServerMessage(msg);
+    };
+    socket.onclose = () => { if (this.ws === socket) this.lost(opened); };
+  }
+
+  /** The connection is gone: come back, unless the session itself is over. */
+  private lost(wasOpen: boolean) {
+    this.ws = null;
+    this.connected = false;
+    this.stopPingLoop();
+    this.clearPlaybackSchedule();
+    if (!this.shouldReconnect) return;
+    const retry = () => {
+      if (!this.shouldReconnect || this.reconnectTimer) return;
+      const delay = Math.min(1000 * 2 ** this.reconnectAttempts, 10000);
+      this.reconnectAttempts += 1;
+      this.reconnectTimer = setTimeout(() => this.connect(), delay);
+    };
+    if (wasOpen) { retry(); return; }
+    // Refused before opening. A socket does not say why: ask, or it would retry for ever.
+    void fetch(`/api/v1/parties/${encodeURIComponent(this.partyId)}`, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(10000) })
+      .then(async (response) => {
+        const over = [401, 403, 404, 410].includes(response.status)
+          || (response.ok && ((await response.json()) as { isMember?: boolean }).isMember === false);
+        if (over) this.finish(tr('party_no_longer_available')); else retry();
+      })
+      .catch(retry);
+  }
+
+  private finish(reason: string) {
+    if (!this.shouldReconnect) return;
+    if (this.party) this.party.state = 'ended';
+    this.destroy();
+    this.onPartyEnded?.(reason);
   }
 
   private startPingLoop() {
     this.stopPingLoop();
+    this.pings = 0;
     this.sendPing();
-    this.pingInterval = setInterval(() => this.sendPing(), 15000);
+    this.pingInterval = setInterval(() => this.sendPing(), PING_INTERVAL_MS);
   }
 
   private stopPingLoop() {
-    if (this.pingInterval) {
-      clearInterval(this.pingInterval);
-      this.pingInterval = null;
-    }
+    if (this.pingInterval) clearInterval(this.pingInterval);
+    if (this.pongTimer) clearTimeout(this.pongTimer);
+    this.pingInterval = null;
+    this.pongTimer = null;
   }
 
   private sendPing() {
-    this.lastPingSent = Date.now();
-    this.send({ type: 'ping', clientEpochMs: this.lastPingSent });
+    this.pings += 1;
+    this.send({ type: 'ping', clientEpochMs: Date.now() });
+    if (this.pongTimer) return;
+    this.pongTimer = setTimeout(() => {
+      // Laptop back from sleep, network changed: the close event may take minutes.
+      const dead = this.ws;
+      this.lost(true);
+      dead?.close();
+    }, PONG_TIMEOUT_MS);
   }
 
   private send(msg: ClientMessage) {
@@ -140,14 +177,12 @@ export class SyncPartyClient {
   private handleServerMessage(msg: ServerMessage) {
     switch (msg.type) {
       case 'pong': {
-        const clientRecv = Date.now();
-        const { offsetMs, roundTripMs } = calculateClockOffset(
-          msg.clientEpochMs,
-          msg.serverEpochMs,
-          clientRecv
-        );
-        this.clockOffsetMs = offsetMs;
-        this.rttMs = roundTripMs;
+        if (this.pongTimer) { clearTimeout(this.pongTimer); this.pongTimer = null; }
+        this.clockSamples = [...this.clockSamples.slice(1 - KEPT_PINGS), calculateClockOffset(msg.clientEpochMs, msg.serverEpochMs, Date.now())];
+        const best = this.clockSamples.reduce((a, b) => (b.roundTripMs < a.roundTripMs ? b : a));
+        this.clockOffsetMs = best.offsetMs;
+        this.rttMs = best.roundTripMs;
+        if (this.pings < FIRST_PINGS) this.sendPing();
         if (this.countdownSeconds !== null) this.applyPlaybackState();
         break;
       }
@@ -159,7 +194,10 @@ export class SyncPartyClient {
         this.queue = msg.queue;
         this.poll = msg.poll;
         this.latestSeq = msg.seq;
+        // Good enough until the first ping comes back: a wrong clock would start at the wrong place.
+        if (!this.clockSamples.length) this.clockOffsetMs = msg.serverEpochMs - Date.now();
         this.applyPlaybackState();
+        this.onSnapshot?.();
         break;
       }
 
@@ -173,8 +211,7 @@ export class SyncPartyClient {
           this.party.positionUpdatedServerMs = msg.serverEpochMs;
         }
 
-        const actionFr = msg.state === 'playing' ? 'a repris la lecture' : 'a mis en pause';
-        this.notify(`${msg.causedByName} ${actionFr}`);
+        this.announce(msg);
         this.applyPlaybackState(msg.causedByName);
         break;
       }
@@ -185,31 +222,31 @@ export class SyncPartyClient {
 
         if (this.party) {
           this.party.state = 'playing';
+          this.party.autoStart = false;
           this.party.position = msg.position;
           this.party.positionUpdatedServerMs = msg.targetServerEpochMs;
         }
-        this.notify(tr('starting_playback_in_s', { seconds: msg.seconds }));
-        this.onCountdown?.(msg.seconds, msg.position);
         this.applyPlaybackState(msg.causedByName);
         break;
       }
 
       case 'memberJoined': {
         const existingIdx = this.members.findIndex((m) => m.userId === msg.member.userId);
+        const arrives = msg.member.isOnline && !this.members[existingIdx]?.isOnline && msg.member.userId !== this.currentUserId;
         if (existingIdx >= 0) {
           this.members[existingIdx] = msg.member;
         } else {
           this.members.push(msg.member);
         }
-        this.notify(tr('joined_the_session', { displayName: msg.member.displayName }));
+        if (arrives) this.notify(tr('joined_the_session', { displayName: msg.member.displayName }));
         break;
       }
 
       case 'memberLeft': {
         const member = this.members.find((m) => m.userId === msg.userId);
-        if (member) {
-          member.isOnline = false;
-        }
+        if (msg.gone) this.members = this.members.filter((m) => m.userId !== msg.userId);
+        else if (member) { member.isOnline = false; member.isBuffering = false; }
+        this.controlRequests = this.controlRequests.filter((id) => id !== msg.userId);
         this.notify(tr('left_the_session', { displayName: msg.displayName }));
         break;
       }
@@ -238,6 +275,7 @@ export class SyncPartyClient {
       case 'controlGranted': {
         const m = this.members.find((mem) => mem.userId === msg.userId);
         if (m) m.hasControl = true;
+        this.controlRequests = this.controlRequests.filter((id) => id !== msg.userId);
         if (msg.userId === this.currentUserId) {
           this.notify(tr('you_now_control_playback'));
         }
@@ -254,7 +292,8 @@ export class SyncPartyClient {
       }
 
       case 'controlRequested': {
-        if (this.isHost) {
+        if (this.isHost && !this.controlRequests.includes(msg.userId)) {
+          this.controlRequests.push(msg.userId);
           this.notify(tr('is_asking_for_playback_control', { displayName: msg.displayName }));
         }
         break;
@@ -262,7 +301,6 @@ export class SyncPartyClient {
 
       case 'kicked': {
         if (msg.userId === this.currentUserId) {
-          this.shouldReconnect = false;
           this.destroy();
           this.onKicked?.();
         } else {
@@ -272,6 +310,8 @@ export class SyncPartyClient {
       }
 
       case 'newMessage': {
+        // Sent while the snapshot was being prepared, it is in both.
+        if (this.messages.some((m) => m.id === msg.message.id)) break;
         this.messages.push(msg.message);
         if (this.messages.length > 100) this.messages.shift();
         break;
@@ -300,9 +340,15 @@ export class SyncPartyClient {
         if (this.party) {
           this.party.mediaId = msg.mediaId;
           this.party.mediaTitle = msg.mediaTitle;
+          this.party.autoStart = msg.autoStart;
           this.party.state = 'waiting';
           this.party.position = 0;
           this.party.positionUpdatedServerMs = this.getCurrentServerEpochMs();
+        }
+        this.latestSeq = msg.seq;
+        for (const m of this.members) {
+          m.isReady = !msg.autoStart && m.role === 'host';
+          m.isBuffering = false;
         }
         this.clearPlaybackSchedule();
         this.notify(tr('new_media_started_by', { causedByName: msg.causedByName, mediaTitle: msg.mediaTitle }));
@@ -311,19 +357,26 @@ export class SyncPartyClient {
       }
 
       case 'partyEnded': {
-        this.shouldReconnect = false;
-        if (this.party) this.party.state = 'ended';
-        this.notify(msg.reason);
-        this.onPartyEnded?.(msg.reason);
-        this.destroy();
+        this.finish(msg.reason);
         break;
       }
 
       case 'error': {
-        this.errorMessage = msg.message;
+        this.onError?.(msg.message);
         break;
       }
     }
+  }
+
+  /** Says what others did; one's own actions are visible enough. */
+  private announce(msg: Extract<ServerMessage, { type: 'playbackUpdate' }>) {
+    const mine = msg.causedByUserId === this.currentUserId;
+    const name = msg.causedByName;
+    if (msg.action === 'buffering') this.notify(mine ? tr('party_waits_for_you') : tr('party_waits_for', { name }));
+    else if (msg.action === 'resume') this.notify(tr('party_resumes'));
+    else if (mine) return;
+    else if (msg.action === 'seek') this.notify(tr('party_seeked', { name, time: clock(msg.position) }));
+    else this.notify(tr(msg.action === 'play' ? 'party_played' : 'party_paused', { name }));
   }
 
   private clearPlaybackSchedule() {
@@ -377,10 +430,6 @@ export class SyncPartyClient {
     this.send({ type: 'seek', position });
   }
 
-  public reportPosition(position: number) {
-    this.send({ type: 'reportPosition', position });
-  }
-
   public sendChat(content: string) {
     this.send({ type: 'chatMessage', content });
   }
@@ -401,8 +450,8 @@ export class SyncPartyClient {
     this.send({ type: 'revokeControl', userId });
   }
 
-  public changeMedia(mediaId: string) {
-    this.send({ type: 'changeMedia', mediaId });
+  public changeMedia(mediaId: string, autoStart = false) {
+    this.send({ type: 'changeMedia', mediaId, autoStart });
   }
 
   public addToQueue(mediaId: string) {
@@ -413,8 +462,8 @@ export class SyncPartyClient {
     this.send({ type: 'moveQueueItem', queueId, newIndex });
   }
 
-  public playQueueItem(queueId: string) {
-    this.send({ type: 'playQueueItem', queueId });
+  public playQueueItem(queueId: string, autoStart = false) {
+    this.send({ type: 'playQueueItem', queueId, autoStart });
   }
 
   public removeFromQueue(queueId: string) {
@@ -486,18 +535,12 @@ export class SyncPartyClient {
     );
   }
 
-  public evaluateDrift(
-    currentVideoPosition: number,
-    options?: DriftOptions
-  ): DriftCorrection {
-    const target = this.getComputedPartyPosition();
-    return evaluateDriftCorrection(currentVideoPosition, target, options);
-  }
-
   public destroy() {
     this.shouldReconnect = false;
     this.stopPingLoop();
     this.clearPlaybackSchedule();
+    if (this.notificationTimer) clearTimeout(this.notificationTimer);
+    this.notificationTimer = null;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

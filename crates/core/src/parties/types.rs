@@ -153,6 +153,9 @@ pub struct PartyStatePayload {
     pub position_updated_server_ms: i64,
     pub is_locked: bool,
     pub wait_for_buffering: bool,
+    /// Waiting only for everyone to load the next title: no button to press.
+    #[serde(default)]
+    pub auto_start: bool,
     pub created_at: i64,
 }
 
@@ -201,6 +204,9 @@ pub enum ClientMessage {
     },
     ChangeMedia {
         media_id: String,
+        /// Follow-up of what just ended: starts by itself once everyone has loaded it.
+        #[serde(default)]
+        auto_start: bool,
     },
     AddToQueue {
         media_id: String,
@@ -214,6 +220,8 @@ pub enum ClientMessage {
     },
     PlayQueueItem {
         queue_id: String,
+        #[serde(default)]
+        auto_start: bool,
     },
     CreatePoll {
         question: String,
@@ -263,6 +271,8 @@ pub enum ServerMessage {
         seq: u64,
     },
     PlaybackUpdate {
+        /// What happened: `play`, `pause`, `seek`, `buffering` (someone is loading) or `resume`.
+        action: String,
         state: String,
         position: f64,
         server_epoch_ms: i64,
@@ -285,6 +295,8 @@ pub enum ServerMessage {
         user_id: String,
         display_name: String,
         reason: Option<String>,
+        /// Left on purpose, rather than disconnected and expected back.
+        gone: bool,
     },
     MemberStatus {
         user_id: String,
@@ -327,6 +339,8 @@ pub enum ServerMessage {
         media_id: String,
         media_title: String,
         caused_by_name: String,
+        auto_start: bool,
+        seq: u64,
     },
     PartyEnded {
         reason: String,

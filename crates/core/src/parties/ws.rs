@@ -119,15 +119,7 @@ pub(super) async fn handle_socket(
 
         let sync_json = {
             let room = room_arc.read().await;
-            let sync_msg = ServerMessage::SyncState {
-                party: room.to_state_payload(host_name),
-                members: room.members_payload(),
-                messages: room.messages.iter().cloned().collect(),
-                queue: room.queue.clone(),
-                poll: room.current_poll.clone(),
-                server_epoch_ms: current_epoch_ms(),
-                seq: room.seq,
-            };
+            let sync_msg = room.snapshot(host_name);
             serde_json::to_string(&sync_msg).ok()
         };
 
@@ -261,7 +253,7 @@ pub(super) async fn handle_socket(
 
     // Client disconnected: update online status
     {
-        let (room_id, resumed_playback, mark_offline) = {
+        let (room_id, resumed, mark_offline, host_left) = {
             let mut room = room_arc.write().await;
             let remaining = room
                 .connection_counts
@@ -271,37 +263,48 @@ pub(super) async fn handle_socket(
                     *count
                 })
                 .unwrap_or(0);
-            let mut resumed_playback = None;
+            let mut resumed = false;
             if remaining == 0 {
                 room.connection_counts.remove(&user_id);
                 room.online_user_ids.remove(&user_id);
-                if room.resume_after_buffering(&user_id, &display_name) {
-                    resumed_playback =
-                        Some(((room.position_s * 1000.0) as i64, room.position_updated_ms));
-                }
+                // The others may have been waiting for this member only.
+                resumed = room.resume_after_buffering(&user_id, &display_name)
+                    || room.start_when_loaded(false);
             }
             if let Some(p) = room.participants.get_mut(&user_id) {
                 p.last_seen_ms = current_epoch_ms();
+                if remaining == 0 {
+                    p.is_buffering = false;
+                }
             }
             room.last_online_ms = current_epoch_ms();
 
-            if remaining == 0 {
+            // Someone who left on purpose, or was removed, has already been announced.
+            if remaining == 0 && room.participants.contains_key(&user_id) {
                 let _ = room.broadcast_tx.send(ServerMessage::MemberLeft {
                     user_id: user_id.clone(),
                     display_name: display_name.clone(),
                     reason: Some("Déconnecté".to_string()),
+                    gone: false,
                 });
             }
-            (room.id.clone(), resumed_playback, remaining == 0)
+            (
+                room.id.clone(),
+                resumed,
+                remaining == 0,
+                remaining == 0 && room.host_user_id == user_id,
+            )
         };
 
-        if let Some((pos_ms, updated_ms)) = resumed_playback {
-            let _ = query("UPDATE watch_parties SET state = 'playing', current_position_ms = ?, position_updated_at_ms = ? WHERE id = ?")
-                .bind(pos_ms)
-                .bind(updated_ms)
-                .bind(&room_id)
-                .execute(&hub.store.pool)
-                .await;
+        if resumed {
+            save_playback(&hub.store, &room_arc).await;
+        }
+        if host_left {
+            let (room, store, host) = (Arc::clone(&room_arc), hub.store.clone(), user_id.clone());
+            tokio::spawn(async move {
+                tokio::time::sleep(HOST_ABSENCE).await;
+                replace_absent_host(&room, &host, &store).await;
+            });
         }
         if mark_offline {
             // Persisted so presence survives a restart of the server.
@@ -318,6 +321,23 @@ pub(super) async fn handle_socket(
 
     bcast_task.abort();
     send_task.abort();
+}
+
+/// Goes on after a while even if a member never finishes loading.
+fn wait_at_most(room: &Arc<RwLock<PartyRoom>>, seq: u64, hub: &WatchPartyHub) {
+    let (room, store) = (Arc::clone(room), hub.store.clone());
+    tokio::spawn(async move {
+        tokio::time::sleep(LOADING_PATIENCE).await;
+        stop_waiting(&room, seq, &store).await;
+    });
+}
+
+async fn save_media(hub: &WatchPartyHub, room_id: &str, media_id: &str) {
+    let _ = query("UPDATE watch_parties SET media_id = ? WHERE id = ?")
+        .bind(media_id)
+        .bind(room_id)
+        .execute(&hub.store.pool)
+        .await;
 }
 
 /// Zero-leak: a title is only announced, queued or played when the actor and
@@ -373,21 +393,28 @@ pub(super) async fn handle_client_event(
         }
 
         ClientMessage::SetReady { ready } => {
-            let room_id = {
+            let (room_id, started) = {
                 let mut room = room_arc.write().await;
-                if let Some(p) = room.participants.get_mut(user_id) {
-                    p.is_ready = ready;
-                    let pos = p.last_position;
-                    let is_buffering = p.is_buffering;
-                    let _ = room.broadcast_tx.send(ServerMessage::MemberStatus {
-                        user_id: user_id.to_string(),
-                        is_ready: ready,
-                        is_buffering,
-                        position: pos,
-                    });
+                let Some(p) = room.participants.get_mut(user_id) else {
+                    return;
+                };
+                // Clients repeat themselves (reconnection, reload): only a change is news.
+                if p.is_ready == ready {
+                    return;
                 }
-                room.id.clone()
+                p.is_ready = ready;
+                let status = ServerMessage::MemberStatus {
+                    user_id: user_id.to_string(),
+                    is_ready: ready,
+                    is_buffering: p.is_buffering,
+                    position: p.last_position,
+                };
+                let _ = room.broadcast_tx.send(status);
+                (room.id.clone(), room.start_when_loaded(false))
             };
+            if started {
+                save_playback(&hub.store, room_arc).await;
+            }
             let _ = query(
                 "UPDATE watch_party_members SET is_ready = ? WHERE party_id = ? AND user_id = ?",
             )
@@ -402,67 +429,59 @@ pub(super) async fn handle_client_event(
             buffering,
             position,
         } => {
-            let (room_id, resumed_state, auto_paused) = {
+            let (changed, waiting_since) = {
                 let mut room = room_arc.write().await;
-                let mut auto_paused = false;
-                if let Some(p) = room.participants.get_mut(user_id) {
-                    p.is_buffering = buffering;
-                    p.last_position = position;
-                    let is_ready = p.is_ready;
-                    let _ = room.broadcast_tx.send(ServerMessage::MemberStatus {
-                        user_id: user_id.to_string(),
-                        is_ready,
-                        is_buffering: buffering,
-                        position,
-                    });
+                // The room stops where everyone else is, not where the slow member stalled:
+                // someone joining or lagging must not take the others back.
+                let shared_position = room.computed_position();
+                let Some(p) = room.participants.get_mut(user_id) else {
+                    return;
+                };
+                p.last_position = valid_position(position);
+                if p.is_buffering == buffering {
+                    return;
                 }
+                p.is_buffering = buffering;
+                let status = ServerMessage::MemberStatus {
+                    user_id: user_id.to_string(),
+                    is_ready: p.is_ready,
+                    is_buffering: buffering,
+                    position: p.last_position,
+                };
+                let _ = room.broadcast_tx.send(status);
 
-                // Auto-pause if wait_for_buffering is enabled and someone starts buffering
+                let now_ms = current_epoch_ms();
                 if buffering && room.wait_for_buffering && room.state == PartyState::Playing {
                     room.paused_for_buffering = true;
                     room.state = PartyState::Paused;
-                    room.position_s = position;
-                    room.position_updated_ms = current_epoch_ms();
+                    room.position_s = shared_position;
+                    room.position_updated_ms = now_ms;
                     room.seq += 1;
-                    auto_paused = true;
                     let seq = room.seq;
                     let _ = room.broadcast_tx.send(ServerMessage::PlaybackUpdate {
+                        action: "buffering".to_string(),
                         state: "paused".to_string(),
-                        position,
-                        server_epoch_ms: current_epoch_ms(),
+                        position: shared_position,
+                        server_epoch_ms: now_ms,
                         caused_by_user_id: user_id.to_string(),
-                        caused_by_name: format!("{display_name} (chargement)"),
+                        caused_by_name: display_name.to_string(),
                         seq,
                     });
+                    (true, Some(seq))
+                } else {
+                    // Resume only a pause caused by buffering, after every connected
+                    // participant has recovered. A manual pause cancels this intent.
+                    (
+                        !buffering && room.resume_after_buffering(user_id, display_name),
+                        None,
+                    )
                 }
-
-                // Resume only a pause caused by buffering, after every connected
-                // participant has recovered. A manual pause cancels this intent.
-                let resumed_state =
-                    if !buffering && room.resume_after_buffering(user_id, display_name) {
-                        Some(((room.position_s * 1000.0) as i64, room.position_updated_ms))
-                    } else {
-                        None
-                    };
-                (room.id.clone(), resumed_state, auto_paused)
             };
-
-            if let Some((pos_ms, updated_ms)) = resumed_state {
-                let _ = query("UPDATE watch_parties SET state = 'playing', current_position_ms = ?, position_updated_at_ms = ? WHERE id = ?")
-                    .bind(pos_ms)
-                    .bind(updated_ms)
-                    .bind(&room_id)
-                    .execute(&hub.store.pool)
-                    .await;
+            if let Some(seq) = waiting_since {
+                wait_at_most(room_arc, seq, hub);
             }
-
-            if auto_paused {
-                let _ = query("UPDATE watch_parties SET state = 'paused', current_position_ms = ?, position_updated_at_ms = ? WHERE id = ?")
-                    .bind((position * 1000.0) as i64)
-                    .bind(current_epoch_ms())
-                    .bind(&room_id)
-                    .execute(&hub.store.pool)
-                    .await;
+            if changed {
+                save_playback(&hub.store, room_arc).await;
             }
         }
 
@@ -470,139 +489,89 @@ pub(super) async fn handle_client_event(
             position,
             countdown,
         } => {
-            let db_update = {
+            let position = valid_position(position);
+            let allowed = {
                 let mut room = room_arc.write().await;
-                if !room.can_user_control(user_id) {
-                    None
-                } else {
-                    room.paused_for_buffering = false;
-                    let countdown_s = countdown.unwrap_or(0).min(30);
-                    room.seq += 1;
-                    let seq = room.seq;
-                    let now_ms = current_epoch_ms();
-
-                    if countdown_s > 0 {
-                        let target_ms = now_ms + (countdown_s as i64 * 1000);
-                        room.state = PartyState::Playing;
-                        room.position_s = position;
-                        room.position_updated_ms = target_ms; // starts progressing at target_ms
-                        let _ = room.broadcast_tx.send(ServerMessage::Countdown {
-                            seconds: countdown_s,
-                            target_server_epoch_ms: target_ms,
+                let allowed = room.can_user_control(user_id);
+                if allowed {
+                    room.auto_start = false;
+                    match countdown.unwrap_or(0).min(30) {
+                        0 => room.set_playback(
+                            "play",
+                            PartyState::Playing,
                             position,
-                            caused_by_user_id: user_id.to_string(),
-                            caused_by_name: display_name.to_string(),
-                            seq,
-                        });
-                    } else {
-                        room.state = PartyState::Playing;
-                        room.position_s = position;
-                        room.position_updated_ms = now_ms;
-                        let _ = room.broadcast_tx.send(ServerMessage::PlaybackUpdate {
-                            state: "playing".to_string(),
-                            position,
-                            server_epoch_ms: now_ms,
-                            caused_by_user_id: user_id.to_string(),
-                            caused_by_name: display_name.to_string(),
-                            seq,
-                        });
+                            user_id,
+                            display_name,
+                        ),
+                        seconds => {
+                            room.start_countdown(position, seconds, user_id, display_name);
+                        }
                     }
-                    Some((room.id.clone(), room.position_updated_ms))
                 }
+                allowed
             };
-
-            let Some((room_id, updated_ms)) = db_update else {
+            if !allowed {
                 let _ = send_error(out_tx, "FORBIDDEN", "Contrôles non autorisés").await;
                 return;
-            };
-
-            let _ = query("UPDATE watch_parties SET state = 'playing', current_position_ms = ?, position_updated_at_ms = ? WHERE id = ?")
-                .bind((position * 1000.0) as i64)
-                .bind(updated_ms)
-                .bind(&room_id)
-                .execute(&hub.store.pool)
-                .await;
+            }
+            save_playback(&hub.store, room_arc).await;
         }
 
         ClientMessage::Pause { position } => {
-            let db_update = {
+            let allowed = {
                 let mut room = room_arc.write().await;
-                if !room.can_user_control(user_id) {
-                    None
-                } else {
-                    room.paused_for_buffering = false;
-                    room.state = PartyState::Paused;
-                    room.position_s = position;
-                    room.position_updated_ms = current_epoch_ms();
-                    room.seq += 1;
-                    let seq = room.seq;
-
-                    let _ = room.broadcast_tx.send(ServerMessage::PlaybackUpdate {
-                        state: "paused".to_string(),
-                        position,
-                        server_epoch_ms: room.position_updated_ms,
-                        caused_by_user_id: user_id.to_string(),
-                        caused_by_name: display_name.to_string(),
-                        seq,
-                    });
-                    Some((room.id.clone(), room.position_updated_ms))
+                let allowed = room.can_user_control(user_id);
+                if allowed {
+                    room.set_playback(
+                        "pause",
+                        PartyState::Paused,
+                        valid_position(position),
+                        user_id,
+                        display_name,
+                    );
                 }
+                allowed
             };
-
-            let Some((room_id, updated_ms)) = db_update else {
+            if !allowed {
                 let _ = send_error(out_tx, "FORBIDDEN", "Contrôles non autorisés").await;
                 return;
-            };
-
-            let _ = query("UPDATE watch_parties SET state = 'paused', current_position_ms = ?, position_updated_at_ms = ? WHERE id = ?")
-                .bind((position * 1000.0) as i64)
-                .bind(updated_ms)
-                .bind(&room_id)
-                .execute(&hub.store.pool)
-                .await;
+            }
+            save_playback(&hub.store, room_arc).await;
         }
 
         ClientMessage::Seek { position } => {
-            let db_update = {
+            let allowed = {
                 let mut room = room_arc.write().await;
-                if !room.can_user_control(user_id) {
-                    None
-                } else {
-                    room.position_s = position;
-                    room.position_updated_ms = current_epoch_ms();
-                    room.seq += 1;
-                    let seq = room.seq;
-                    let state_str = room.state.as_str().to_string();
-
-                    let _ = room.broadcast_tx.send(ServerMessage::PlaybackUpdate {
-                        state: state_str,
-                        position,
-                        server_epoch_ms: room.position_updated_ms,
-                        caused_by_user_id: user_id.to_string(),
-                        caused_by_name: display_name.to_string(),
-                        seq,
-                    });
-                    Some((room.id.clone(), room.position_updated_ms))
+                let allowed = room.can_user_control(user_id);
+                if allowed {
+                    // A pause caused by loading stays one: it still resumes by itself.
+                    let waiting = room.paused_for_buffering;
+                    let state = room.state;
+                    room.set_playback(
+                        "seek",
+                        state,
+                        valid_position(position),
+                        user_id,
+                        display_name,
+                    );
+                    room.paused_for_buffering = waiting;
+                    if waiting || room.auto_start {
+                        wait_at_most(room_arc, room.seq, hub);
+                    }
                 }
+                allowed
             };
-
-            let Some((room_id, updated_ms)) = db_update else {
+            if !allowed {
                 let _ = send_error(out_tx, "FORBIDDEN", "Contrôles non autorisés").await;
                 return;
-            };
-
-            let _ = query("UPDATE watch_parties SET current_position_ms = ?, position_updated_at_ms = ? WHERE id = ?")
-                .bind((position * 1000.0) as i64)
-                .bind(updated_ms)
-                .bind(&room_id)
-                .execute(&hub.store.pool)
-                .await;
+            }
+            save_playback(&hub.store, room_arc).await;
         }
 
         ClientMessage::ReportPosition { position } => {
             let mut room = room_arc.write().await;
             if let Some(p) = room.participants.get_mut(user_id) {
-                p.last_position = position;
+                p.last_position = valid_position(position);
                 p.last_seen_ms = current_epoch_ms();
             }
         }
@@ -688,7 +657,10 @@ pub(super) async fn handle_client_event(
             }
         }
 
-        ClientMessage::ChangeMedia { media_id } => {
+        ClientMessage::ChangeMedia {
+            media_id,
+            auto_start,
+        } => {
             if !media_allowed_for_room(hub, room_arc, user_id, &media_id).await {
                 let _ = send_error(
                     out_tx,
@@ -711,47 +683,23 @@ pub(super) async fn handle_client_event(
                     .await
                     .unwrap_or(None);
 
-            if let Some(m_title) = title {
-                let updated = {
+            if let Some(title) = title {
+                let switched = {
                     let mut room = room_arc.write().await;
-                    if !room.can_user_control(user_id) {
-                        None
-                    } else {
-                        room.media_id = media_id.clone();
-                        room.media_title = m_title.clone();
-                        room.state = PartyState::Waiting;
-                        room.paused_for_buffering = false;
-                        room.position_s = 0.0;
-                        room.position_updated_ms = current_epoch_ms();
-                        room.seq += 1;
-
-                        // Reset member readiness for new media
-                        let host_id = room.host_user_id.clone();
-                        for p in room.participants.values_mut() {
-                            p.is_ready = p.user_id == host_id;
-                            p.is_buffering = false;
-                        }
-
-                        let _ = room.broadcast_tx.send(ServerMessage::MediaChanged {
-                            media_id: media_id.clone(),
-                            media_title: m_title,
-                            caused_by_name: display_name.to_string(),
-                        });
-                        Some((room.id.clone(), room.position_updated_ms))
-                    }
+                    room.can_user_control(user_id).then(|| {
+                        room.switch_media(media_id.clone(), title, display_name, auto_start);
+                        (room.id.clone(), room.seq)
+                    })
                 };
-
-                let Some((room_id, updated_ms)) = updated else {
+                let Some((room_id, seq)) = switched else {
                     let _ = send_error(out_tx, "FORBIDDEN", "Contrôles non autorisés").await;
                     return;
                 };
-
-                let _ = query("UPDATE watch_parties SET media_id = ?, state = 'waiting', current_position_ms = 0, position_updated_at_ms = ? WHERE id = ?")
-                    .bind(&media_id)
-                    .bind(updated_ms)
-                    .bind(&room_id)
-                    .execute(&hub.store.pool)
-                    .await;
+                if auto_start {
+                    wait_at_most(room_arc, seq, hub);
+                }
+                save_media(hub, &room_id, &media_id).await;
+                save_playback(&hub.store, room_arc).await;
             }
         }
 
@@ -919,7 +867,10 @@ pub(super) async fn handle_client_event(
             }
         }
 
-        ClientMessage::PlayQueueItem { queue_id } => {
+        ClientMessage::PlayQueueItem {
+            queue_id,
+            auto_start,
+        } => {
             // Rights may have changed since the item was queued.
             let queued = room_arc
                 .read()
@@ -948,25 +899,8 @@ pub(super) async fn handle_client_event(
                     let media_id = item.media_id.clone();
                     let media_title = item.media_title.clone();
 
-                    room.media_id = media_id.clone();
-                    room.media_title = media_title.clone();
-                    room.state = PartyState::Waiting;
-                    room.paused_for_buffering = false;
-                    room.position_s = 0.0;
-                    room.position_updated_ms = current_epoch_ms();
-                    room.seq += 1;
-
-                    let host_id = room.host_user_id.clone();
-                    for p in room.participants.values_mut() {
-                        p.is_ready = p.user_id == host_id;
-                        p.is_buffering = false;
-                    }
-
-                    let _ = room.broadcast_tx.send(ServerMessage::MediaChanged {
-                        media_id: media_id.clone(),
-                        media_title,
-                        caused_by_name: display_name.to_string(),
-                    });
+                    room.switch_media(media_id.clone(), media_title, display_name, auto_start);
+                    let seq = room.seq;
 
                     let room_id = room.id.clone();
                     let mut updates = Vec::with_capacity(room.queue.len());
@@ -978,7 +912,7 @@ pub(super) async fn handle_client_event(
                     let _ = room.broadcast_tx.send(ServerMessage::QueueUpdated {
                         queue: room.queue.clone(),
                     });
-                    Ok(Some((room_id, media_id, room.position_updated_ms, updates)))
+                    Ok(Some((room_id, media_id, seq, updates)))
                 } else {
                     Ok(None)
                 }
@@ -988,7 +922,10 @@ pub(super) async fn handle_client_event(
                 Err(()) => {
                     let _ = send_error(out_tx, "FORBIDDEN", "Contrôles non autorisés").await;
                 }
-                Ok(Some((room_id, media_id, updated_ms, updates))) => {
+                Ok(Some((room_id, media_id, seq, updates))) => {
+                    if auto_start {
+                        wait_at_most(room_arc, seq, hub);
+                    }
                     for (q_item_id, idx) in updates {
                         let _ = query(
                             "UPDATE watch_party_queue SET position = ? WHERE id = ? AND party_id = ?",
@@ -1000,12 +937,8 @@ pub(super) async fn handle_client_event(
                         .await;
                     }
 
-                    let _ = query("UPDATE watch_parties SET media_id = ?, state = 'waiting', current_position_ms = 0, position_updated_at_ms = ? WHERE id = ?")
-                        .bind(&media_id)
-                        .bind(updated_ms)
-                        .bind(&room_id)
-                        .execute(&hub.store.pool)
-                        .await;
+                    save_media(hub, &room_id, &media_id).await;
+                    save_playback(&hub.store, room_arc).await;
 
                     let _ = query("DELETE FROM watch_party_queue WHERE id = ? AND party_id = ?")
                         .bind(&queue_id)
@@ -1219,6 +1152,7 @@ pub(super) async fn handle_client_event(
                     .bind(&room_id)
                     .execute(&hub.store.pool)
                     .await;
+                save_host_role(&hub.store, &room_id, &new_host_id).await;
             }
         }
 
@@ -1281,15 +1215,7 @@ pub(super) async fn handle_client_event(
 
             {
                 let room = room_arc.read().await;
-                let sync = ServerMessage::SyncState {
-                    party: room.to_state_payload(host_name),
-                    members: room.members_payload(),
-                    messages: room.messages.iter().cloned().collect(),
-                    queue: room.queue.clone(),
-                    poll: room.current_poll.clone(),
-                    server_epoch_ms: current_epoch_ms(),
-                    seq: room.seq,
-                };
+                let sync = room.snapshot(host_name);
                 let _ = room.broadcast_tx.send(sync);
             }
 
@@ -1316,6 +1242,7 @@ pub(super) async fn handle_client_event(
                     user_id: user_id.to_string(),
                     display_name: display_name.to_string(),
                     reason: Some("A quitté la séance".to_string()),
+                    gone: true,
                 });
 
                 let id = room.id.clone();

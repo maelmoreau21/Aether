@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { loadArtworkRotationPolicy } from './artwork-rotation-policy.svelte';
   import { provideQuickPlay } from './quick-play';
   import { serverPresentation } from '../config/presentation';
@@ -72,6 +72,10 @@
   let launching = $state(false);
   let partyOpen = $state(false);
   let episodeLaunchController: AbortController | null = null;
+  /** Joining a session outlives a page that reloads its list: only leaving it, or another session, cancels. */
+  let partyLaunchController: AbortController | null = null;
+  /** The page being shown (address and account). The same one again is a refresh: what plays goes on. */
+  let shownView = '';
 
   // Account Preferences (saved in localStorage for persistence)
   let prefAudio = $state('fr');
@@ -277,8 +281,9 @@
       episodeLaunchController.abort();
       episodeLaunchController = null;
     }
+    partyLaunchController?.abort();
     const controller = new AbortController();
-    episodeLaunchController = controller;
+    partyLaunchController = controller;
     launching = true;
     mediaError = '';
 
@@ -301,8 +306,8 @@
         immersive?.close();
       }
     } finally {
-      if (episodeLaunchController === controller) {
-        episodeLaunchController = null;
+      if (partyLaunchController === controller) {
+        partyLaunchController = null;
         launching = false;
       }
     }
@@ -454,7 +459,9 @@
     const currentSection = section;
     const kindParam = page.url.searchParams.get('kind');
     const activeSessionKey = $session ? `${$session.user.id}:${$session.csrfToken}` : 'anonymous';
-    void activeSessionKey;
+    const view = JSON.stringify([currentSection, id, q, currentLibrary, sorting, start, filters, kindParam, activeSessionKey]);
+    const refreshing = view === shownView;
+    shownView = view;
     const effectSessionGen = getSessionGeneration();
     const controller = new AbortController();
 
@@ -464,20 +471,24 @@
       selectedKindFilter = kindParam === 'film' || kindParam === 'series' ? kindParam : 'all';
     }
 
-    launching = false;
+    if (!refreshing) {
+      episodeLaunchController?.abort();
+      episodeLaunchController = null;
+      launching = false;
+      mediaError = '';
+      detail = null;
+      media = [];
+      playingEpisode = null;
+    }
     pendingCatalogKinds = 0;
     partialCatalogError = '';
     error = '';
     titleMissing = false;
-    mediaError = '';
-    detail = null;
-    media = [];
     totalFilms = null;
     totalSeries = null;
     moreFilms = false;
     moreSeries = false;
     approximate = false;
-    playingEpisode = null;
 
     const kinds = currentSection === 'films'
       ? ['film']
@@ -510,7 +521,7 @@
       films = [];
       series = [];
     }
-    busy = Boolean(id) || cachedKinds === 0;
+    busy = id ? untrack(() => !detail) : cachedKinds === 0;
 
     async function load() {
       try {
@@ -530,17 +541,18 @@
           }
           detail = work;
           busy = false;
-          season = work.seasons?.[0]?.number ?? 1;
+          if (!refreshing || !work.seasons?.some(item => item.number === season)) season = work.seasons?.[0]?.number ?? 1;
 
           if (work.kind === 'film') {
             const ids = playbackIds(work);
-            selected = ids[0] ?? '';
+            const chosen = refreshing && ids.includes(selected);
+            if (!chosen) selected = ids[0] ?? '';
             try {
               const items = await fetchMediaDescriptors(ids, controller.signal);
               if (!controller.signal.aborted && effectSessionGen === getSessionGeneration()) {
                 media = items;
                 const probe=document.createElement('video');
-                selected=bestVersion(items,mime=>probe.canPlayType(mime))?.id??selected;
+                if (!chosen) selected=bestVersion(items,mime=>probe.canPlayType(mime))?.id??selected;
               }
             } catch (failure) {
               if (!controller.signal.aborted && effectSessionGen === getSessionGeneration()) {
@@ -550,7 +562,8 @@
           } else {
             selected = '';
             const allEpisodeIds = (work.seasons ?? []).flatMap(s => s.episodes.flatMap(playbackIds));
-            media = allEpisodeIds.map(eid => getCachedMedia(eid)).filter((m): m is Media => m !== undefined);
+            const known = allEpisodeIds.map(eid => getCachedMedia(eid)).filter((m): m is Media => m !== undefined);
+            media = refreshing ? [...media.filter(m => !known.some(k => k.id === m.id)), ...known] : known;
           }
         } else {
           pendingCatalogKinds = pendingRequests.length;
@@ -611,13 +624,11 @@
     }
 
     void load();
-    return () => {
-      controller.abort();
-      if (episodeLaunchController) {
-        episodeLaunchController.abort();
-        episodeLaunchController = null;
-      }
-    };
+    return () => controller.abort();
+  });
+  onDestroy(() => {
+    episodeLaunchController?.abort();
+    partyLaunchController?.abort();
   });
 </script>
 
@@ -631,7 +642,7 @@
 <Navbar {section} {name} />
 
 <main id="main-content" tabindex="-1">
-  {#if launching}<p role="status">{$t('connecting_source')} <button onclick={()=>{episodeLaunchController?.abort();episodeLaunchController=null;launching=false;}}>{$t('cancel')}</button></p>{/if}
+  {#if launching}<p role="status">{$t('connecting_source')} <button onclick={()=>{episodeLaunchController?.abort();episodeLaunchController=null;partyLaunchController?.abort();launching=false;}}>{$t('cancel')}</button></p>{/if}
   {#if !busy && pendingCatalogKinds > 0}<p role="status">{$t('loading_catalog_remainder')}</p>{/if}
   {#if partialCatalogError}<p role="alert">{partialCatalogError}</p>{/if}
   {#if section === 'home' && $serverPresentation.welcomeMessage}<p class="server-welcome">{$serverPresentation.welcomeMessage}</p>{/if}
@@ -766,6 +777,14 @@
     {nextLabel}
     {nextImage}
     onNext={nextEpisode ? playNext : undefined}
+    nextWorkId={nextEpisode?.id}
+    onPartyMedia={item => {
+      // The group moved to another episode: the page follows, so that the one after it is known.
+      const episode = [followingEpisode, ...(detail?.seasons ?? []).flatMap(s => s.episodes)].find(e => e && e.id === item.workId);
+      if (!episode) return;
+      media = [...media.filter(m => m.id !== item.id), item];
+      playingEpisode = episode;
+    }}
     onClose={() => { partyOpen = false; }}
   />
 {/if}

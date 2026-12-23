@@ -47,6 +47,8 @@ pub struct PartyRoom {
     pub current_poll: Option<PollPayload>,
     pub seq: u64,
     pub paused_for_buffering: bool,
+    /// The next title starts by itself once every connected member has loaded it.
+    pub auto_start: bool,
     /// Last moment someone was connected (or the room was created/loaded).
     /// A room nobody has been connected to for a while is abandoned.
     pub last_online_ms: i64,
@@ -88,6 +90,7 @@ impl PartyRoom {
             current_poll: None,
             seq: 1,
             paused_for_buffering: false,
+            auto_start: false,
             last_online_ms: current_epoch_ms(),
             broadcast_tx,
         };
@@ -133,6 +136,7 @@ impl PartyRoom {
         self.position_updated_ms = current_epoch_ms();
         self.seq += 1;
         let _ = self.broadcast_tx.send(ServerMessage::PlaybackUpdate {
+            action: "resume".into(),
             state: "playing".into(),
             position: self.position_s,
             server_epoch_ms: self.position_updated_ms,
@@ -141,6 +145,104 @@ impl PartyRoom {
             seq: self.seq,
         });
         true
+    }
+
+    /// Applies a command to the whole room and announces it.
+    pub(super) fn set_playback(
+        &mut self,
+        action: &str,
+        state: PartyState,
+        position: f64,
+        user_id: &str,
+        name: &str,
+    ) {
+        self.paused_for_buffering = false;
+        self.state = state;
+        self.position_s = position;
+        self.position_updated_ms = current_epoch_ms();
+        self.seq += 1;
+        let _ = self.broadcast_tx.send(ServerMessage::PlaybackUpdate {
+            action: action.into(),
+            state: state.as_str().into(),
+            position,
+            server_epoch_ms: self.position_updated_ms,
+            caused_by_user_id: user_id.into(),
+            caused_by_name: name.into(),
+            seq: self.seq,
+        });
+    }
+
+    /// Everyone starts at the same moment, `seconds` from now.
+    pub(super) fn start_countdown(
+        &mut self,
+        position: f64,
+        seconds: u32,
+        user_id: &str,
+        name: &str,
+    ) {
+        self.auto_start = false;
+        self.paused_for_buffering = false;
+        self.state = PartyState::Playing;
+        self.position_s = position;
+        self.position_updated_ms = current_epoch_ms() + i64::from(seconds) * 1000;
+        self.seq += 1;
+        let _ = self.broadcast_tx.send(ServerMessage::Countdown {
+            seconds,
+            target_server_epoch_ms: self.position_updated_ms,
+            position,
+            caused_by_user_id: user_id.into(),
+            caused_by_name: name.into(),
+            seq: self.seq,
+        });
+    }
+
+    /// Starts the next title once every connected member has loaded it, or at once when `force`.
+    pub(super) fn start_when_loaded(&mut self, force: bool) -> bool {
+        let loaded = !self.online_user_ids.is_empty()
+            && self
+                .participants
+                .values()
+                .all(|p| p.is_ready || !self.online_user_ids.contains(&p.user_id));
+        if !self.auto_start || self.state != PartyState::Waiting || !(loaded || force) {
+            return false;
+        }
+        let host = self.host_user_id.clone();
+        let name = self
+            .participants
+            .get(&host)
+            .map_or_else(|| host.clone(), |p| p.display_name.clone());
+        self.start_countdown(self.position_s, AUTO_START_COUNTDOWN_S, &host, &name);
+        true
+    }
+
+    /// Replaces the title being watched, from its beginning.
+    pub(super) fn switch_media(
+        &mut self,
+        media_id: String,
+        media_title: String,
+        name: &str,
+        auto_start: bool,
+    ) {
+        self.media_id = media_id.clone();
+        self.media_title = media_title.clone();
+        self.state = PartyState::Waiting;
+        self.paused_for_buffering = false;
+        self.auto_start = auto_start;
+        self.position_s = 0.0;
+        self.position_updated_ms = current_epoch_ms();
+        self.seq += 1;
+        // Nobody has loaded it yet. The host starts a session by hand, so is not waited for.
+        for p in self.participants.values_mut() {
+            p.is_ready = !auto_start && p.user_id == self.host_user_id;
+            p.is_buffering = false;
+        }
+        let _ = self.broadcast_tx.send(ServerMessage::MediaChanged {
+            media_id,
+            media_title,
+            caused_by_name: name.into(),
+            auto_start,
+            seq: self.seq,
+        });
     }
 
     pub fn to_state_payload(&self, host_name: String) -> PartyStatePayload {
@@ -157,7 +259,21 @@ impl PartyRoom {
             position_updated_server_ms: self.position_updated_ms,
             is_locked: self.is_locked,
             wait_for_buffering: self.wait_for_buffering,
+            auto_start: self.auto_start,
             created_at: self.created_at,
+        }
+    }
+
+    /// Everything a member needs to (re)build its view of the room.
+    pub(super) fn snapshot(&self, host_name: String) -> ServerMessage {
+        ServerMessage::SyncState {
+            party: self.to_state_payload(host_name),
+            members: self.members_payload(),
+            messages: self.messages.iter().cloned().collect(),
+            queue: self.queue.clone(),
+            poll: self.current_poll.clone(),
+            server_epoch_ms: current_epoch_ms(),
+            seq: self.seq,
         }
     }
 
@@ -214,26 +330,97 @@ pub(super) async fn after_member_left(
         .map(|p| p.display_name.clone())
         .unwrap_or_else(|| next_host_id.clone());
     room.host_user_id = next_host_id.clone();
-    if let Some(p) = room.participants.get_mut(&next_host_id) {
-        p.role = "host".to_string();
+    // The former host may still be a member, only disconnected.
+    for p in room.participants.values_mut() {
+        p.role = if p.user_id == next_host_id {
+            "host"
+        } else {
+            "participant"
+        }
+        .to_string();
     }
     let _ = crate::database::query("UPDATE watch_parties SET host_user_id = ? WHERE id = ?")
         .bind(&next_host_id)
         .bind(&room.id)
         .execute(&store.pool)
         .await;
-    let _ = crate::database::query(
-        "UPDATE watch_party_members SET role = 'host' WHERE party_id = ? AND user_id = ?",
-    )
-    .bind(&room.id)
-    .bind(&next_host_id)
-    .execute(&store.pool)
-    .await;
+    save_host_role(store, &room.id, &next_host_id).await;
     let _ = room.broadcast_tx.send(ServerMessage::HostTransferred {
         new_host_id: next_host_id,
         new_host_name: next_name,
     });
     false
+}
+
+pub(super) async fn save_host_role(store: &IdentityStore, party_id: &str, host: &str) {
+    let _ = crate::database::query(
+        "UPDATE watch_party_members SET role = CASE WHEN user_id = ? THEN 'host' ELSE 'participant' END WHERE party_id = ?",
+    )
+    .bind(host)
+    .bind(party_id)
+    .execute(&store.pool)
+    .await;
+}
+
+/// The host has been disconnected for a while: without this, nobody left in a session led by the
+/// host alone could pause, seek or end it.
+pub(super) async fn replace_absent_host(
+    room: &Arc<RwLock<PartyRoom>>,
+    host: &str,
+    store: &IdentityStore,
+) {
+    let mut room = room.write().await;
+    if room.state != PartyState::Ended
+        && room.host_user_id == host
+        && !room.online_user_ids.contains(host)
+        && !room.online_user_ids.is_empty()
+    {
+        after_member_left(&mut room, host, store).await;
+    }
+}
+
+/// Keeps the shared playback state across a restart of the server.
+pub(super) async fn save_playback(store: &IdentityStore, room: &Arc<RwLock<PartyRoom>>) {
+    let (id, state, position_ms, updated_ms) = {
+        let room = room.read().await;
+        (
+            room.id.clone(),
+            room.state.as_str(),
+            (room.position_s * 1000.0) as i64,
+            room.position_updated_ms,
+        )
+    };
+    let _ = crate::database::query(
+        "UPDATE watch_parties SET state = ?, current_position_ms = ?, position_updated_at_ms = ? WHERE id = ? AND ended_at IS NULL",
+    )
+    .bind(state)
+    .bind(position_ms)
+    .bind(updated_ms)
+    .bind(&id)
+    .execute(&store.pool)
+    .await;
+}
+
+/// Goes on without the members still loading: one broken connection must not hold everyone.
+/// Does nothing if anything happened in the room since `seq`.
+pub(super) async fn stop_waiting(room: &Arc<RwLock<PartyRoom>>, seq: u64, store: &IdentityStore) {
+    let changed = {
+        let mut room = room.write().await;
+        if room.seq != seq {
+            false
+        } else if room.paused_for_buffering {
+            for p in room.participants.values_mut() {
+                p.is_buffering = false;
+            }
+            let host = room.host_user_id.clone();
+            room.resume_after_buffering(&host, "")
+        } else {
+            room.start_when_loaded(true)
+        }
+    };
+    if changed {
+        save_playback(store, room).await;
+    }
 }
 
 #[derive(Clone)]

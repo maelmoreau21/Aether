@@ -624,7 +624,10 @@ async fn test_queue_reordering_and_playing_from_queue() {
 
     // 3. Play w3 from queue
     handle_client_event(
-        ClientMessage::PlayQueueItem { queue_id: q_id_w3 },
+        ClientMessage::PlayQueueItem {
+            queue_id: q_id_w3,
+            auto_start: false,
+        },
         &room_arc,
         "host-1",
         "Host",
@@ -644,4 +647,196 @@ async fn test_queue_reordering_and_playing_from_queue() {
         );
         assert_eq!(room.queue[0].media_id, "w2");
     }
+}
+
+/// A room with three connected members, the first being the host.
+async fn room_of_three() -> (tempfile::TempDir, WatchPartyHub, Arc<RwLock<PartyRoom>>) {
+    let temp = tempfile::tempdir().unwrap();
+    let store = IdentityStore::open(&temp.path().join("three.sqlite"))
+        .await
+        .unwrap();
+    let (mut room, _) = PartyRoom::new(
+        "three".into(),
+        "Room".into(),
+        "ana".into(),
+        "m".into(),
+        "Movie".into(),
+        ControlMode::HostOnly,
+        true,
+        current_epoch_s(),
+    );
+    for id in ["ana", "ben", "cleo"] {
+        room.online_user_ids.insert(id.into());
+        room.participants.insert(
+            id.into(),
+            LiveParticipant {
+                user_id: id.into(),
+                display_name: id.into(),
+                role: if id == "ana" { "host" } else { "participant" }.into(),
+                is_ready: true,
+                is_buffering: false,
+                last_position: 0.0,
+                last_seen_ms: current_epoch_ms(),
+                joined_at: current_epoch_s(),
+            },
+        );
+    }
+    (temp, WatchPartyHub::new(store), Arc::new(RwLock::new(room)))
+}
+
+async fn act(
+    room: &Arc<RwLock<PartyRoom>>,
+    hub: &WatchPartyHub,
+    user: &str,
+    event: serde_json::Value,
+) {
+    let (out, _errors) = tokio::sync::mpsc::channel(16);
+    let event = serde_json::from_value(event).unwrap();
+    handle_client_event(event, room, user, user, &out, hub).await;
+}
+
+async fn received(
+    messages: &mut tokio::sync::broadcast::Receiver<ServerMessage>,
+) -> Vec<serde_json::Value> {
+    std::iter::from_fn(|| messages.try_recv().ok())
+        .map(|message| serde_json::to_value(message).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_slow_member_never_takes_the_others_back_and_is_not_waited_for_forever() {
+    let (_temp, hub, room) = room_of_three().await;
+    act(&room, &hub, "ana", json!({"type":"play","position":600})).await;
+    let mut messages = room.read().await.broadcast_tx.subscribe();
+
+    // Ben has just joined and is still at the beginning.
+    act(
+        &room,
+        &hub,
+        "ben",
+        json!({"type":"setBuffering","buffering":true,"position":0}),
+    )
+    .await;
+    act(
+        &room,
+        &hub,
+        "ben",
+        json!({"type":"setBuffering","buffering":true,"position":0}),
+    )
+    .await;
+    let seen = received(&mut messages).await;
+    let updates: Vec<_> = seen
+        .iter()
+        .filter(|m| m["type"] == "playbackUpdate")
+        .collect();
+    assert_eq!(updates.len(), 1, "a repeated report is not news: {seen:?}");
+    assert_eq!(updates[0]["action"], "buffering");
+    assert!((updates[0]["position"].as_f64().unwrap() - 600.0).abs() < 1.0);
+
+    let seq = room.read().await.seq;
+    // Something happened since: an old timer does nothing.
+    stop_waiting(&room, seq - 1, &hub.store).await;
+    assert_eq!(room.read().await.state, PartyState::Paused);
+    stop_waiting(&room, seq, &hub.store).await;
+    assert_eq!(room.read().await.state, PartyState::Playing);
+    // Ben is still loading: that does not stop the room a second time.
+    act(
+        &room,
+        &hub,
+        "cleo",
+        json!({"type":"setBuffering","buffering":false,"position":1}),
+    )
+    .await;
+    assert_eq!(room.read().await.state, PartyState::Playing);
+
+    // A deliberate pause is never undone by the timer.
+    act(&room, &hub, "ana", json!({"type":"pause","position":610})).await;
+    let seq = room.read().await.seq;
+    stop_waiting(&room, seq, &hub.store).await;
+    assert_eq!(room.read().await.state, PartyState::Paused);
+}
+
+#[tokio::test]
+async fn seeking_while_the_room_waits_for_someone_still_resumes_afterwards() {
+    let (_temp, hub, room) = room_of_three().await;
+    act(&room, &hub, "ana", json!({"type":"play","position":10})).await;
+    act(
+        &room,
+        &hub,
+        "ben",
+        json!({"type":"setBuffering","buffering":true,"position":10}),
+    )
+    .await;
+    act(&room, &hub, "ana", json!({"type":"seek","position":300})).await;
+    assert_eq!(room.read().await.state, PartyState::Paused);
+    act(
+        &room,
+        &hub,
+        "ben",
+        json!({"type":"setBuffering","buffering":false,"position":300}),
+    )
+    .await;
+    let room = room.read().await;
+    assert_eq!(room.state, PartyState::Playing);
+    assert_eq!(room.position_s, 300.0);
+}
+
+#[tokio::test]
+async fn the_next_title_starts_once_every_connected_member_has_loaded_it() {
+    let (_temp, hub, room) = room_of_three().await;
+    let mut messages = {
+        let mut room = room.write().await;
+        // Cleo closed the tab: she is not waited for.
+        room.online_user_ids.remove("cleo");
+        room.switch_media("m2".into(), "Next".into(), "ana", true);
+        room.broadcast_tx.subscribe()
+    };
+    act(&room, &hub, "ana", json!({"type":"setReady","ready":true})).await;
+    assert_eq!(room.read().await.state, PartyState::Waiting);
+    act(&room, &hub, "ben", json!({"type":"setReady","ready":true})).await;
+    act(&room, &hub, "ben", json!({"type":"setReady","ready":true})).await;
+    let seen = received(&mut messages).await;
+    assert_eq!(seen.iter().filter(|m| m["type"] == "countdown").count(), 1);
+    assert_eq!(
+        seen.iter().filter(|m| m["type"] == "memberStatus").count(),
+        2
+    );
+    assert_eq!(room.read().await.state, PartyState::Playing);
+
+    // Someone never loads it: it starts all the same.
+    let seq = {
+        let mut room = room.write().await;
+        room.switch_media("m3".into(), "Last".into(), "ana", true);
+        room.seq
+    };
+    stop_waiting(&room, seq, &hub.store).await;
+    assert_eq!(room.read().await.state, PartyState::Playing);
+
+    // Chosen by hand: the host starts it.
+    let mut room = room.write().await;
+    room.switch_media("m4".into(), "Manual".into(), "ana", false);
+    assert!(!room.start_when_loaded(true));
+    assert_eq!(room.state, PartyState::Waiting);
+}
+
+#[tokio::test]
+async fn an_absent_host_is_replaced_but_a_reload_is_not_punished() {
+    let (_temp, hub, room) = room_of_three().await;
+    replace_absent_host(&room, "ana", &hub.store).await;
+    assert_eq!(room.read().await.host_user_id, "ana");
+
+    room.write().await.online_user_ids.remove("ana");
+    replace_absent_host(&room, "ana", &hub.store).await;
+    let room = room.read().await;
+    assert_eq!(room.host_user_id, "ben");
+    assert!(room.can_user_control("ben") && !room.can_user_control("ana"));
+    assert_eq!(room.participants["ana"].role, "participant");
+}
+
+#[test]
+fn positions_sent_by_a_client_are_bounded() {
+    assert_eq!(valid_position(-5.0), 0.0);
+    assert_eq!(valid_position(f64::NAN), 0.0);
+    assert_eq!(valid_position(12.5), 12.5);
+    assert!(valid_position(1e300) < 1e6);
 }

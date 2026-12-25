@@ -7,6 +7,11 @@ async fn work(store: &IdentityStore, id: &str, kind: &str, editorial: &str) {
     query("INSERT INTO inventory_works(id,library_id,identity_key,title,title_sort,kind,external_ids_json,editorial_json) VALUES(?,'stats-films',?,?,'x',?,'{}',?)")
         .bind(id).bind(id).bind(format!("Fixture {id}")).bind(kind).bind(editorial)
         .execute(&store.pool).await.unwrap();
+    // The application always writes this summary (genres included); only SQLite has a trigger.
+    let mut conn = store.pool.acquire().await.unwrap();
+    crate::consolidation::sync_work_summary_tx(&mut conn, id)
+        .await
+        .unwrap();
 }
 #[allow(clippy::too_many_arguments)]
 async fn session(

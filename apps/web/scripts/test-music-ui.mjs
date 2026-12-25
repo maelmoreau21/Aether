@@ -301,7 +301,7 @@ try {
     assert.equal(await distant.locator('.favorite').count(), 0);
     await fits(); await shot('online');
     await page.getByLabel('Options pour Introuvable ailleurs', { exact: true }).click();
-    assert.deepEqual((await page.locator('.track-menu .menu').innerText()).split('\n').map(line => line.trim()).filter(Boolean), ['Lire ensuite', 'Ajouter à la file']);
+    assert.deepEqual((await page.getByRole('menuitem').allInnerTexts()).map(text => text.trim()), ['Lire ensuite', 'Ajouter à la file']);
     await page.keyboard.press('Escape');
     await button('Lire Introuvable ailleurs').click();
     await playing(); await current('Introuvable ailleurs');

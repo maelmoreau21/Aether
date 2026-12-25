@@ -302,12 +302,14 @@ async fn update(
     }
     query("UPDATE users SET role=?,display_name=?,disabled_at=CASE WHEN ?=1 THEN COALESCE(disabled_at,unixepoch()) ELSE NULL END WHERE id=?").bind(&input.role).bind(input.display_name).bind(i64::from(input.disabled)).bind(&id).execute(&mut *tx).await.map_err(db)?;
     if role != input.role || disabled.is_some() != input.disabled {
-        query(crate::profiles::END_ACCOUNT_SESSIONS)
-            .bind(&id)
-            .bind(&id)
-            .execute(&mut *tx)
-            .await
-            .map_err(db)?;
+        for sql in crate::profiles::END_ACCOUNT_ACCESS {
+            query(sql)
+                .bind(&id)
+                .bind(&id)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+        }
     }
     if let Some(mut libs) = input.library_ids {
         libs.sort();
@@ -370,12 +372,14 @@ async fn password(
         .execute(&mut *tx)
         .await
         .map_err(db)?;
-    query(crate::profiles::END_ACCOUNT_SESSIONS)
-        .bind(&id)
-        .bind(&id)
-        .execute(&mut *tx)
-        .await
-        .map_err(db)?;
+    for sql in crate::profiles::END_ACCOUNT_ACCESS {
+        query(sql)
+            .bind(&id)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+    }
     tx.commit().await.map_err(db)?;
     Ok(StatusCode::NO_CONTENT)
 }

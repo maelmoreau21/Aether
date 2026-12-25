@@ -77,6 +77,7 @@ pub mod recommendations;
 pub mod remote;
 pub mod scans;
 pub mod statistics;
+pub mod sync;
 pub mod translations;
 pub mod trickplay;
 pub mod user_media_policy;
@@ -304,6 +305,7 @@ async fn secure_app_with_jobs_and_web_dist(
             .merge(progress::router(auth.clone()))
             .merge(statistics::router(auth.clone()))
             .merge(feedback::router(auth.clone()))
+            .merge(sync::router(auth.clone()))
             .merge(recommendations::router(auth.clone()))
             .merge(notifications::router(auth.clone()))
             .merge(preferences::router(auth.clone()))
@@ -1048,6 +1050,12 @@ pub fn local_security_with_store(
                             }
                         } else {
                             Err(StatusCode::FORBIDDEN)
+                        }
+                    } else if path == "/api/v1/sync" || path.starts_with("/api/v1/sync/") {
+                        if api_keys::has_scope(&resolved.scopes, api_keys::SCOPE_SYNC) {
+                            Ok(())
+                        } else {
+                            Err(StatusCode::UNAUTHORIZED)
                         }
                     } else if path.starts_with("/api/v1/") {
                         let is_read = method == axum::http::Method::GET

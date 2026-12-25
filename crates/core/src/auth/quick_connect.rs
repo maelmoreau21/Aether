@@ -2,7 +2,7 @@
 use super::{
     AuthState,
     util::{
-        ABSOLUTE_SECONDS, COOKIE, IDLE_SECONDS, TokenType, device_label, extract_client_key, hash,
+        ABSOLUTE_SECONDS, COOKIE, IDLE_SECONDS, device_label, extract_client_key, hash,
         random_token,
     },
 };
@@ -152,7 +152,17 @@ async fn approve(
 struct Poll {
     secret: String,
     #[serde(default, rename = "tokenType")]
-    token_type: TokenType,
+    token_type: Grant,
+}
+/// What an approved code hands over.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Grant {
+    #[default]
+    Cookie,
+    Bearer,
+    /// Not a session but a key limited to `sync`: for another journal, not for a device.
+    Sync,
 }
 async fn poll(
     State(state): State<AuthState>,
@@ -162,8 +172,8 @@ async fn poll(
     // A cookie is only ever set for the primary origin (no login CSRF); a bearer
     // token is returned in the body to the holder of the requester secret.
     match input.token_type {
-        TokenType::Cookie => state.check_origin(&headers),
-        TokenType::Bearer => state.check_origin_or_native(&headers),
+        Grant::Cookie => state.check_origin(&headers),
+        Grant::Bearer | Grant::Sync => state.check_origin_or_native(&headers),
     }
     .map_err(|s| fail(s, "forbidden"))?;
     if input.secret.len() != 64 || !input.secret.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -189,6 +199,18 @@ async fn poll(
     let device: Option<String>=crate::database::query_scalar("DELETE FROM device_connections WHERE requester_hash=? AND approver_session_hash=? AND expires_at>unixepoch() RETURNING device_label")
         .bind(&requester).bind(&approver).fetch_optional(&mut *tx).await.map_err(db)?;
     let device = device.ok_or_else(|| fail(StatusCode::GONE, "device_request_expired"))?;
+    if input.token_type == Grant::Sync {
+        let raw = link(&mut tx, &approver, &device).await?;
+        tx.commit().await.map_err(db)?;
+        let user = crate::api_keys::resolve_bearer(&state.store.pool, &raw)
+            .await
+            .map_err(|s| fail(s, "authentication_required"))?
+            .user;
+        return Ok(Json(
+            json!({"status":"authenticated","user":user,"tokenType":"sync","accessToken":raw}),
+        )
+        .into_response());
+    }
     let created = crate::database::query(
         "INSERT INTO sessions(token_hash,user_id,device_label,created_at,last_seen_at,expires_at) \
             SELECT ?,s.user_id,?,unixepoch(),unixepoch(),unixepoch()+? \
@@ -209,7 +231,7 @@ async fn poll(
         return Err(fail(StatusCode::UNAUTHORIZED, "authentication_required"));
     }
     tx.commit().await.map_err(db)?;
-    if input.token_type == TokenType::Bearer {
+    if input.token_type == Grant::Bearer {
         let user = state
             .session_from_hash(&hash(&raw))
             .await
@@ -236,6 +258,42 @@ async fn poll(
             .map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "internal_error"))?,
     );
     Ok(response)
+}
+
+/// The member approved a whole session; a journal gets much less: a key for `sync`, until revoked.
+async fn link(
+    tx: &mut sqlx::Transaction<'_, sqlx::Any>,
+    approver: &str,
+    device: &str,
+) -> Result<String, Error> {
+    let raw = format!("media_{}", random_token());
+    let name: String = device.chars().take(80).collect();
+    let name = if name.trim().is_empty() {
+        "Journal"
+    } else {
+        name.trim()
+    };
+    let created = crate::database::query(
+        "INSERT INTO api_keys(id,name,user_id,token_hash,created_at,expires_at,scope) \
+            SELECT ?,?,s.user_id,?,unixepoch(),0,'sync:self' FROM sessions s \
+            JOIN users u ON u.id=s.user_id \
+            WHERE s.token_hash=? AND s.expires_at>unixepoch() AND s.last_seen_at>unixepoch()-? \
+            AND u.disabled_at IS NULL \
+            AND (SELECT COUNT(*) FROM api_keys k WHERE k.user_id=s.user_id AND k.scope='sync:self')<?",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(name)
+    .bind(hash(&raw))
+    .bind(approver)
+    .bind(IDLE_SECONDS)
+    .bind(crate::sync::MAX_LINKS)
+    .execute(&mut **tx)
+    .await
+    .map_err(db)?;
+    if created.rows_affected() != 1 {
+        return Err(fail(StatusCode::CONFLICT, "too_many_links"));
+    }
+    Ok(raw)
 }
 
 #[cfg(test)]

@@ -264,3 +264,9 @@ liste connue visible et permettent de réessayer.
 `GET /api/v1/account/sessions` liste uniquement les sessions du compte.
 `DELETE` sur cette route ou `/api/v1/account/sessions/{id}` exige propriétaire et
 CSRF. Une reconnexion est nécessaire pour obtenir la nouvelle expiration absolue.
+
+## Journaux reliés — 24 décembre 2026
+
+Le même code peut accorder à un autre logiciel, au lieu d'une session, une clé limitée aux vus, aux notes et aux favoris :
+voir [l'API](API.md#relier-un-journal-personnel-24-décembre-2026). Ces liens apparaissent parmi les appareils du compte et
+se retirent de la même façon.

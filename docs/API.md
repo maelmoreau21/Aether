@@ -687,3 +687,33 @@ reste vide. L'enregistrement ne modifie plus le verrou des images.
 Les corrections enregistrées auparavant contenaient tous les champs vides, sans dire lesquels
 étaient voulus. Au démarrage, le Core retire ces champs vides (sauf ceux qui sont verrouillés) :
 un champ vidé exprès avant cette version peut donc réapparaître, et il suffit de le vider de nouveau.
+
+## Relier un journal personnel (24 décembre 2026)
+
+Un autre logiciel du membre (Tavunote) garde ses vus, ses notes et ses favoris d'accord avec Aether.
+
+**Obtenir l'accès.** Même parcours que la connexion d'un appareil : `POST /api/v1/auth/device/start`, puis
+`POST .../poll` avec `{secret,tokenType:"sync"}`. Une fois le code approuvé par le membre, la réponse est
+`{status:"authenticated",tokenType:"sync",user,accessToken}`. `accessToken` n'est pas une session mais une clé
+`media_…` de portée `sync:self`, sans date de fin, à envoyer en `Authorization: Bearer`. Elle n'ouvre que les routes
+ci-dessous ; toutes les autres répondent `401` ou `403`. Vingt liens au plus par compte (`409 too_many_links`).
+
+**Y mettre fin.** Le lien figure dans `GET /api/v1/account/sessions` (`link:true`, `expiresAt:null`) et se retire comme
+un appareil. « Déconnecter partout », un changement ou une réinitialisation du mot de passe y mettent fin aussi.
+
+| Route | Réponse |
+|---|---|
+| `GET /api/v1/sync` | public : `{product:"Aether",sync:1,name}`, pour reconnaître le serveur |
+| `GET /api/v1/sync/library?after=&limit=` | `{items,next}` : films, séries et épisodes que le membre peut voir (droits, contrôle parental et horaires vérifiés à chaque appel), 500 au plus ; `next` se redonne dans `after` |
+| `PUT /api/v1/sync/works/{id}` | ne change que les champs présents, rend `{watched,watchedAt,favorite,rating}` |
+| `DELETE /api/v1/sync` | `204`, la clé ne vaut plus rien |
+
+Un élément : `{id,kind,title,year,ids,series,season,episode,watched,watchedAt,favorite,rating}`. `ids` porte les numéros
+`tmdb`, `imdb`, `tvdb` connus. Les copies réunies par le catalogue ont le même `id` et le même état, et peuvent revenir
+plusieurs fois.
+
+Corps du `PUT` : `watched`, `watchedAt` (secondes ; maintenant par défaut), `favorite`, `rating` (demi-étoiles de 0,5 à 5,
+`0` retire la note). `watched` ne s'applique qu'à un film ou un épisode. Marquer « vu » ce qui l'est déjà garde sa date.
+`watchedAt` est la dernière lecture allée au bout ; `null` si l'œuvre, déjà vue, a été rouverte sans être finie.
+`403` : œuvre inconnue ou interdite. `422` : valeur invalide.
+

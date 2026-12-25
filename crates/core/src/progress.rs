@@ -312,6 +312,39 @@ fn value(row: &sqlx::any::AnyRow) -> Value {
     json!({"workId":row.get::<String,_>("work_id"), "position":row.get::<f64,_>("position_seconds"), "duration":row.get::<f64,_>("duration_seconds"), "watched":row.get::<i64,_>("watched") == 1, "revision":row.get::<i64,_>("revision"), "updatedAt":row.get::<i64,_>("updated_at")})
 }
 
+/// Length in seconds of the first available copy, 0 when none was probed.
+pub(crate) async fn known_duration(
+    auth: &AuthState,
+    requested_work: &str,
+    work: &str,
+) -> Result<f64, StatusCode> {
+    let probe: Option<String> = query_scalar(
+        "SELECT a.probe_json FROM inventory_assets a \
+         JOIN inventory_sources s ON s.id=a.source_id \
+         JOIN inventory_versions v ON v.id=s.version_id \
+         JOIN inventory_editions e ON e.id=v.edition_id \
+         WHERE (e.work_id=? OR e.work_id=? OR e.work_id IN (SELECT work_id FROM media_group_members WHERE group_id=?)) \
+           AND a.available=1 \
+         ORDER BY a.id LIMIT 1",
+    )
+    .bind(requested_work)
+    .bind(work)
+    .bind(work)
+    .fetch_optional(&auth.store.pool)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(probe
+        .and_then(|p| serde_json::from_str::<media_contracts::media::Probe>(&p).ok())
+        .and_then(|p| {
+            p.format
+                .get("duration")
+                .and_then(Value::as_str)
+                .and_then(|s| s.parse::<f64>().ok())
+        })
+        .filter(|d| d.is_finite() && *d > 0.0)
+        .unwrap_or(0.0))
+}
+
 async fn read(
     State(auth): State<AuthState>,
     Path(work): Path<String>,
@@ -331,31 +364,7 @@ async fn read(
         saved["workId"] = json!(requested_work);
         return Ok(Json(saved));
     }
-    let probe: Option<String> = query_scalar(
-        "SELECT a.probe_json FROM inventory_assets a \
-         JOIN inventory_sources s ON s.id=a.source_id \
-         JOIN inventory_versions v ON v.id=s.version_id \
-         JOIN inventory_editions e ON e.id=v.edition_id \
-         WHERE (e.work_id=? OR e.work_id=? OR e.work_id IN (SELECT work_id FROM media_group_members WHERE group_id=?)) \
-           AND a.available=1 \
-         ORDER BY a.id LIMIT 1",
-    )
-    .bind(&requested_work)
-    .bind(&work)
-    .bind(&work)
-    .fetch_optional(&auth.store.pool)
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let duration = probe
-        .and_then(|p| serde_json::from_str::<media_contracts::media::Probe>(&p).ok())
-        .and_then(|p| {
-            p.format
-                .get("duration")
-                .and_then(Value::as_str)
-                .and_then(|s| s.parse::<f64>().ok())
-        })
-        .filter(|d| d.is_finite() && *d > 0.0)
-        .unwrap_or(0.0);
+    let duration = known_duration(&auth, &requested_work, &work).await?;
     Ok(Json(
         json!({"workId":requested_work,"position":0,"duration":duration,"watched":false,"revision":0}),
     ))

@@ -646,12 +646,14 @@ async fn admin_reset(
     ] {
         query(sql).bind(&id).execute(&mut *tx).await.map_err(db)?;
     }
-    query(crate::profiles::END_ACCOUNT_SESSIONS)
-        .bind(&id)
-        .bind(&id)
-        .execute(&mut *tx)
-        .await
-        .map_err(db)?;
+    for sql in crate::profiles::END_ACCOUNT_ACCESS {
+        query(sql)
+            .bind(&id)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+    }
     tx.commit().await.map_err(db)?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -6,7 +6,7 @@
   import { clientInfo } from '../ui/client-info';
   import { t, fmt } from '../i18n';
 
-  interface Device { id: string; device: string; createdAt: number; lastSeenAt: number; expiresAt: number; current: boolean }
+  interface Device { id: string; device: string; createdAt: number; lastSeenAt: number; expiresAt: number | null; current: boolean; /** A linked journal: it only syncs watched, ratings and favourites. */ link?: boolean }
   let devices = $state<Device[]>([]);
   let loading = $state(true);
   let loaded = $state(false);
@@ -84,14 +84,14 @@
       <article class:current={device.current} aria-label={deviceName(device.device)} title={device.device || $t('browser_not_reported')}>
         <div class="session-top">
           <div class="device-icon"><ClientIcon kind={client.kind} size={24} /></div>
-          <div class="device-heading"><strong>{client.system || 'Appareil'}</strong><span class="client-app">{client.app}</span></div>
+          <div class="device-heading">{#if device.link}<strong>{device.device}</strong>{:else}<strong>{client.system || 'Appareil'}</strong><span class="client-app">{client.app}</span>{/if}</div>
           {#if device.current}<span class="current-badge"><span></span>{$t('this_device')}</span>{/if}
         </div>
         <dl>
-          <div><dt>{$t('auth_last_activity')}</dt><dd>{date(device.lastSeenAt)}</dd></div>
+          {#if !device.link}<div><dt>{$t('auth_last_activity')}</dt><dd>{date(device.lastSeenAt)}</dd></div>{/if}
           <div><dt>{$t('signed_in_since')}</dt><dd>{date(device.createdAt)}</dd></div>
         </dl>
-        <button class="disconnect" disabled={!!busy || loading} aria-label={'Déconnecter ' + (device.current ? 'cette session' : deviceName(device.device))} onclick={() => void revoke(device)}>{busy === device.id ? 'Déconnexion…' : 'Déconnecter'}</button>
+        <button class="disconnect" disabled={!!busy || loading} aria-label={'Déconnecter ' + (device.current ? 'cette session' : device.link ? device.device : deviceName(device.device))} onclick={() => void revoke(device)}>{busy === device.id ? 'Déconnexion…' : 'Déconnecter'}</button>
       </article>
     {/each}
   </div>

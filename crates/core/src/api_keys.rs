@@ -19,6 +19,8 @@ pub const SCOPE_CATALOG_READ: &str = "catalog:read";
 pub const SCOPE_MCP: &str = "mcp";
 pub const SCOPE_API_READ: &str = "api:read";
 pub const SCOPE_API_WRITE: &str = "api:write";
+/// Granted by the member through a device code (see `sync`), never from the administration.
+pub const SCOPE_SYNC: &str = "sync:self";
 const VALID_SCOPES: &[&str] = &[
     SCOPE_CATALOG_READ,
     SCOPE_MCP,

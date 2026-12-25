@@ -137,9 +137,15 @@ async fn sessions(State(auth): State<AuthState>, headers: HeaderMap) -> Result<J
     .bind(&actor.user.id)
     .bind(crate::auth::IDLE_SECONDS)
     .fetch_all(&auth.store.pool).await.map_err(db)?;
-    Ok(Json(
-        json!({"sessions":rows.into_iter().map(|(key,device,created,last,expires)|json!({"id":public_id(&key),"device":device,"createdAt":created,"lastSeenAt":last,"expiresAt":expires,"current":key==actor.token_hash})).collect::<Vec<_>>()}),
-    ))
+    let mut sessions: Vec<Value> = rows.into_iter().map(|(key,device,created,last,expires)|json!({"id":public_id(&key),"device":device,"createdAt":created,"lastSeenAt":last,"expiresAt":expires,"current":key==actor.token_hash})).collect();
+    // Linked journals sit with the devices: the member approved them the same way, and ends them here too.
+    let links: Vec<(String, String, i64)> = query_as(
+        "SELECT token_hash,name,created_at FROM api_keys WHERE user_id=? AND scope='sync:self' AND revoked_at IS NULL ORDER BY created_at DESC",
+    )
+    .bind(&actor.user.id)
+    .fetch_all(&auth.store.pool).await.map_err(db)?;
+    sessions.extend(links.into_iter().map(|(key,name,created)|json!({"id":public_id(&key),"device":name,"createdAt":created,"lastSeenAt":created,"expiresAt":null,"current":false,"link":true})));
+    Ok(Json(json!({ "sessions": sessions })))
 }
 async fn revoke(
     State(auth): State<AuthState>,
@@ -147,21 +153,30 @@ async fn revoke(
     Path(id): Path<String>,
 ) -> Result<StatusCode, Error> {
     let actor = actor(&auth, &headers, true).await?;
-    let keys: Vec<String> = query_scalar("SELECT token_hash FROM sessions WHERE user_id=?")
-        .bind(&actor.user.id)
-        .fetch_all(&auth.store.pool)
-        .await
-        .map_err(db)?;
+    let keys: Vec<String> = query_scalar(
+        "SELECT token_hash FROM sessions WHERE user_id=? \
+         UNION ALL SELECT token_hash FROM api_keys WHERE user_id=? AND scope='sync:self'",
+    )
+    .bind(&actor.user.id)
+    .bind(&actor.user.id)
+    .fetch_all(&auth.store.pool)
+    .await
+    .map_err(db)?;
     let key = keys
         .into_iter()
         .find(|key| public_id(key) == id)
         .ok_or_else(|| failure(StatusCode::NOT_FOUND, "session_not_found"))?;
-    query("DELETE FROM sessions WHERE user_id=? AND token_hash=?")
-        .bind(&actor.user.id)
-        .bind(key)
-        .execute(&auth.store.pool)
-        .await
-        .map_err(db)?;
+    for sql in [
+        "DELETE FROM sessions WHERE user_id=? AND token_hash=?",
+        "DELETE FROM api_keys WHERE user_id=? AND token_hash=? AND scope='sync:self'",
+    ] {
+        query(sql)
+            .bind(&actor.user.id)
+            .bind(&key)
+            .execute(&auth.store.pool)
+            .await
+            .map_err(db)?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 async fn revoke_all(
@@ -169,12 +184,14 @@ async fn revoke_all(
     headers: HeaderMap,
 ) -> Result<StatusCode, Error> {
     let actor = actor(&auth, &headers, true).await?;
-    query(crate::profiles::END_ACCOUNT_SESSIONS)
-        .bind(&actor.user.id)
-        .bind(&actor.user.id)
-        .execute(&auth.store.pool)
-        .await
-        .map_err(db)?;
+    for sql in crate::profiles::END_ACCOUNT_ACCESS {
+        query(sql)
+            .bind(&actor.user.id)
+            .bind(&actor.user.id)
+            .execute(&auth.store.pool)
+            .await
+            .map_err(db)?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 #[derive(Deserialize)]
@@ -265,12 +282,14 @@ async fn password(
         .execute(&mut *tx)
         .await
         .map_err(db)?;
-    query(crate::profiles::END_ACCOUNT_SESSIONS)
-        .bind(&actor.user.id)
-        .bind(&actor.user.id)
-        .execute(&mut *tx)
-        .await
-        .map_err(db)?;
+    for sql in crate::profiles::END_ACCOUNT_ACCESS {
+        query(sql)
+            .bind(&actor.user.id)
+            .bind(&actor.user.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+    }
     tx.commit().await.map_err(db)?;
     Ok(StatusCode::NO_CONTENT)
 }

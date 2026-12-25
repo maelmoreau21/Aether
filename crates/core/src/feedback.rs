@@ -1,6 +1,6 @@
 //! Private account-owned ratings and favorites; never included in public catalogue responses.
 use crate::{
-    auth::AuthState,
+    auth::{AuthState, AuthUser},
     database::{query, query_scalar},
 };
 use axum::{
@@ -31,6 +31,16 @@ pub(crate) async fn authorized(
     if mutation {
         auth.require_csrf(headers, &identity)?;
     }
+    accessible(auth, &identity.user, work).await?;
+    Ok(identity.user.id)
+}
+
+/// Whether this account may see the work: library permissions, copies grouped with it, parental policy.
+pub(crate) async fn accessible(
+    auth: &AuthState,
+    user: &AuthUser,
+    work: &str,
+) -> Result<(), StatusCode> {
     let found: Option<String> = query_scalar(
         "SELECT COALESCE( \
            (SELECT w.id FROM inventory_works w JOIN libraries l ON l.id=w.library_id JOIN media_nodes n ON n.id=l.node_id \
@@ -54,12 +64,12 @@ pub(crate) async fn authorized(
          )",
     )
     .bind(work)
-    .bind(identity.user.role.as_str())
-    .bind(&identity.user.id)
+    .bind(user.role.as_str())
+    .bind(&user.id)
     .bind(work)
     .bind(work)
-    .bind(identity.user.role.as_str())
-    .bind(&identity.user.id)
+    .bind(user.role.as_str())
+    .bind(&user.id)
     .fetch_optional(&auth.store.pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
@@ -67,10 +77,10 @@ pub(crate) async fn authorized(
     if found.is_none() {
         return Err(StatusCode::FORBIDDEN);
     }
-    if !crate::product::target_allowed(&auth.store, &identity.user.id, "work", work).await? {
+    if !crate::product::target_allowed(&auth.store, &user.id, "work", work).await? {
         return Err(StatusCode::FORBIDDEN);
     }
-    Ok(identity.user.id)
+    Ok(())
 }
 
 #[derive(Deserialize, Serialize)]

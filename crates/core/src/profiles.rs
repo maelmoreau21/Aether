@@ -31,8 +31,16 @@ const MAX_PROFILES: i64 = 8;
 /// Ends every session of an account and of its profiles (two binds, the account id twice).
 /// A session switched to a profile can switch back to its owner: ending the owner's sessions
 /// alone would leave that way in open after a password change or a deactivation.
-pub(crate) const END_ACCOUNT_SESSIONS: &str = "DELETE FROM sessions WHERE user_id=? \
+const END_ACCOUNT_SESSIONS: &str = "DELETE FROM sessions WHERE user_id=? \
     OR user_id IN (SELECT p.user_id FROM account_profiles p WHERE p.owner_id=?)";
+
+/// The journals linked to them (see `sync`), which hold a key instead of a session.
+const END_ACCOUNT_LINKS: &str = "DELETE FROM api_keys WHERE scope='sync:self' AND (user_id=? \
+    OR user_id IN (SELECT p.user_id FROM account_profiles p WHERE p.owner_id=?))";
+
+/// Everything that signs an account and its profiles in, ended together. Each statement binds the
+/// account twice. The two halves are private so that no caller can end one and forget the other.
+pub(crate) const END_ACCOUNT_ACCESS: [&str; 2] = [END_ACCOUNT_SESSIONS, END_ACCOUNT_LINKS];
 
 /// PIN attempts per profile and minute, shared by every device.
 const PIN_ATTEMPTS: i64 = 5;

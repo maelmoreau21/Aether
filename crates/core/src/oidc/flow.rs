@@ -227,11 +227,13 @@ impl Oidc {
                 .fetch_optional(&self.auth.store.pool)
                 .await
                 {
-                    let _ = crate::database::query(crate::profiles::END_ACCOUNT_SESSIONS)
-                        .bind(&existing_id)
-                        .bind(&existing_id)
-                        .execute(&self.auth.store.pool)
-                        .await;
+                    for sql in crate::profiles::END_ACCOUNT_ACCESS {
+                        let _ = crate::database::query(sql)
+                            .bind(&existing_id)
+                            .bind(&existing_id)
+                            .execute(&self.auth.store.pool)
+                            .await;
+                    }
                 }
                 return Err(deny(StatusCode::FORBIDDEN, "oidc_group_denied"));
             }
@@ -318,12 +320,14 @@ impl Oidc {
                     .map_err(db)?;
 
                     // Immediately revoke all existing sessions to invalidate stale administrator privileges.
-                    crate::database::query(crate::profiles::END_ACCOUNT_SESSIONS)
-                        .bind(&id)
-                        .bind(&id)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(db)?;
+                    for sql in crate::profiles::END_ACCOUNT_ACCESS {
+                        crate::database::query(sql)
+                            .bind(&id)
+                            .bind(&id)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(db)?;
+                    }
                 } else {
                     crate::database::query(
                         "UPDATE users SET display_name=COALESCE(?, display_name), sso_username=COALESCE(?, sso_username) WHERE id=?",

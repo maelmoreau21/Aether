@@ -64,7 +64,7 @@ conserve maintenant la langue choisie à la réouverture.
 Edge : MEDIA_BROWSER_CHANNEL=msedge, MEDIA_BROWSER_EXECUTABLE selon TEST_PLAN.
 Firefox : MEDIA_BROWSER_CHANNEL=firefox, MEDIA_TEST_SPEED=1 ; scénario UX dédié
 scripts/browser-immersive-firefox.cjs avec geckodriver existant et vraies touches
-W3C WebDriver. Les résultats finaux sont consignés dans docs/archive/MEMORY_2026-11-03.md (journal archivé) et les preuves.
+W3C WebDriver. Les résultats finaux sont consignés dans [MEMORY_2026-11-03.md](https://github.com/maelmoreau21/Aether/blob/98dc878/docs/archive/MEMORY_2026-11-03.md) et les preuves.
 
 ## Limites conservées
 

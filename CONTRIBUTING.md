@@ -10,14 +10,7 @@ Pour préserver la cohérence, la sécurité et la qualité du code, chaque cont
 
 Avant de proposer des modifications, prenez connaissance des règles d'architecture et de produit :
 
-1. **Ordre strict des priorités :**
-   - **P0** : Validation d'AV1 + Opus dans de vrais conteneurs `.mkv` et `.mp4` avec preuve de compatibilité en navigateur (Direct Play, remux audio sans réencodage vidéo).
-   - **P1** : Mode autonome utilisable (Core + Media Node local + SQLite + admin local sécurisé).
-   - **P2** : Multi-Nodes + SSO OIDC (Authentik).
-   - **P3** : Pistes externes (audio/sous-titres) et exploration de flux élémentaires.
-   - **P4** : Expérience films/séries, navigation, profils et ergonomie.
-   - **P5** : Observabilité, tests de charge, robustesse.
-   *Ne pas proposer de fonctionnalités avancées (P4/P5, cluster multi-Core, plugins) tant que les jalons P0/P1 ne sont pas consolidés.*
+1. **Priorités :** elles sont dans la [feuille de route](docs/ROADMAP.md). Performance et fiabilité du mode autonome passent avant les nouvelles fonctions.
 
 2. **Rôles stricts :**
    - Seuls deux rôles sont autorisés : `administrator` et `user`.
@@ -51,7 +44,7 @@ Avant de proposer des modifications, prenez connaissance des règles d'architect
    ```
 3. Effectuez vos modifications de manière atomique et documentée.
 4. Assurez-vous que l'ensemble des vérifications locales réussissent (voir ci-dessous).
-5. Ouvrez une **Pull Request** vers la branche `main` en remplissant soigneusement le template de PR.
+5. Ouvrez une **Pull Request** vers la branche `develop` en remplissant soigneusement le template de PR.
 
 ---
 
@@ -61,10 +54,10 @@ Toute modification Rust doit satisfaire sans avertissement les vérifications su
 
 ```bash
 # Vérification du formatage
-cargo fmt --check
+cargo fmt --all --check
 
 # Analyse statique stricte (aucun warning toléré)
-cargo clippy --locked --all-targets -- -D warnings
+cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
 
 # Exécution des tests unitaires et d'intégration
 cargo test --locked
@@ -97,5 +90,5 @@ npm audit
 ## 4. Documentation
 
 - Toute modification de contrat d'API doit être reflétée dans [`docs/API.md`](docs/API.md).
-- Tout nouveau test ou jalon doit être documenté avec ses preuves d'exécution dans le document du domaine concerné et [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md) (le journal `.ai/MEMORY.md` n'existe plus : son contenu jusqu'au 3 novembre 2026 est dans [`docs/archive/MEMORY_2026-11-03.md`](docs/archive/MEMORY_2026-11-03.md)).
-- Consultez [`ARCHITECTURE.md`](ARCHITECTURE.md) et [`AGENTS.md`](AGENTS.md) pour les détails exhaustifs de conception.
+- Tout nouveau test ou jalon doit être documenté avec ses preuves d'exécution dans le document du domaine concerné et [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md).
+- L'[index de la documentation](docs/README.md) mène aux documents d'architecture ; [`AGENTS.md`](AGENTS.md) contient les règles communes.

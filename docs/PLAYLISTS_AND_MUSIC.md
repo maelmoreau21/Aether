@@ -1,7 +1,7 @@
 # Playlists, musique et installation des extensions
 
 > Refonte du 17 décembre 2026 : la musique s'ouvre sur les albums, chaque titre mène
-> à son artiste et à son album, lecteur plein écran avec paroles et file. Elle remplace le [jalon du 29 octobre](archive/ux/UX_MUSIC_2026_10_29.md).
+> à son artiste et à son album, lecteur plein écran avec paroles et file. Elle remplace le [jalon du 29 octobre](https://github.com/maelmoreau21/Aether/blob/98dc878/docs/archive/ux/UX_MUSIC_2026_10_29.md).
 > Parcours navigateur : `npm run test:music-ui` (API synthétique).
 
 ## Utilisation

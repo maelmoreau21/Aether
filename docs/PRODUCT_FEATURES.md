@@ -90,7 +90,7 @@ Les erreurs de droits ne sont jamais remplacées par une réponse de cache médi
 
 ## Vérifications
 
-Les résultats définitifs et limites d’environnement sont consignés dans `docs/archive/MEMORY_2026-11-03.md` (journal archivé).
+Les résultats définitifs et limites d’environnement sont consignés dans [MEMORY_2026-11-03.md](https://github.com/maelmoreau21/Aether/blob/98dc878/docs/archive/MEMORY_2026-11-03.md).
 Les tests du lot sont `product_tests`, `account`, `distributed_multi_node`,
 `node_enrollment_and_relay`, `cache_dirs`, `browser_series`, les tests Web et
 `apps/web/scripts/test-pwa.mjs`. Les scénarios multi-Node locaux ne sont pas une

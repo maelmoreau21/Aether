@@ -35,9 +35,9 @@ Hors périmètre volontaire : TV en direct / enregistrement, photos, compatibili
 - [ ] Suite complète sur PostgreSQL (la production tourne sur PostgreSQL ; plusieurs régressions
       récentes venaient de SQL valide sous SQLite seulement).
 - [ ] Compatibilité de l'application Android 0.2.1 publiée avec le nouveau Core.
-- [ ] README aligné sur l'état réel (musique, rendu ASS, limites).
+- [x] README aligné sur l'état réel (musique, rendu ASS, limites).
 - [ ] Fusion `develop` → `main`, tag `v1.0.0`, images GHCR.
-- [ ] Ménage : worktrees `claude/*` terminés, branches Dependabot devenues obsolètes.
+- [x] Ménage (25 décembre 2026) : worktrees `claude/*` terminés, branches Dependabot devenues obsolètes.
 
 **Fini quand :** `v1.0.0` publiée, mise à niveau et restauration prouvées sur SQLite et PostgreSQL.
 

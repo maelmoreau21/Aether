@@ -25,7 +25,7 @@ la confiance explicite et l’activation séparée du parcours local ci-dessous.
 Contrat indépendant du protocole interne Node, implémenté par le Core existant.
 Ce sous-ensemble permet une extension de propositions de métadonnées, installée
 sans recompiler le serveur. Il ne livre pas les quinze sections de la plateforme.
-Voir `docs/archive/audits/EXTENSIONS_AUDIT.md` pour les écarts et `extensions-v1.openapi.json` pour le
+Voir [EXTENSIONS_AUDIT.md](https://github.com/maelmoreau21/Aether/blob/98dc878/docs/archive/audits/EXTENSIONS_AUDIT.md) pour les écarts et `extensions-v1.openapi.json` pour le
 contrat HTTP. SQLite reste le défaut; migrations PostgreSQL équivalentes.
 
 ## Paquet et identité
@@ -198,7 +198,7 @@ Le choix ne prouve pas encore l'adéquation de Wasm/WASI pour FFmpeg ou les
 empreintes audio; ces opérations Node demandent leur propre contrat contrôlé.
 
 Limites fixes du runtime : module 256 Kio (1 Mio pour un paquet `targetAbi` 1.1, `MAX_MODULE`), entrée 64 Kio (256 Kio en 1.1, `MAX_INPUT_JSON`), sortie 64 Kio,
-une mémoire linéaire de 16 Mio, une table de 4096 éléments, 2 milliards d'unités
+une mémoire linéaire de 64 Mio, une table de 4096 éléments, 2 milliards d'unités
 de fuel, plus 1 500 par octet de réponse HTTP reçu (`FUEL_PER_RESPONSE_BYTE`), et délai maximal de 65 secondes. L'admission commune limite le Core à
 quatre opérations simultanées et une par extension. Les tâches automatiques
 occupent au plus trois places, conservant une place pour les opérations
@@ -227,7 +227,7 @@ sur le chemin des requêtes de streaming. Les imports et fonctions start sont
 refusés. L'environnement du worker est vidé, stderr supprimé; il est arrêté
 si la requête disparaît. Le worker doit être installé à côté du binaire Core.
 
-Les 16 Mio concernent la mémoire linéaire invitée, pas le RSS total du processus.
+Les 64 Mio concernent la mémoire linéaire invitée, pas le RSS total du processus.
 Ce parcours n'impose pas encore un quota RSS/CPU système configurable; fuel,
 bornes structurelles et délai sont des contrôles complémentaires, pas cette
 garantie. Le worker n'est pas un bac à sable OS contre une faille de l'interpréteur.

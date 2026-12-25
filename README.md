@@ -39,6 +39,9 @@ Le projet privilégie la **lecture directe** et n'impose aucun transcodage vidé
 | **Catalogue** | Films et séries, recherche, saisons et épisodes, affiches locales, métadonnées NFO et bibliothèques multiples |
 | **Lecture** | Lecteur Web, prise en charge ciblée d'AV1 et Opus en MKV/MP4, pause, avance, changement de piste selon les capacités du client |
 | **Pistes externes** | Audio Opus/Ogg associé au média et sous-titres texte SRT/WebVTT ; préférences de langues et sous-titres forcés |
+| **Musique** | Bibliothèque musicale, pages artiste et album, listes de lecture, lecteur plein écran avec paroles et file d'attente ([détails](docs/PLAYLISTS_AND_MUSIC.md)) |
+| **Extensions** | Extensions WebAssembly signées et isolées : métadonnées, images, sous-titres, paroles, demandes ([API](docs/EXTENSIONS_API.md)) |
+| **Applications** | Clients Android, Windows/Linux, iOS/tvOS et téléviseurs Samsung/LG dans `apps/`, à des stades d'avancement différents |
 | **Suivi** | Reprise de lecture, progression par utilisateur, éléments vus/non vus et « Continuer à regarder » |
 | **Administration** | Comptes, groupes, droits par bibliothèque, clés API limitées au catalogue, tâches et scans planifiés |
 | **Authentification** | Comptes locaux et connexion OpenID Connect (OIDC), notamment avec Authentik |
@@ -46,7 +49,7 @@ Le projet privilégie la **lecture directe** et n'impose aucun transcodage vidé
 | **Sauvegardes** | Sauvegardes administratives planifiables, chiffrées et authentifiées (clé obligatoire, voir le [guide de mise à niveau](docs/UPGRADE_1.0.md)), restauration hors ligne |
 | **Distribution** | Mode autonome avec SQLite (recommandé en v1.0) ou mode distribué Core + Media Nodes en statut **expérimental / bêta (*ready for testing*)** |
 
-**Limites actuelles :** la lecture AV1/Opus dépend de la prise en charge du navigateur et du conteneur ; toutes les combinaisons de pistes ne sont pas garanties. Le support complet des styles ASS/SSA, des flux élémentaires « raw », des extensions exécutables et du cluster multi-Core n'est **pas** livré comme fonctionnalité de production. Pour la **v1.0**, l'effort de stabilisation et de support cible le **mode autonome avec SQLite** ; le **mode distribué** (Core + Media Nodes distants, multi-machine, PostgreSQL) est proposé en statut **expérimental / *ready for testing*** avant un support complet en v1.1 ou v2. Le navigateur lit en direct ou via un transcodage de secours relancé à chaque changement de position ou de qualité (pas de multi-débit adaptatif segmenté) ; les lecteurs natifs (iOS, tvOS, Android, AirPlay, Chromecast) utilisent le HLS par copie sans réencodage ([HLS.md](docs/HLS.md)).
+**Limites actuelles :** la lecture AV1/Opus dépend de la prise en charge du navigateur et du conteneur ; toutes les combinaisons de pistes ne sont pas garanties. Le rendu ASS/SSA stylé est optionnel et borné ([détails](docs/SUBTITLE_ASS_RENDERING.md)). Les flux élémentaires « raw » et le cluster multi-Core ne sont **pas** livrés comme fonctionnalités de production. Pour la **v1.0**, l'effort de stabilisation et de support cible le **mode autonome avec SQLite** ; le **mode distribué** (Core + Media Nodes distants, multi-machine, PostgreSQL) est proposé en statut **expérimental / *ready for testing*** avant un support complet en v1.1 ou v2. Le navigateur lit en direct ou via un transcodage de secours relancé à chaque changement de position ou de qualité (pas de multi-débit adaptatif segmenté) ; les lecteurs natifs (iOS, tvOS, Android, AirPlay, Chromecast) utilisent le HLS par copie sans réencodage ([HLS.md](docs/HLS.md)).
 
 ## Technologies
 
@@ -189,7 +192,7 @@ Consultez la [politique de sécurité](SECURITY.md) et les [notes techniques de 
 
 ## Développement
 
-Prérequis de développement : Rust `1.99+` (édition 2024), `ffprobe` et les outils nécessaires aux fixtures multimédias des tests. **Node.js et npm sont requis en développement et en CI** pour compiler le frontend SvelteKit (`apps/web`), exécuter les vérifications TypeScript/lint et lancer les tests unitaires et E2E navigateur (Playwright) — bien qu'aucun processus Node.js ne tourne en production (voir [`CONTRIBUTING.md`](CONTRIBUTING.md)).
+Prérequis de développement : Rust `1.100+` (édition 2024), `ffprobe` et les outils nécessaires aux fixtures multimédias des tests. **Node.js et npm sont requis en développement et en CI** pour compiler le frontend SvelteKit (`apps/web`), exécuter les vérifications TypeScript/lint et lancer les tests unitaires et E2E navigateur (Playwright) — bien qu'aucun processus Node.js ne tourne en production (voir [`CONTRIBUTING.md`](CONTRIBUTING.md)).
 
 ```bash
 # Qualité du code Rust
@@ -212,7 +215,7 @@ Les tests multimédias et navigateur nécessitent parfois la génération préal
 
 ## 📚 Documentation
 
-L'**index thématique complet** de la documentation (démarrer, architecture, média, sécurité, administration, extensions, player, tests, archives) se trouve dans [`docs/README.md`](docs/README.md).
+L'**index thématique complet** de la documentation (démarrer, architecture, média, sécurité, administration, extensions, player, tests) se trouve dans [`docs/README.md`](docs/README.md).
 
 | Sujet | Document |
 | --- | --- |

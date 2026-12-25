@@ -31,7 +31,7 @@ peut appartenir à l'UID 10001 alors que le Compose impose un autre utilisateur.
 Le propriétaire du volume de sauvegardes doit correspondre à l'UID/GID effectif
 du Core, avec permissions 0700. Le Core ne change pas automatiquement le
 propriétaire du volume. Diagnostic réel et correction ciblée du 2 novembre :
-[sauvegarde NAS](archive/fixes/BACKUP_NAS_FIX_2026_11_02.md).
+[sauvegarde NAS](https://github.com/maelmoreau21/Aether/blob/98dc878/docs/archive/fixes/BACKUP_NAS_FIX_2026_11_02.md).
 
 Si Compose impose `user: UID:GID`, un nouveau volume nommé peut être initialisé
 avec le propriétaire du dossier fourni par l'image (`10001:10001`), même si le

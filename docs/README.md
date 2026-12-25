@@ -8,26 +8,22 @@ Point d'entrée thématique de `docs/`. Les documents datés peuvent décrire un
 | --- | --- |
 | [`../AGENTS.md`](../AGENTS.md) | Invariants et méthode de contribution des agents ; pas de mission par défaut |
 | [`ROADMAP.md`](ROADMAP.md) | Feuille de route vers une version aboutie (6 décembre 2026), dont la cryptographie post-quantique |
-| [`archive/MEMORY_2026-11-03.md`](archive/MEMORY_2026-11-03.md) | Archive historique des décisions |
-| [`archive/SPECIFICATION.md`](archive/SPECIFICATION.md) | Périmètre historique du premier démonstrateur P0/P1 |
 | [`MEDIA_FORMATS.md`](MEDIA_FORMATS.md) | Modèle des pistes et formats |
 | [`STREAMING_COMPATIBILITY.md`](STREAMING_COMPATIBILITY.md) | Preuves de lecture observées |
 | [`SECURITY.md`](SECURITY.md) | Modèle de menaces et authentification |
 | [`API.md`](API.md) | Contrats d'API provisoires |
 | [`TEST_PLAN.md`](TEST_PLAN.md) | Vérifications et jeux d'essai |
-| [`archive/DEVELOPMENT_PLAN.md`](archive/DEVELOPMENT_PLAN.md) | Plan historique d'octobre 2026 ; ne pas exécuter comme roadmap courante |
 
 ## Démarrer
 
 - [`../README.md`](../README.md) : présentation, installation rapide, fonctionnalités.
 - [`INSTALLATION_LOCALE.md`](INSTALLATION_LOCALE.md) : installer Aether sur un PC Windows.
 - [`LOCAL_ADMIN.md`](LOCAL_ADMIN.md) : SQLite et premier administrateur local.
-- [`PRODUCT_FEATURES.md`](PRODUCT_FEATURES.md) : fonctions produit livrées. [`archive/PRODUCT_BACKLOG_2026_10_20.md`](archive/PRODUCT_BACKLOG_2026_10_20.md) : demandes historiques du 20 octobre 2026, closes depuis.
+- [`PRODUCT_FEATURES.md`](PRODUCT_FEATURES.md) : fonctions produit livrées.
 - [`../CONTRIBUTING.md`](../CONTRIBUTING.md) et [`../CODE_OF_CONDUCT.md`](../CODE_OF_CONDUCT.md) : contribution et conduite.
 
 ## Architecture
 
-- [`archive/ARCHITECTURE_ROADMAP.md`](archive/ARCHITECTURE_ROADMAP.md) : audit Rust daté d'octobre 2026, historique.
 - [`DISTRIBUTED_TASKS.md`](DISTRIBUTED_TASKS.md), [`SCHEDULED_TASKS.md`](SCHEDULED_TASKS.md), [`AUTOMATION.md`](AUTOMATION.md) : moteur de tâches, planification, automatisation événementielle.
 - [`MULTI_NODE_RELIABILITY.md`](MULTI_NODE_RELIABILITY.md) : un Core, plusieurs Media Nodes — audit, correctifs, mesures avant/après, limites.
 - [`MULTI_CORE.md`](MULTI_CORE.md), [`MULTI_CORE_READINESS.md`](MULTI_CORE_READINESS.md) et [`MULTI_CORE_ROADMAP.md`](MULTI_CORE_ROADMAP.md) : préparation de plusieurs Core (expérimental) et feuille de route.
@@ -83,29 +79,20 @@ Point d'entrée thématique de `docs/`. Les documents datés peuvent décrire un
 - [`CI_GHCR.md`](CI_GHCR.md) : CI et publication GHCR.
 - `evidence/` : sortie locale des bancs navigateur et de la CI (rapports, captures), **ignorée par Git** depuis le 30 novembre 2026. Les preuves d'octobre–novembre 2026 citées par chemin dans les documents restent consultables dans l'historique Git (avant le commit qui les a supprimées).
 
-## Archive
+## Rapports supprimés
 
-Rapports datés, missions et expériences terminées, conservés pour l'historique (liens depuis les documents vivants mis à jour).
-
-| Dossier | Contenu |
-| --- | --- |
-| [`archive/`](archive/) | Anciennes notes et décisions ([`archive/MEMORY_2026-11-03.md`](archive/MEMORY_2026-11-03.md), journal d'[architecture](archive/ARCHITECTURE_HISTORY.md), décision et prospective [extensions](archive/EXTENSIONS_DECISION_2026_10.md)) |
-| `archive/missions/` | Missions datées du 3 novembre 2026 (`MISSION_*`) et mission streaming 3.2 |
-| `archive/audits/` | Audits ponctuels : couverture backlog, sortie P1, extensions, lecteur, revue des paramètres, comparaison Jellyfin |
-| `archive/ci/` | Bilans CI/Docker datés (lot A01, trois P0, multi-arch, résultats Docker P2) |
-| `archive/fixes/` | Correctifs ponctuels (NAS, métadonnées, UI, sélection audio AV1/Opus) |
-| `archive/ux/` | Jalons de refonte UX d'octobre 2026 (`UX_*`) |
-| `archive/player-experiments/` | Expériences P0C (MSE, Shaka, marges audio), plan média 10 bits/5.1 et rapports lecteur datés |
-| `archive/milestones/` | Jalons P0/P1/P3-P4, plan du scanner P1, prototype de déploiement, ancien prompt de démarrage et refonte du stockage |
+Les missions, audits, expériences et jalons d'octobre–novembre 2026 (ancien dossier `archive/`) ont été supprimés le
+25 décembre 2026. Ils restent lisibles dans l'historique Git, [au commit `98dc878`](https://github.com/maelmoreau21/Aether/tree/98dc878/docs/archive) ;
+les liens des documents vivants y pointent.
 
 ## Conventions de documentation (CONTRIBUTING-docs)
 
 - **Langue** : français, ton factuel ; distinguer ce qui est exécuté, non exécuté et non vérifié. Ne pas déduire une réalisation d'un plan.
 - **Nommage** : `MAJUSCULES_AVEC_UNDERSCORES.md`, nom par domaine (`LIBRARY_OPTIONS.md`). Un document vivant n'a **pas** de date dans son nom ; sa date de dernière mise à jour figure dans le texte si utile.
-- **Préfixe / suffixe de date** : un rapport lié à un jour précis porte la date en suffixe `_AAAA_MM_JJ` (ex. `MISSION_FEATURES_2026_11_03.md`). Les rapports datés vont directement dans `archive/<thème>/` une fois la mission terminée.
-- **Quand archiver** : mission, audit, expérience, correctif ou jalon terminé et dont le contenu utile a été reporté dans un document vivant ; ou document remplacé par un autre. Utiliser `git mv` (historique conservé), jamais de suppression sans trace.
+- **Rapport daté** : le résultat utile va dans le document vivant du domaine ; le rapport lui-même n'est pas versionné.
+- **Document périmé** : reporter ce qui reste vrai dans un document vivant, puis le supprimer. L'historique Git le conserve.
 - **Après un déplacement** : corriger tous les liens entrants (`*.md`, scripts, `.github/`, code) et ajouter le document à l'index ci-dessus. Vérifier que les liens relatifs Markdown résolvent.
 - **Références** : ne déplacer les chemins actifs qu'après vérification de tous leurs consommateurs ; l'historique peut être réorganisé si ses liens sont mis à jour.
 - **Preuves** : les scripts écrivent journaux et captures dans `evidence/<date>/<sujet>/`, non versionné. Un document résume le résultat (commande, date, réussite/échec, limites) ; il ne committe pas les captures.
 - **Secrets** : aucune clé, jeton ni mot de passe réel dans la documentation.
-- **Doublons** : privilégier un renvoi croisé à une fusion risquée ; en cas de contenu réellement redondant, fusionner dans le document vivant et archiver l'ancien avec renvoi.
+- **Doublons** : privilégier un renvoi croisé à une fusion risquée ; en cas de contenu réellement redondant, fusionner dans le document vivant et supprimer l'ancien.

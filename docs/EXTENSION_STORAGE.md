@@ -104,7 +104,7 @@ pour de plus gros artefacts demanderait un jalon mesuré distinct.
 ## Budgets et cycle de vie
 
 Au plus 128 appels de stockage/objets par invocation, avec entrée/sortie ABI de
-64 Kio, mémoire Wasm 16 Mio et fuel existant. Délai par opération : 2 s pour KV,
+64 Kio, mémoire Wasm 64 Mio et fuel existant. Délai par opération : 2 s pour KV,
 5 s pour objets ; deadline globale du worker 65 s. Une erreur de délai peut
 survenir près d'un commit : relire la version avant de réessayer. Le quota
 d'opérations est par invocation, pas un débit global par heure entre plusieurs
@@ -244,7 +244,7 @@ ciblé du décodage de manifeste, de la contention et des allocations.
 ### Refonte de base concurrente constatée le26octobre
 
 Après les tests, le schéma neuf a été consolidé dans
-`crates/core/migrations/schema.sql` pour les deux moteurs ; les tables privées et objets
+`crates/core/schema/` pour les deux moteurs ; les tables privées et objets
 y sont présentes. Les fichiers moteur KV/objets, runtime et contrat SDK ont les
 mêmes SHA-256 que les preuves, mais `extensions.rs` et d'autres composants ont
 changé. Les résultats attestent l'instantané enregistré, pas l'ensemble de

@@ -27,7 +27,7 @@ apporter quelque chose que le Core ne fait pas déjà.
 
 | Domaine | Core générique (hôte) | Métier natif du Core | Logique propre au plugin | Verdict |
 |---|---|---|---|---|
-| Exécution Wasm | worker jetable, imports limités à 3 fonctions, 16 Mio mémoire, fuel, délais, admission 4 workers dont 1 interactif (`extensions/runtime.rs`, `extensions/worker.rs`) | — | handler `media_run` | Sain ; lancement dédupliqué par cette PR |
+| Exécution Wasm | worker jetable, imports limités à 3 fonctions, 64 Mio mémoire, fuel, délais, admission 4 workers dont 1 interactif (`extensions/runtime.rs`, `extensions/worker.rs`) | — | handler `media_run` | Sain ; lancement dédupliqué par cette PR |
 | Paquets, signature, catalogue | Ed25519, SHA-256, manifeste décrit = manifeste signé, compatibilité, health check avant mise à jour, rollback (`package.rs`, `repositories.rs`, `updates.rs`) | — | publication signée (`Aether-Plugins/scripts`) | Sain |
 | Permissions | liste fermée et table opération ↔ permission ↔ portée centralisées (`extensions/permissions.rs`), mise à jour refusée si permissions/hôtes s'élargissent (`install.rs`, `change_version_with_key`) | — | déclaration dans le manifeste | Sain (R5 centralisé) |
 | Stockage privé | espaces par extension épinglés à la clé de l'éditeur, quotas, scopes bibliothèque/œuvre/utilisateur (`data.rs`, `objects.rs`) | — | clés/valeurs, objets | Sain |
@@ -77,7 +77,7 @@ Déclaré **et** imposé :
   un module qui importe le stockage sans la permission est refusé à l'usage.
 - Quotas : 100 000 entrées / 64 Mio (`data.rs:13`), 64 objets / 128 Mio, objet ≤ 16 Mio,
   segments ≤ 16 Kio, 128 opérations broker par invocation (`run.rs`), HTTP 10 requêtes /
-  256 Kio / 6 s, mémoire 16 Mio, fuel 2×10⁸, 65 s par exécution, 8 s pour Demandes/Signalements.
+  256 Kio / 6 s, mémoire 64 Mio, fuel 2×10⁹ plus 1 500 par octet HTTP reçu, 65 s par exécution, 8 s pour Demandes/Signalements.
 - Espace de données épinglé à l'éditeur et à sa clé (`data.rs:361`) : une réinstallation
   par un autre éditeur ne relit pas les anciennes données.
 - Une mise à jour qui ajoute une permission ou un hôte HTTP est refusée

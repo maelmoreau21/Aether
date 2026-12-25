@@ -62,4 +62,4 @@ Pour les chemins critiques, inclure les tests de non-régression pertinents. -->
 
 ---
 
-Consignes communes : [AGENTS.md](../AGENTS.md) et [docs/AI_WORKFLOW.md](../docs/AI_WORKFLOW.md). Les anciens jalons P0–P5 sont historiques, pas des cases obligatoires pour toute PR. Ne pas fusionner avant revue des changements et des contrôles adaptés.
+Consignes communes : [AGENTS.md](../AGENTS.md). Les anciens jalons P0–P5 sont historiques, pas des cases obligatoires pour toute PR. Ne pas fusionner avant revue des changements et des contrôles adaptés.

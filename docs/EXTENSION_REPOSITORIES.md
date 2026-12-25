@@ -239,7 +239,7 @@ couvre les politiques URL/IP et le parcours HTTP de gestion, confiance,
 empreinte altérée, installation désactivée, actualisation et retrait sans perte
 de module. Le transport HTTPS de ce test est injecté uniquement sous `cfg(test)` ;
 aucune exception réseau locale n’est compilée dans le serveur de production.
-Les résultats effectivement exécutés sont consignés dans docs/archive/MEMORY_2026-11-03.md (journal archivé) par le jalon
+Les résultats effectivement exécutés sont consignés dans [MEMORY_2026-11-03.md](https://github.com/maelmoreau21/Aether/blob/98dc878/docs/archive/MEMORY_2026-11-03.md) par le jalon
 principal ; les tests seuls ne prouvent pas un dépôt ou fournisseur public réel.
 
 Après compilation du Web, un parcours Chrome dédié est disponible :

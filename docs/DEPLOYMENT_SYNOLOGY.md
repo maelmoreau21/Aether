@@ -15,7 +15,7 @@ Redemarrer puis verifier l'identite et l'ecriture en tant qu'utilisateur normal
 dans /data, /data/plugins, /data/preparation-cache et /backups. Si un refus reste
 present apres alignement, examiner les ACL DSM des volumes concernes.
 
-> Mise à jour sécurité P2 du 17 octobre : lire [le contrat et les preuves](archive/ci/P2_DOCKER_VALIDATION.md).
+> Mise à jour sécurité P2 du 17 octobre : lire [le contrat et les preuves](https://github.com/maelmoreau21/Aether/blob/98dc878/docs/archive/ci/P2_DOCKER_VALIDATION.md).
 > Les anciennes affirmations de sécurité distribuée ne prouvent pas HTTPS entre machines.
 
 # Déploiement d'Aether sur Synology DS1522+ (Standalone & Distribué P2)

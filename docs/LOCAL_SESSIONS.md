@@ -227,7 +227,7 @@ Les sessions expirées sont nettoyées à la connexion suivante, sans tâche de 
 Pas d'interface de révocation globale ou de récupération de compte dans ce jalon.
 
 Référence de conception : [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
-Les preuves locales et commandes exécutées sont consignées dans `docs/archive/MEMORY_2026-11-03.md` (journal archivé).
+Les preuves locales et commandes exécutées sont consignées dans [MEMORY_2026-11-03.md](https://github.com/maelmoreau21/Aether/blob/98dc878/docs/archive/MEMORY_2026-11-03.md).
 
 ## Rejouer les vérifications
 

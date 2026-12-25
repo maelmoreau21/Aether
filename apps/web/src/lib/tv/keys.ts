@@ -25,7 +25,7 @@ const BY_CODE: Record<number, TvKey> = {
 };
 
 /** Keys Tizen only delivers once registered (`tizen.tvinputdevice`). */
-export const TIZEN_MEDIA_KEYS = ['MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop', 'MediaFastForward', 'MediaRewind', 'MediaTrackNext', 'MediaTrackPrevious'] as const;
+const TIZEN_MEDIA_KEYS = ['MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop', 'MediaFastForward', 'MediaRewind', 'MediaTrackNext', 'MediaTrackPrevious'] as const;
 
 export function tvKey(event: Pick<KeyboardEvent, 'key' | 'keyCode'>): TvKey | null {
   const named = BY_KEY[event.key];

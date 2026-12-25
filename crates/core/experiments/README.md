@@ -1,6 +1,6 @@
 # Expériences lecteur (P0C)
 
-Pages et scripts des expériences de lecture archivées dans `docs/archive/player-experiments/`.
+Pages et scripts des expériences de lecture archivées dans [l'historique Git](https://github.com/maelmoreau21/Aether/tree/98dc878/docs/archive/player-experiments).
 Ils ne font pas partie de l'interface produit, mais restent compilés dans le Core par `include_str!`
 (`src/lib.rs`) :
 

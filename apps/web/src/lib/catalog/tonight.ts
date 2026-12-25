@@ -14,8 +14,8 @@ export type MosaicTile = { shape: TileShape; hidden: Record<TileBreakpoint, bool
 export type MosaicGrid = { columns: number; featureRows: number };
 export type MosaicLayout = { posters: number; tiles: MosaicTile[]; grids: Record<TileBreakpoint, MosaicGrid> };
 
-export const TONIGHT_MIN = 4;
-export const TONIGHT_MAX = 7;
+const TONIGHT_MIN = 4;
+const TONIGHT_MAX = 7;
 const RECENT_WINDOW = 24;
 
 // Par nombre d'affiches : chaque grille est remplie exactement, sans case vide.

@@ -2445,67 +2445,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cached_locale_chain_hits_same_state_fp_and_invalidates_on_change() {
-        async fn resolve_cached_locale(
-            store: &IdentityStore,
-            state_fp: i64,
-            user_id: Option<&str>,
-            requested: Option<&str>,
-        ) -> Result<Vec<String>, sqlx::Error> {
-            let uid = user_id.unwrap_or("");
-            let cached = if state_fp > 0 {
-                cache::lock_cache().get_locale_chain(store.cache_scope, state_fp, uid, requested)
-            } else {
-                None
-            };
-            if let Some(cached) = cached {
-                return Ok(cached);
-            }
-            let chain = crate::translations::locale_chain(store, user_id, requested).await?;
-            if state_fp > 0 {
-                cache::lock_cache().insert_locale_chain(
-                    store.cache_scope,
-                    state_fp,
-                    uid,
-                    requested,
-                    chain.clone(),
-                );
-            }
-            Ok(chain)
-        }
-
-        let dir = tempfile::tempdir().unwrap();
-        let (store, _) = setup_test_store(dir.path(), "locale-cache.sqlite", vec![]).await;
-        query("INSERT INTO user_preferences(user_id,preferences_json) VALUES('u1',?)")
-            .bind(json!({"metadataLocale": "fr"}).to_string())
-            .execute(&store.pool)
-            .await
-            .unwrap();
-
-        let chain1 = resolve_cached_locale(&store, 100, Some("u1"), None)
-            .await
-            .unwrap();
-        assert_eq!(chain1.first().map(String::as_str), Some("fr"));
-
-        // Mutate DB without changing state_fp=100 -> must serve cached value (0 user_preferences reads).
-        query("UPDATE user_preferences SET preferences_json=? WHERE user_id='u1'")
-            .bind(json!({"metadataLocale": "de"}).to_string())
-            .execute(&store.pool)
-            .await
-            .unwrap();
-        let cached = resolve_cached_locale(&store, 100, Some("u1"), None)
-            .await
-            .unwrap();
-        assert_eq!(cached, chain1);
-
-        // New state_fp=101 -> reads updated user_preferences immediately.
-        let updated = resolve_cached_locale(&store, 101, Some("u1"), None)
-            .await
-            .unwrap();
-        assert_eq!(updated.first().map(String::as_str), Some("de"));
-    }
-
-    #[tokio::test]
     async fn catalogue_changed_bumps_epoch_even_without_db_gen_change() {
         let _cache_guard = crate::permissions::CACHE_TEST_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();

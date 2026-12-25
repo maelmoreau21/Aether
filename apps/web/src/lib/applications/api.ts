@@ -8,7 +8,7 @@ export const statusLabels: Readonly<Record<string, string>> = translatedLabels({
 export const categoryLabels: Readonly<Record<string, string>> = translatedLabels({ video: 'applications_video', audio: 'audio', subtitles: 'report_category_subtitles', metadata: 'metadata', missing: 'report_category_missing', other: 'report_category_other' });
 
 export interface Features { requests: boolean; reports: boolean; cluster?: boolean; syncplay?: boolean }
-export const defaultFeatures: Readonly<Features> = Object.freeze({ requests: false, reports: false, cluster: false, syncplay: false });
+const defaultFeatures: Readonly<Features> = Object.freeze({ requests: false, reports: false, cluster: false, syncplay: false });
 export const features = writable<Features>({ ...defaultFeatures });
 let pending: Promise<Features> | undefined;
 let loadedAt = 0;

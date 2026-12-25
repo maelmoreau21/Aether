@@ -8,7 +8,7 @@ import { parse } from 'svelte/compiler';
 const letters = text => (text.match(/\p{L}/gu) ?? []).length;
 
 /** A sentence a person reads: several words, or accented/uppercase prose with punctuation. */
-export function isSentence(text) {
+function isSentence(text) {
   const bare = text.replace(/\{[A-Za-z0-9_]+\}/g, '').trim();
   if (letters(bare) < 3) return false;
   if (/^[a-z0-9_.:/#?&=%\-[\]()'"`*+,|\\]+$/i.test(bare) && !/\s/.test(bare)) return false; // identifiers, paths, mime types

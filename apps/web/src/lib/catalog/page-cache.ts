@@ -168,7 +168,7 @@ export function catalogCacheStats() { return { pages: pages.size, jsonBytes: byt
 const RETRY_DELAY_MS = 1500;
 
 /** Failures a second request can fix: a timeout, a server error, a network drop. */
-export function isTransientCatalogError(cause: unknown): boolean {
+function isTransientCatalogError(cause: unknown): boolean {
   if (cause instanceof CatalogRequestError) return cause.kind === 'timeout' || (cause.kind === 'http' && (cause.status ?? 0) >= 500);
   return cause instanceof TypeError;
 }

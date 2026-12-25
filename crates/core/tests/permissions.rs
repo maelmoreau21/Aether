@@ -1,9 +1,4 @@
-use aether_core::{
-    auth::AuthState,
-    identity::{IdentityStore, Role},
-    node::Inventory,
-    secure_app,
-};
+use aether_core::{auth::AuthState, identity::IdentityStore, node::Inventory, secure_app};
 use axum::{
     Router,
     body::Body,
@@ -59,12 +54,6 @@ async fn assert_denied(router: &Router, cookie: Option<&str>, expected: StatusCo
 
 #[tokio::test]
 async fn auth_precedes_all_fixture_metadata_streams_and_derived_resources() {
-    assert!(aether_core::permissions::can_read_fixture_library(
-        Role::Administrator
-    ));
-    assert!(!aether_core::permissions::can_read_fixture_library(
-        Role::User
-    ));
     let temp = tempfile::tempdir().unwrap();
     let db = temp.path().join("core.sqlite3");
     let store = IdentityStore::open(&db).await.unwrap();

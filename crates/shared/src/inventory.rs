@@ -109,24 +109,6 @@ pub struct ScanReport {
     pub interrupted: bool,
 }
 
-/// Core -> Node scan initiation contract.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScanRequest {
-    pub scan_id: ScanId,
-    pub node_id: NodeId,
-    pub library_id: LibraryId,
-    pub config_revision: String,
-}
-
-/// Node -> Core scan acceptance acknowledgement.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScanStarted {
-    pub scan_id: ScanId,
-    pub node_id: NodeId,
-    pub library_id: LibraryId,
-    pub config_revision: String,
-}
-
 /// Node -> Core bounded batch of discovered media observations.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InventoryBatch {

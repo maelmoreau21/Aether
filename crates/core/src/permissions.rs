@@ -47,11 +47,6 @@ pub struct MediaAccess {
 }
 #[derive(Clone)]
 pub struct VisibleLibraries(pub Vec<String>);
-// Retained for callers describing the role default; actual rights also require an active library.
-pub fn can_read_fixture_library(role: Role) -> bool {
-    matches!(role, Role::Administrator)
-}
-
 #[derive(Clone, Hash, PartialEq, Eq)]
 struct VisibleCacheKey {
     cache_scope: u64,
@@ -394,20 +389,6 @@ pub fn invalidate_permissions_cache() {
     cancel_flights(&FP_FLIGHTS);
     cancel_flights(&VIS_FLIGHTS);
     cancel_flights(&RES_FLIGHTS);
-}
-
-pub fn permissions_cache_stats() -> PermissionsCacheStats {
-    let cache = PERMISSIONS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    PermissionsCacheStats {
-        visible_entries: cache.visible_libs.entries.len(),
-        resource_entries: cache.resource_auth.entries.len(),
-        fingerprint_queries: cache.totals.fingerprint_queries,
-        visible_queries: cache.totals.visible_queries,
-        resource_queries: cache.totals.resource_queries,
-        visible_hits: cache.totals.visible_hits,
-        resource_hits: cache.totals.resource_hits,
-        coalesced_waiters: cache.totals.coalesced_waiters,
-    }
 }
 
 #[cfg(test)]

@@ -381,5 +381,3 @@ export async function fetchMediaDescriptors(
   return Promise.all(ids.map(id => fetchMediaDescriptor(id, signal, options)));
 }
 
-export const preloadMediaDescriptor = fetchMediaDescriptor;
-export const preloadMediaDescriptors = fetchMediaDescriptors;

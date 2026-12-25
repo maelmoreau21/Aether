@@ -5,7 +5,7 @@ import { getSessionGeneration, onSessionGenerationChange, session } from '../aut
 
 let cached: { generation: number; value: Promise<boolean> } | undefined;
 
-export function canViewStatistics(): Promise<boolean> {
+function canViewStatistics(): Promise<boolean> {
   const generation = getSessionGeneration();
   if (cached?.generation === generation) return cached.value;
   const value = fetch('/api/v1/playback/statistics', { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(5000) })

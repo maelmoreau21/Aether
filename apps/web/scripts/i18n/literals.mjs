@@ -5,7 +5,7 @@
 import { parse } from 'svelte/compiler';
 
 /** Attributes whose static value is shown to people or read by assistive technology. */
-export const TEXT_ATTRIBUTES = new Set([
+const TEXT_ATTRIBUTES = new Set([
   'aria-label', 'aria-description', 'aria-placeholder', 'aria-roledescription', 'aria-valuetext',
   'title', 'placeholder', 'alt', 'label', 'heading', 'subtitle', 'eyebrow', 'caption', 'hint', 'legend',
   'emptyText', 'empty', 'message', 'summary', 'description', 'text', 'tooltip', 'ariaLabel', 'buttonLabel'
@@ -15,7 +15,7 @@ const SKIPPED_ELEMENTS = new Set(['script', 'style', 'pre', 'code', 'kbd', 'samp
 const letters = text => (text.match(/\p{L}/gu) ?? []).length;
 
 /** True when `text` (placeholders removed) reads as prose rather than a symbol, number or code. */
-export function isProse(text) {
+function isProse(text) {
   const bare = text.replace(/\{[A-Za-z0-9_]+\}/g, '').trim();
   const count = letters(bare);
   if (count < 2) return false;

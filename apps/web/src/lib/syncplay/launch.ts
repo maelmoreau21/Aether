@@ -13,7 +13,7 @@ export const START_WATCH_PARTY = 'start-watch-party';
 export interface StartWatchPartyDetail { partyId: string; mediaId?: string; workId?: string }
 
 /** Query string of the home page that joins a session on load. */
-export function partyQuery(partyId: string, mediaId?: string): string {
+function partyQuery(partyId: string, mediaId?: string): string {
   const params = new URLSearchParams({ party: partyId });
   if (mediaId) params.set('media', mediaId);
   return `?${params}`;

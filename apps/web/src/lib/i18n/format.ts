@@ -3,7 +3,7 @@
 import type { SupportedLocale } from './messages';
 
 /** BCP 47 tag used for Intl. The interface offers two languages; regions are the conventional ones. */
-export const INTL_TAG: Record<SupportedLocale, string> = { fr: 'fr-FR', en: 'en-GB' };
+const INTL_TAG: Record<SupportedLocale, string> = { fr: 'fr-FR', en: 'en-GB' };
 
 export function intlTag(locale: SupportedLocale): string {
   return INTL_TAG[locale] ?? INTL_TAG.fr;
@@ -31,7 +31,7 @@ function numberFormat(locale: SupportedLocale, options: Intl.NumberFormatOptions
 export type DateInput = number | Date | string;
 
 /** The API sends Unix seconds; `Date` and ISO strings pass through. */
-export function toDate(value: DateInput): Date {
+function toDate(value: DateInput): Date {
   return value instanceof Date ? value : typeof value === 'number' ? new Date(value * 1000) : new Date(value);
 }
 

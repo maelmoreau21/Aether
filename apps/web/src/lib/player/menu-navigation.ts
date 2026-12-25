@@ -1,6 +1,6 @@
 /** Navigation clavier du panneau de menus (motif ARIA « menu »). */
 
-export const MENU_ITEM_SELECTOR = '[role="menuitemradio"]:not(:disabled), [role="menuitem"]:not(:disabled)';
+const MENU_ITEM_SELECTOR = '[role="menuitemradio"]:not(:disabled), [role="menuitem"]:not(:disabled)';
 
 /** Index à focaliser après ↑ ↓ Début Fin ; `null` pour les autres touches. */
 export function nextMenuIndex(key: string, index: number, count: number): number | null {

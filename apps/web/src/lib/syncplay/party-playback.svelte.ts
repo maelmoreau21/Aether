@@ -19,7 +19,7 @@ export interface PartyScreen {
 /** A shorter hiccup (every seek causes one) is not worth stopping everyone. */
 export const STALL_MS = 700;
 /** Reserve to rebuild before telling the group to go on, else it stops again at once. */
-export const RESERVE_S = 4;
+const RESERVE_S = 4;
 /** Beyond this gap, catching up by speed alone would take too long: jump. */
 const JUMP_S = 3;
 const FIRST_PAUSE_BETWEEN_JUMPS_MS = 4000;

@@ -1691,9 +1691,11 @@ async fn provider_cache_stores_deduplicates_and_expires() {
     )
     .await
     .unwrap();
-    let purged = automation::purge_expired_cache(&mut tx, 200).await.unwrap();
-    assert!(purged >= 1);
     tx.commit().await.unwrap();
+    let purged = automation::purge_provider_cache_batch(&store, &mut String::new(), 200)
+        .await
+        .unwrap();
+    assert!(purged >= 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

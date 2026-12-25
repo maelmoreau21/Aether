@@ -43,7 +43,7 @@ async function fetchProgress(work: string): Promise<Progress> {
  * A progress write that failed. `transient` failures (slow server, network blip, 5xx) are retried by
  * the next periodic save; the others (conflict, rights, session) stop the tracker.
  */
-export class ProgressWriteError extends Error {
+class ProgressWriteError extends Error {
   constructor(message: string, readonly transient: boolean, readonly conflict = false) {
     super(message);
     this.name = 'ProgressWriteError';

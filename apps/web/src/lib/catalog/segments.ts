@@ -44,13 +44,13 @@ export type EffectiveSegment =
   | { source: 'none' };
 
 /** Largest manual segment the server accepts, in seconds (film credits may run 20 minutes). */
-export const MAX_SEGMENT_LENGTH = 600;
-export const MAX_CREDITS_LENGTH = 1200;
-export const maxSegmentLength = (kind?: SegmentKind) => kind === 'credits' ? MAX_CREDITS_LENGTH : MAX_SEGMENT_LENGTH;
+const MAX_SEGMENT_LENGTH = 600;
+const MAX_CREDITS_LENGTH = 1200;
+const maxSegmentLength = (kind?: SegmentKind) => kind === 'credits' ? MAX_CREDITS_LENGTH : MAX_SEGMENT_LENGTH;
 /** Most files the season overview lists (the server stops there). */
 export const SEASON_MARKERS_LIMIT = 200;
 /** Shortest gap the editor keeps between the two bounds of a segment, in seconds. */
-export const MIN_SEGMENT_GAP = 0.1;
+const MIN_SEGMENT_GAP = 0.1;
 
 /** What the player will use: a manual correction wins, then the best usable detection. */
 export function effectiveSegment(episode: SegmentEpisode, kind: SegmentKind): EffectiveSegment {
@@ -67,7 +67,7 @@ export function effectiveSegment(episode: SegmentEpisode, kind: SegmentKind): Ef
 }
 
 /** Most confident detection of a kind; with `usableOnly`, only one the player would accept. */
-export function bestDetection(episode: SegmentEpisode, kind: SegmentKind, usableOnly = false): AutomaticSegment | undefined {
+function bestDetection(episode: SegmentEpisode, kind: SegmentKind, usableOnly = false): AutomaticSegment | undefined {
   return episode.automatic
     .filter(item => item.type === kind && (!usableOnly || item.usable))
     .sort((a, b) => b.confidence - a.confidence)[0];
@@ -147,7 +147,7 @@ export function snapTo(points: number[], time: number, window: number): number {
 }
 
 /** Label of one analysis task's status. */
-export function taskLabel(status: string): TranslationKey {
+function taskLabel(status: string): TranslationKey {
   switch (status) {
     case 'queued': return 'segment_task_queued';
     case 'running': return 'segment_task_running';
@@ -162,10 +162,10 @@ export function taskLabel(status: string): TranslationKey {
 const activeStatuses = ['queued', 'running', 'paused'];
 const missingTask: TaskState = { status: 'missing', error: null, updatedAt: null };
 /** Confidence of a segment taken from a named chapter: such a segment needs no audio check. */
-export const NAMED_CHAPTER_CONFIDENCE = 0.98;
+const NAMED_CHAPTER_CONFIDENCE = 0.98;
 
 /** The named chapters already gave an intro and end credits, so the audio is not compared. */
-export function chaptersSettled(episode: SegmentEpisode): boolean {
+function chaptersSettled(episode: SegmentEpisode): boolean {
   return (['intro', 'credits'] as const).every(kind => (bestDetection(episode, kind)?.confidence ?? 0) >= NAMED_CHAPTER_CONFIDENCE);
 }
 

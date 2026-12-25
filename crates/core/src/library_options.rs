@@ -229,21 +229,6 @@ impl LibraryOptions {
         serde_json::from_str(raw).unwrap_or_default()
     }
 
-    pub fn trickplay_feature_mode(&self) -> FeatureMode {
-        self.trickplay_mode
-            .unwrap_or_else(|| FeatureMode::from_legacy(self.trickplay_enabled))
-    }
-
-    pub fn chapter_images_feature_mode(&self) -> FeatureMode {
-        self.chapter_images_mode
-            .unwrap_or_else(|| FeatureMode::from_legacy(self.chapter_images_enabled))
-    }
-
-    pub fn intro_detection_feature_mode(&self) -> FeatureMode {
-        self.intro_detection_mode
-            .unwrap_or_else(|| FeatureMode::from_legacy(self.intro_detection_enabled))
-    }
-
     /// Writes the effective values every consumer reads (`trickplay_enabled`, the preview
     /// profile, `chapter_images_enabled`, `intro_detection_enabled`, `marker_min_confidence`)
     /// from each feature's mode and the server-wide defaults. Call it whenever the options or
@@ -648,7 +633,6 @@ mod tests {
         let mut opt_out: LibraryOptions =
             serde_json::from_str(r#"{"trickplayEnabled":false,"introDetectionEnabled":false}"#)
                 .unwrap();
-        assert_eq!(opt_out.trickplay_feature_mode(), FeatureMode::Disabled);
         opt_out.resolve(&global, "films");
         assert_eq!(opt_out.trickplay_mode, Some(FeatureMode::Disabled));
         assert!(!opt_out.trickplay_enabled && !opt_out.intro_detection_enabled);
@@ -656,7 +640,6 @@ mod tests {
         let mut stored: LibraryOptions =
             serde_json::from_str(&serde_json::to_string(&LibraryOptions::default()).unwrap())
                 .unwrap();
-        assert_eq!(stored.trickplay_feature_mode(), FeatureMode::Inherit);
         stored.resolve(&global, "films");
         assert_eq!(stored.trickplay_mode, Some(FeatureMode::Inherit));
 

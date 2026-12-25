@@ -93,18 +93,18 @@ export function formatDuration(seconds?: number | null): string | null {
   return `${s} s`;
 }
 
-export function formatSampleRate(rate?: string | number): string | null {
+function formatSampleRate(rate?: string | number): string | null {
   const hz = Number(rate);
   return Number.isFinite(hz) && hz > 0 ? `${number(hz / 1000, 1)} kHz` : null;
 }
 
-export function formatChannels(track: Pick<AssetTrack, 'channels' | 'channelLayout'>): string | null {
+function formatChannels(track: Pick<AssetTrack, 'channels' | 'channelLayout'>): string | null {
   const count = track.channels ? `${track.channels} ${track.channels > 1 ? 'canaux' : 'canal'}` : '';
   const layout = track.channelLayout === 'stereo' ? 'stéréo' : track.channelLayout;
   return [layout, count].filter(Boolean).join(' · ') || null;
 }
 
-export function dynamicRangeLabel(track: Pick<AssetTrack, 'colorTransfer'>): string | null {
+function dynamicRangeLabel(track: Pick<AssetTrack, 'colorTransfer'>): string | null {
   if (track.colorTransfer === 'smpte2084') return tr('hdr10_pq');
   if (track.colorTransfer === 'arib-std-b67') return 'HLG';
   return null;
@@ -144,7 +144,7 @@ export function codecLabel(track: Pick<AssetTrack, 'codecName' | 'codecLongName'
     : name;
 }
 
-export function trackLanguage(track: Pick<AssetTrack, 'language'>): string {
+function trackLanguage(track: Pick<AssetTrack, 'language'>): string {
   return track.language ? languageLabel(track.language) : tr('language_not_specified');
 }
 
@@ -167,7 +167,7 @@ export function versionLabel(details: AssetDetails | undefined, position: number
   return parts.length ? `Version ${position + 1} · ${parts.join(' · ')}` : `Version ${position + 1}`;
 }
 
-export function shortContainer(mime?: string): string {
+function shortContainer(mime?: string): string {
   return mime === 'video/mp4' ? 'MP4' : mime === 'video/x-matroska' ? 'MKV' : mime === 'video/webm' ? 'WebM' : containerLabel(mime);
 }
 

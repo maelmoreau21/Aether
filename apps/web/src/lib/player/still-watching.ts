@@ -2,8 +2,8 @@
  * Episodes follow one another until nobody seems to be there. Both conditions are needed: three
  * cartoons of seven minutes must not stop, neither must one very long film after another.
  */
-export const UNATTENDED_EPISODES = 3;
-export const UNATTENDED_MS = 90 * 60 * 1000;
+const UNATTENDED_EPISODES = 3;
+const UNATTENDED_MS = 90 * 60 * 1000;
 
 /** Remembers when someone last did something, and how many episodes ended since. */
 export class Attendance {

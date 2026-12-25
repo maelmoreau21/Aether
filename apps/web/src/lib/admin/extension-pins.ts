@@ -3,7 +3,7 @@ import { session } from '../auth/session';
 import { preferenceState, savePreferences } from '../preferences';
 
 /** Extensions with their own administration page; every other one opens its extension page. */
-export const pinnableExtensions = ['media-requests', 'media-reports'] as const;
+const pinnableExtensions = ['media-requests', 'media-reports'] as const;
 export type PinnableExtension = string;
 const pins = writable<string[]>([]);
 const names = writable<Record<string, string>>({});

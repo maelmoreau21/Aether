@@ -3,7 +3,7 @@ import type { Work } from './api';
 /** Nombre d'œuvres à l'affiche (grande image + colonne de vignettes). */
 export const HERO_COUNT = 4;
 /** Profondeur de tirage dans chaque liste (les plus récentes d'abord). */
-export const HERO_SCAN = 48;
+const HERO_SCAN = 48;
 
 /** Graine aléatoire d'une visite de l'accueil. */
 export function newHeroSeed(): number {

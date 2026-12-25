@@ -10,8 +10,6 @@ import {
   fetchMediaDescriptors,
   getCachedMedia,
   playbackIds,
-  preloadMediaDescriptor,
-  preloadMediaDescriptors,
   request,
   revalidateMediaDescriptor,
   sourceLabel,
@@ -219,7 +217,7 @@ describe('media descriptor cache and deferred loading', () => {
 
     session.set(sessionA);
     const demoPromise = fetchMediaDescriptor('demo-1');
-    const preloadPromise = preloadMediaDescriptors(['media-1']);
+    const preloadPromise = fetchMediaDescriptors(['media-1']);
     const catalogPromise = request<{ id: string }>('/api/v1/catalog/work-1', new AbortController().signal);
 
     // Account switches from A to B via readSession while all three requests are in flight
@@ -344,7 +342,7 @@ describe('media descriptor cache and deferred loading', () => {
     session.set(sessionA);
 
     // 1. Initial prefetch / load succeeds and caches descriptor
-    const initial = await preloadMediaDescriptor('media-1');
+    const initial = await fetchMediaDescriptor('media-1');
     expect(initial).toEqual(sampleMedia);
     expect(getCachedMedia('media-1')).toEqual(sampleMedia);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -408,7 +406,7 @@ describe('media descriptor cache and deferred loading', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     // Start prefetch
-    const prefetchPromise = preloadMediaDescriptor('media-1');
+    const prefetchPromise = fetchMediaDescriptor('media-1');
     // Clear cache while prefetch is in flight
     clearDescriptorCache();
     // Resolve network response after clear

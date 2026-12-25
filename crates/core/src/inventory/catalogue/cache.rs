@@ -9,7 +9,6 @@ use std::sync::{
 };
 
 const DECORATED_WORK_MAX_ENTRIES: usize = 16_384;
-const LOCALE_CHAIN_MAX_ENTRIES: usize = 4_096;
 const VALID_LIBS_MAX_ENTRIES: usize = 2_048;
 const META_FLAGS_MAX_ENTRIES: usize = 4_096;
 const FTS_SCOPES_MAX_ENTRIES: usize = 256;
@@ -174,7 +173,6 @@ impl<V> LruBucket<V> {
 pub struct BoundedCatalogueCache {
     pages: LruBucket<Arc<Value>>,
     decorated_works: LruBucket<Value>,
-    locale_chains: LruBucket<Vec<String>>,
     valid_libs: LruBucket<(Vec<String>, bool)>,
     meta_flags: LruBucket<(bool, bool, bool)>,
     fts_tables: HashMap<u64, bool>,
@@ -187,7 +185,6 @@ impl BoundedCatalogueCache {
         Self {
             pages: LruBucket::new(bounded, usize::MAX),
             decorated_works: LruBucket::new(bounded, DECORATED_WORK_MAX_ENTRIES),
-            locale_chains: LruBucket::new(bounded.min(8 * 1024 * 1024), LOCALE_CHAIN_MAX_ENTRIES),
             valid_libs: LruBucket::new(bounded.min(4 * 1024 * 1024), VALID_LIBS_MAX_ENTRIES),
             meta_flags: LruBucket::new(bounded.min(2 * 1024 * 1024), META_FLAGS_MAX_ENTRIES),
             fts_tables: HashMap::new(),
@@ -297,40 +294,12 @@ impl BoundedCatalogueCache {
         }
     }
 
-    pub fn get_locale_chain(
-        &mut self,
-        scope: u64,
-        state_fp: i64,
-        user_id: &str,
-        requested: Option<&str>,
-    ) -> Option<Vec<String>> {
-        let key = locale_cache_key(scope, user_id, requested);
-        self.locale_chains.get_ref(&key, state_fp).cloned()
-    }
-
-    pub fn insert_locale_chain(
-        &mut self,
-        scope: u64,
-        state_fp: i64,
-        user_id: &str,
-        requested: Option<&str>,
-        chain: Vec<String>,
-    ) {
-        let key = locale_cache_key(scope, user_id, requested);
-        let size = estimate_strings_bytes(&chain);
-        self.locale_chains.insert(key, state_fp, chain, size);
-    }
-
     pub fn decorated_work_stats(&self) -> (usize, usize, usize) {
         (
             self.decorated_works.current_bytes(),
             self.decorated_works.max_bytes(),
             self.decorated_works.len(),
         )
-    }
-
-    pub fn locale_chain_len(&self) -> usize {
-        self.locale_chains.len()
     }
 
     pub(super) fn get_valid_libs(
@@ -404,7 +373,6 @@ impl BoundedCatalogueCache {
         let other = |key: &str| key_scope(key) != Some(scope);
         self.pages.retain_keys(other);
         self.decorated_works.retain_keys(other);
-        self.locale_chains.retain_keys(other);
         self.valid_libs.retain_keys(other);
         self.meta_flags.retain_keys(other);
         self.fts_tables.remove(&scope);
@@ -414,7 +382,6 @@ impl BoundedCatalogueCache {
     pub fn clear(&mut self) {
         self.pages.clear();
         self.decorated_works.clear();
-        self.locale_chains.clear();
         self.valid_libs.clear();
         self.meta_flags.clear();
         self.fts_tables.clear();
@@ -446,13 +413,6 @@ fn key_scope(key: &str) -> Option<u64> {
 
 fn write_work_prefix(buf: &mut String, scope: u64, locale_key: &str) {
     let _ = write!(buf, "{scope}:{}:{locale_key}:", locale_key.len());
-}
-
-fn locale_cache_key(scope: u64, user_id: &str, requested: Option<&str>) -> String {
-    match requested {
-        Some(req) => format!("{scope}:{}:{user_id}:1:{req}", user_id.len()),
-        None => format!("{scope}:{}:{user_id}:0:", user_id.len()),
-    }
 }
 
 fn estimate_strings_bytes(values: &[String]) -> usize {
@@ -601,35 +561,10 @@ mod tests {
     }
 
     #[test]
-    fn locale_chain_cache_keys_on_scope_state_user_and_requested() {
-        let mut cache = BoundedCatalogueCache::new(1024 * 1024);
-        cache.insert_locale_chain(1, 42, "u1", None, vec!["fr".to_owned(), "en".to_owned()]);
-        cache.insert_locale_chain(
-            1,
-            42,
-            "u1",
-            Some("ja"),
-            vec!["ja".to_owned(), "fr".to_owned()],
-        );
-
-        assert_eq!(
-            cache.get_locale_chain(1, 42, "u1", None),
-            Some(vec!["fr".to_owned(), "en".to_owned()])
-        );
-        assert_eq!(
-            cache.get_locale_chain(1, 42, "u1", Some("ja")),
-            Some(vec!["ja".to_owned(), "fr".to_owned()])
-        );
-        assert_eq!(cache.get_locale_chain(1, 43, "u1", None), None);
-        assert_eq!(cache.get_locale_chain(1, 43, "u1", None), None);
-    }
-
-    #[test]
     fn clear_empties_all_buckets_and_preserves_page_stats_contract() {
         let mut cache = BoundedCatalogueCache::new(1024 * 1024);
         cache.insert("page1".to_owned(), 7, json!({"items": []}));
         cache.insert_decorated_work(1, 7, "en", "w1", json!({"id": "w1"}));
-        cache.insert_locale_chain(1, 7, "u1", None, vec!["en".to_owned()]);
         cache.insert_valid_libs("vl".to_owned(), 7, vec!["lib1".to_owned()], true);
         cache.insert_meta_flags("mf".to_owned(), 7, true, false, true);
         cache.insert_use_fts(1, true);
@@ -637,12 +572,10 @@ mod tests {
         // `stats().2` tracks response-page count so store-scope checks remain exact.
         assert_eq!(cache.stats().2, 1);
         assert_eq!(cache.decorated_work_stats().2, 1);
-        assert_eq!(cache.locale_chain_len(), 1);
 
         cache.clear();
         assert_eq!(cache.stats().2, 0);
         assert_eq!(cache.decorated_work_stats().2, 0);
-        assert_eq!(cache.locale_chain_len(), 0);
         assert!(cache.get_use_fts(1).is_none());
     }
 
@@ -656,7 +589,6 @@ mod tests {
             cache.insert(format!("page|{scope}|x"), 1, json!({"items": []}));
             cache.insert(format!("pool|{scope}|x"), 1, json!([]));
             cache.insert_decorated_work(scope, 1, "en", "w1", json!({"id": "w1"}));
-            cache.insert_locale_chain(scope, 1, "u1", None, vec!["en".to_owned()]);
             cache.insert_valid_libs(format!("vl|{scope}|x"), 1, vec!["l".to_owned()], true);
             cache.insert_meta_flags(format!("mf|{scope}|x"), 1, true, true, true);
             cache.insert_use_fts(scope, true);
@@ -666,7 +598,6 @@ mod tests {
         assert!(cache.get("page|7|x", 1).is_none());
         assert!(cache.get("pool|7|x", 1).is_none());
         assert!(cache.get_decorated_work(7, 1, "en", "w1").is_none());
-        assert!(cache.get_locale_chain(7, 1, "u1", None).is_none());
         assert!(cache.get_valid_libs("vl|7|x", 1).is_none());
         assert!(cache.get_meta_flags("mf|7|x", 1).is_none());
         assert!(cache.get_use_fts(7).is_none());
@@ -674,7 +605,6 @@ mod tests {
         assert!(cache.get("page|8|x", 1).is_some());
         assert!(cache.get("pool|8|x", 1).is_some());
         assert!(cache.get_decorated_work(8, 1, "en", "w1").is_some());
-        assert!(cache.get_locale_chain(8, 1, "u1", None).is_some());
         assert!(cache.get_valid_libs("vl|8|x", 1).is_some());
         assert!(cache.get_meta_flags("mf|8|x", 1).is_some());
         assert_eq!(cache.get_use_fts(8), Some(true));

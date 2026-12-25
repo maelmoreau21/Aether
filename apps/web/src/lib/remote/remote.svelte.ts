@@ -32,7 +32,7 @@ function browserName(): string {
 }
 
 /** A TV (Tizen, webOS, or the TV layout forced on) announces itself as one, like the Android TV app. */
-export function deviceIdentity(): { name: string; kind: 'tv' | 'web' } {
+function deviceIdentity(): { name: string; kind: 'tv' | 'web' } {
   if (!tvActive()) return { name: browserName(), kind: 'web' };
   const agent = navigator.userAgent;
   const name = /Tizen/i.test(agent) ? 'Samsung TV · Tizen' : /Web0S|webOS/i.test(agent) ? 'LG TV · webOS' : `Téléviseur · ${browserName()}`;

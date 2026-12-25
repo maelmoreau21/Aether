@@ -58,18 +58,6 @@ pub async fn put_cached_provider_response(
     Ok(())
 }
 
-pub async fn purge_expired_cache(
-    tx: &mut Transaction<'_, Any>,
-    now: i64,
-) -> Result<u64, sqlx::Error> {
-    let affected = query("DELETE FROM automation_provider_cache WHERE expires_at<=?")
-        .bind(now)
-        .execute(&mut **tx)
-        .await?
-        .rows_affected();
-    Ok(affected)
-}
-
 /// Examine at most 64 primary-key-ordered entries in a background pass.
 /// The caller holds the cursor; wrapping eventually revisits unexpired entries.
 pub async fn purge_provider_cache_batch(

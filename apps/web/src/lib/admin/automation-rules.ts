@@ -21,8 +21,8 @@ export interface ProviderQuota { provider: string; nextAllowedAt: number; minInt
 export interface MetadataSource { workId: string; workTitle?: string; field: string; extensionId: string; providerId: string; priority: number; updatedAt: number }
 export interface LibraryRef { id: string; name: string }
 
-export const DEFAULT_PRIORITY = 100;
-export const DEFAULT_INTERVAL = 86400;
+const DEFAULT_PRIORITY = 100;
+const DEFAULT_INTERVAL = 86400;
 /** Intervals offered for scheduled rules, in seconds; a saved custom value stays selectable. */
 export function intervalChoices(current: number): number[] {
   const choices = [6 * 3600, 12 * 3600, 86400, 2 * 86400, 7 * 86400, 30 * 86400];

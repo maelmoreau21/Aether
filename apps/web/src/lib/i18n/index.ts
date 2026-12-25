@@ -22,7 +22,7 @@ export function detectLocale(value: string | null | undefined): SupportedLocale 
   return supportedLocales.find(candidate => normalized.startsWith(candidate)) ?? 'fr';
 }
 
-export function getInitialLocale(): SupportedLocale {
+function getInitialLocale(): SupportedLocale {
   if (typeof window === 'undefined') return 'fr';
   let saved: string | null = null;
   try { saved = localStorage.getItem('media_locale'); } catch { /* Optional cache. */ }

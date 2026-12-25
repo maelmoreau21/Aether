@@ -243,12 +243,12 @@ export const CUSTOM_AGE_OPTIONS: { value: string }[] = [
   { value: '21' }
 ];
 
-export function cleanPlaceholderPlot(raw?: string | null): string {
+function cleanPlaceholderPlot(raw?: string | null): string {
   if (!raw) return '';
   return raw.replace(/^(Média local indexé|Indexed local media)$/i, '').trim();
 }
 
-export function unixSecondsToDateInput(ts?: number | null): string {
+function unixSecondsToDateInput(ts?: number | null): string {
   if (ts === null || ts === undefined || !Number.isFinite(ts) || ts <= 0) return '';
   const date = new Date(ts * 1000);
   if (Number.isNaN(date.getTime())) return '';
@@ -258,7 +258,7 @@ export function unixSecondsToDateInput(ts?: number | null): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-export function dateInputToUnixSeconds(dateStr: string): number | null {
+function dateInputToUnixSeconds(dateStr: string): number | null {
   const trimmed = dateStr.trim();
   if (!trimmed) return null;
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
@@ -270,7 +270,7 @@ export function dateInputToUnixSeconds(dateStr: string): number | null {
   return Number.isNaN(parsed) ? null : Math.floor(parsed / 1000);
 }
 
-export function normalizeDateInput(raw?: string | null): string {
+function normalizeDateInput(raw?: string | null): string {
   if (!raw) return '';
   const trimmed = raw.trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;

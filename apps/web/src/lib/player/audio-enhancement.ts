@@ -17,7 +17,7 @@ export function audioEnhancement(value: unknown): AudioEnhancement {
 }
 
 /** Compressor settings for each mode; `off` passes the signal through unchanged. */
-export function enhancementSettings(mode: AudioEnhancement) {
+function enhancementSettings(mode: AudioEnhancement) {
   if (mode === 'night') return { threshold: -30, knee: 12, ratio: 8, attack: 0.005, release: 0.2, gain: 2.2 };
   if (mode === 'normalize') return { threshold: -24, knee: 20, ratio: 3, attack: 0.02, release: 0.4, gain: 1.4 };
   return { threshold: 0, knee: 0, ratio: 1, attack: 0.003, release: 0.25, gain: 1 };
@@ -25,7 +25,7 @@ export function enhancementSettings(mode: AudioEnhancement) {
 
 type Chain = { source: MediaElementAudioSourceNode; compressor: DynamicsCompressorNode; gain: GainNode };
 
-export class AudioEnhancer {
+class AudioEnhancer {
   private context?: AudioContext;
   private chains = new WeakMap<HTMLMediaElement, Chain>();
   private elements = new Set<HTMLMediaElement>();

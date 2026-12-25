@@ -8,13 +8,13 @@ import type { Media, Source } from './types';
  * The resource grammar mirrors `crates/node/src/transcode.rs`.
  */
 export type QualityChoice = 'auto' | 'original' | 2160 | 1440 | 1080 | 720 | 480 | 360;
-export const QUALITY_CHOICES: readonly QualityChoice[] = ['auto', 'original', 2160, 1440, 1080, 720, 480, 360];
+const QUALITY_CHOICES: readonly QualityChoice[] = ['auto', 'original', 2160, 1440, 1080, 720, 480, 360];
 export type ToneMapping = 'auto' | 'always' | 'never';
 export type AudioChannels = 'stereo' | 'surround' | 'passthrough';
 export type TranscodeReason = 'quality' | 'bitrate' | 'audio' | 'subtitle' | 'hdr' | 'fallback';
 
 export const FLAG_TONEMAP = 1;
-export const FLAG_NORMALIZE = 2;
+const FLAG_NORMALIZE = 2;
 export const FLAG_NIGHT = 4;
 export const FLAG_SURROUND = 8;
 export const FLAG_COPY_AUDIO = 16;
@@ -158,7 +158,7 @@ export function transcodeReason(media: Media, source: Source, options: Transcode
   return undefined;
 }
 
-export function resourcePrefix(offer: TranscodeOffer, plan: Omit<TranscodePlan, 'prefix' | 'mime' | 'reason'>): string {
+function resourcePrefix(offer: TranscodeOffer, plan: Omit<TranscodePlan, 'prefix' | 'mime' | 'reason'>): string {
   const optional = (value: number | undefined) => value === undefined ? 'x' : String(value);
   return `${offer.url}v${plan.video}a${optional(plan.audio)}s${optional(plan.subtitle)}h${plan.height}b${plan.kbps}f${plan.flags}-`;
 }

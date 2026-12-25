@@ -396,11 +396,16 @@ fn push_catalogue_filters(
                     .push("))) ");
             }
             if let Some(language) = &filter.language {
-                let l = language.trim().to_ascii_lowercase();
-                builder
-                    .push(" AND (instr(w.languages_csv, ")
-                    .push_bind(format!(",{l},"))
-                    .push(")>0 OR (w.languages_csv = ',' AND EXISTS(SELECT 1 \
+                let codes = crate::metadata_locale::track_codes(language);
+                builder.push(" AND (");
+                for code in &codes {
+                    builder
+                        .push("instr(w.languages_csv, ")
+                        .push_bind(format!(",{code},"))
+                        .push(")>0 OR ");
+                }
+                builder.push(
+                    "(w.languages_csv = ',' AND EXISTS(SELECT 1 \
                             FROM inventory_editions fe JOIN inventory_versions fv \
                             ON fv.edition_id=fe.id JOIN inventory_sources fs ON fs.version_id=fv.id \
                             JOIN inventory_assets fa ON fa.source_id=fs.id JOIN inventory_tracks ft \
@@ -409,9 +414,10 @@ fn push_catalogue_filters(
                             JOIN inventory_seasons fseason ON fseason.id=fep.season_id \
                             WHERE fseason.series_id=w.id)) AND fa.available=1 \
                             AND lower(json_extract(json_extract(ft.metadata_json,'$.tags'),\
-                            '$.language'))=")
-                    .push_bind(l)
-                    .push("))) ");
+                            '$.language')) IN (",
+                );
+                push_codes(builder, &codes);
+                builder.push(")))) ");
             }
         } else {
             builder.push(
@@ -431,7 +437,9 @@ fn push_catalogue_filters(
                 builder.push(" AND EXISTS(SELECT 1 FROM inventory_tracks ft WHERE ft.asset_id=fa.id AND lower(json_extract(ft.metadata_json,'$.codec_name'))=").push_bind(codec.to_lowercase()).push(") ");
             }
             if let Some(language) = &filter.language {
-                builder.push(" AND EXISTS(SELECT 1 FROM inventory_tracks ft WHERE ft.asset_id=fa.id AND lower(json_extract(json_extract(ft.metadata_json,'$.tags'),'$.language'))=").push_bind(language.to_lowercase()).push(") ");
+                builder.push(" AND EXISTS(SELECT 1 FROM inventory_tracks ft WHERE ft.asset_id=fa.id AND lower(json_extract(json_extract(ft.metadata_json,'$.tags'),'$.language')) IN (");
+                push_codes(builder, &crate::metadata_locale::track_codes(language));
+                builder.push(")) ");
             }
             builder.push(") ");
         }
@@ -447,6 +455,13 @@ fn push_catalogue_filters(
             .push(") IS NULL AND policy.allow_unrated=0) OR ")
             .push(crate::product::BLOCKED_TAGS_SQL)
             .push(")) ");
+    }
+}
+
+fn push_codes(builder: &mut sqlx::QueryBuilder<sqlx::Any>, codes: &[String]) {
+    let mut list = builder.separated(",");
+    for code in codes {
+        list.push_bind(code.clone());
     }
 }
 

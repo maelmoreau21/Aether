@@ -55,6 +55,12 @@ async fn contract(store: &IdentityStore) {
     assert_eq!(images.len(), 1);
     assert_eq!(images[0].id, "old");
     assert_eq!(images[0].pinned, 1);
+    // The plain poster address serves the pinned image, and says "not found" without one.
+    let none = axum::http::HeaderMap::new();
+    let poster = crate::artwork::legacy(store, "work", 0, &none).await;
+    assert_eq!(poster.unwrap().status(), StatusCode::OK);
+    let missing = crate::artwork::legacy(store, "other", 0, &none).await;
+    assert_eq!(missing.unwrap_err(), StatusCode::NOT_FOUND);
     assert_eq!(images[0].language.as_deref(), Some("ja"));
     assert_eq!(images[0].provider.as_deref(), Some("fixture"));
     assert_eq!(

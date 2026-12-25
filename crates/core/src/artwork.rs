@@ -148,8 +148,9 @@ pub async fn legacy(
          ) \
          FROM work_image_entries e \
          LEFT JOIN work_image_order o ON o.work_id=e.work_id AND o.image_id=e.id \
+         LEFT JOIN artwork_annotations a ON a.work_id=e.work_id AND a.image_id=e.id \
          WHERE e.work_id=? AND e.kind='poster' \
-         ORDER BY e.pinned DESC, COALESCE(o.position, e.position) ASC, e.id ASC LIMIT 1",
+         ORDER BY COALESCE(a.pinned,0) DESC, COALESCE(o.position, e.position) ASC, e.id ASC LIMIT 1",
     )
     .bind(i64::from(width))
     .bind(work)

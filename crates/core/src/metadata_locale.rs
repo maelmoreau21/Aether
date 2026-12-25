@@ -48,32 +48,49 @@ pub fn priority_for(source: &str) -> i64 {
     }
 }
 
-/// ISO 639-2/T three-letter codes seen in TVDB and media tags, mapped to two letters.
+/// Two-letter codes with the ISO 639-2 codes seen for them in TVDB and media tags.
+const LANGUAGE_CODES: &[(&str, &[&str])] = &[
+    ("fr", &["fra", "fre"]),
+    ("en", &["eng"]),
+    ("de", &["deu", "ger"]),
+    ("es", &["spa"]),
+    ("it", &["ita"]),
+    ("pt", &["por"]),
+    ("ja", &["jpn"]),
+    ("zh", &["zho", "chi"]),
+    ("ko", &["kor"]),
+    ("ru", &["rus"]),
+    ("nl", &["nld", "dut"]),
+    ("ar", &["ara"]),
+    ("pl", &["pol"]),
+    ("cs", &["ces", "cze"]),
+    ("da", &["dan"]),
+    ("fi", &["fin"]),
+    ("sv", &["swe"]),
+    ("tr", &["tur"]),
+    ("uk", &["ukr"]),
+    ("he", &["heb"]),
+    ("el", &["ell", "gre"]),
+];
+
 fn two_letter(language: &str) -> Option<&'static str> {
-    Some(match language {
-        "fra" | "fre" => "fr",
-        "eng" => "en",
-        "deu" | "ger" => "de",
-        "spa" => "es",
-        "ita" => "it",
-        "por" => "pt",
-        "jpn" => "ja",
-        "zho" | "chi" => "zh",
-        "kor" => "ko",
-        "rus" => "ru",
-        "nld" | "dut" => "nl",
-        "ara" => "ar",
-        "pol" => "pl",
-        "ces" | "cze" => "cs",
-        "dan" => "da",
-        "fin" => "fi",
-        "swe" => "sv",
-        "tur" => "tr",
-        "ukr" => "uk",
-        "heb" => "he",
-        "ell" | "gre" => "el",
-        _ => return None,
-    })
+    LANGUAGE_CODES
+        .iter()
+        .find(|(_, codes)| codes.contains(&language))
+        .map(|(two, _)| *two)
+}
+
+/// Every code a media file may carry for this language: `fr`, `fra` and `fre` are the same one.
+pub fn track_codes(language: &str) -> Vec<String> {
+    let language = language.trim().to_ascii_lowercase();
+    let base = two_letter(&language).unwrap_or(&language);
+    match LANGUAGE_CODES.iter().find(|(two, _)| *two == base) {
+        Some((two, codes)) => std::iter::once(two)
+            .chain(codes.iter())
+            .map(|code| (*code).to_owned())
+            .collect(),
+        None => vec![language],
+    }
 }
 
 /// Canonical form of a language tag, or `None` when it is not a plausible tag.
@@ -313,6 +330,15 @@ mod tests {
             overview: overview.map(str::to_owned),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn one_language_is_found_under_every_code_files_use() {
+        for asked in ["fr", "FRA", " fre "] {
+            assert_eq!(track_codes(asked), ["fr", "fra", "fre"]);
+        }
+        assert_eq!(track_codes("eng"), ["en", "eng"]);
+        assert_eq!(track_codes("tlh"), ["tlh"]);
     }
 
     #[test]

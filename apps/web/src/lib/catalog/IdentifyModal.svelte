@@ -522,6 +522,7 @@
     background: var(--bg-3);
     box-shadow: none;
   }
+  .search-submit-btn span { color: inherit; font-weight: 700; }
   .search-submit-btn {
     height: 46px;
     display: inline-flex;

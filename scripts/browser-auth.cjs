@@ -57,7 +57,7 @@ fs.mkdirSync(out, {recursive:true});
       await page.getByRole('button',{name:'Retour à l’accueil'}).click();
       await page.reload(); await page.locator('.version-choice').first().waitFor();
       await page.getByRole('button',{name:'Menu profil',exact:true}).click();
-      await page.getByRole('button',{name:'Se déconnecter',exact:true}).click();
+      await page.getByRole('menuitem',{name:'Se déconnecter',exact:true}).click();
       await page.waitForURL('**/app/login/**');
       assert.equal((await context.request.get(origin+'/api/v1/catalog')).status(),401);
       assert.equal((await context.request.get(origin+'/api/v1/assets/demo-mp4-fr/content',{headers:{Range:'bytes=0-31'}})).status(),401);

@@ -64,7 +64,7 @@
   .track::before { content: ''; position: absolute; inset: 0 8px auto; height: 1px; background: var(--line); }
   .track:first-child::before, .disc + .track::before { display: none; }
   .track:hover, .track:has(.hit:focus-visible) { background: var(--pn); }
-  .track:has(:global(details[open])) { z-index: 5; background: var(--pn); }
+  .track:has(:global([aria-expanded='true'])) { background: var(--pn); }
 
   /* The whole row plays; links and the menu sit above it. */
   .hit { position: absolute; inset: 0; width: 100%; min-height: 0; padding: 0; border: 0; border-radius: inherit; background: none; cursor: pointer; }

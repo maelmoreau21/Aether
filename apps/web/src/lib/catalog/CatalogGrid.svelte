@@ -1,8 +1,14 @@
+<script module lang="ts">
+  import { SvelteMap } from 'svelte/reactivity';
+
+  /** Genres met so far in each catalogue: a filtered page must still offer the other ones. */
+  const knownGenres = new SvelteMap<string, string[]>();
+</script>
+
 <script lang="ts">
   import { SvelteSet } from 'svelte/reactivity';
   import { page } from '$app/state';
-  import { onDestroy, onMount, tick } from 'svelte';
-  import { slide } from 'svelte/transition';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { resolve } from '$app/paths';
   import { goto } from '$app/navigation';
   import type { Work } from './api';
@@ -10,7 +16,8 @@
   import Poster from './Poster.svelte';
   import CatalogSkeleton from './CatalogSkeleton.svelte';
   import Icon from '../ui/Icon.svelte';
-  import { t } from '../i18n';
+  import Menu from '../ui/Menu.svelte';
+  import { fmt, t } from '../i18n';
   import { session } from '../auth/session';
   import { accessibleLibraries } from './libraries';
   import {
@@ -86,24 +93,38 @@
     return $t('result_count', { count: filmCount + seriesCount });
   });
 
-  // Advanced query filters
-  let filterGenre = $state(page.url.searchParams.get('genre') ?? '');
-  let filterYear = $state(page.url.searchParams.get('year') ?? '');
-  let filterQuality = $state(page.url.searchParams.get('quality') ?? '');
-  let filterCodec = $state(page.url.searchParams.get('codec') ?? '');
-  let filterLanguage = $state(page.url.searchParams.get('language') ?? '');
-
-  const activeFilterCount = $derived.by(() => {
-    let count = 0;
-    if (filterGenre.trim()) count++;
-    if (filterYear.trim()) count++;
-    if (filterQuality.trim()) count++;
-    if (filterCodec.trim()) count++;
-    if (filterLanguage.trim()) count++;
-    return count;
+  // Filters kept in the address, so that a filtered page can be shared and survives Back.
+  const LANGUAGES = ['fr', 'en', 'es', 'de', 'it', 'pt', 'ja', 'ko', 'zh', 'ru', 'nl', 'ar', 'pl', 'sv', 'da', 'tr'];
+  const QUALITIES = { '720': '720p', '1080': '1080p', '2160': '4K' };
+  const CODECS = { av1: 'AV1', hevc: 'HEVC', h264: 'H.264' };
+  const parameter = (name: string) => page.url.searchParams.get(name) ?? '';
+  let filterGenre = $state(parameter('genre'));
+  let filterYear = $state(parameter('year'));
+  let filterQuality = $state(parameter('quality'));
+  let filterCodec = $state(parameter('codec'));
+  let filterLanguage = $state(parameter('language'));
+  $effect(() => {
+    filterGenre = parameter('genre');
+    filterYear = parameter('year');
+    filterQuality = parameter('quality');
+    filterCodec = parameter('codec');
+    filterLanguage = parameter('language');
   });
 
+  let filterMenu = $state<Menu>();
   let showFilters = $state(false);
+  /** What narrows the list besides the genre, each removable on its own. */
+  const activeFilters = $derived([
+    { label: parameter('year'), clear: () => (filterYear = '') },
+    { label: qualityLabel(parameter('quality')), clear: () => (filterQuality = '') },
+    { label: parameter('language') && $fmt.language(parameter('language')), clear: () => (filterLanguage = '') },
+    { label: codecLabel(parameter('codec')), clear: () => (filterCodec = '') }
+  ].filter(item => item.label));
+  const activeFilterCount = $derived(activeFilters.length);
+  const filtered = $derived(activeFilterCount > 0 || Boolean(parameter('genre')));
+
+  function qualityLabel(value: string) { return value ? $t('quality_at_least', { value: QUALITIES[value as keyof typeof QUALITIES] ?? value }) : ''; }
+  function codecLabel(value: string) { return CODECS[value as keyof typeof CODECS] ?? value.toUpperCase(); }
 
   // Search input ref &
   let searchInputRef = $state<HTMLInputElement | null>(null);
@@ -120,23 +141,14 @@
     });
   }
 
-  // Opening Films/Series on a touch screen must not pop the virtual keyboard;
-  // only the dedicated search page, or a mouse/keyboard device, focuses on arrival.
+  // Only the search page is opened to type: Films and Series are opened to look around.
   function focusOnArrival() {
-    if (section === 'search' || window.matchMedia('(hover: hover) and (pointer: fine)').matches) focusSearch();
+    if (section === 'search') focusSearch();
   }
 
   onMount(() => {
-    if (activeFilterCount > 0) showFilters = true;
     focusOnArrival();
     void loadFeatures();
-  });
-
-  $effect(() => {
-    const libId = page.url.searchParams.get('library') ?? '';
-    void libId;
-    void section;
-    focusOnArrival();
   });
 
   let searchDebounceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -168,7 +180,7 @@
     if (section === 'search' && selectedKindFilter !== 'all') params.set('kind', selectedKindFilter);
 
     if (filterGenre.trim()) params.set('genre', filterGenre.trim());
-    if (filterYear.trim()) params.set('year', filterYear.trim());
+    if (/^\d{4}$/.test(String(filterYear ?? '').trim())) params.set('year', String(filterYear).trim());
     if (filterQuality.trim()) params.set('quality', filterQuality.trim());
     if (filterCodec.trim()) params.set('codec', filterCodec.trim());
     if (filterLanguage.trim()) params.set('language', filterLanguage.trim());
@@ -192,8 +204,12 @@
     handleFilterSubmit();
   }
 
-  // Quick genre pill filters
-  let activeGenre = $state<string | null>(null);
+  // One genre at a time, asked to the server: it covers the whole catalogue, not only this page.
+  const activeGenre = $derived(parameter('genre'));
+  function chooseGenre(genre: string) {
+    filterGenre = genre === activeGenre ? '' : genre;
+    handleFilterSubmit();
+  }
   const activeLibraryId = $derived(page.url.searchParams.get('library') ?? '');
   const sectionLibraries = $derived(
     section === 'films' || section === 'series'
@@ -212,27 +228,17 @@
     void goto(targetUrl);
   }
 
-  const allAvailableGenres = $derived.by(() => {
-    const works = [...films, ...series];
-    const genres = works.flatMap(w => w.genres ?? []);
-    return genres.filter((g, index, arr) => arr.indexOf(g) === index).sort();
+  const genreScope = $derived(`${section}:${activeLibraryId}`);
+  $effect(() => {
+    const found = [...films, ...series].flatMap(work => work.genres ?? []);
+    const known = untrack(() => knownGenres.get(genreScope) ?? []);
+    const all = [...known, ...found, ...(activeGenre ? [activeGenre] : [])].filter((genre, index, list) => list.indexOf(genre) === index);
+    if (all.length > known.length) knownGenres.set(genreScope, all.sort((a, b) => a.localeCompare(b)));
   });
-
-  const filteredFilms = $derived.by(() => {
-    let list = films;
-    if (activeGenre) {
-      list = list.filter(w => w.genres?.includes(activeGenre!));
-    }
-    return list;
-  });
-
-  const filteredSeries = $derived.by(() => {
-    let list = series;
-    if (activeGenre) {
-      list = list.filter(w => w.genres?.includes(activeGenre!));
-    }
-    return list;
-  });
+  // A search only offers the genres of its own results.
+  const allAvailableGenres = $derived(section === 'search'
+    ? [...films, ...series].flatMap(work => work.genres ?? []).concat(activeGenre || []).filter((genre, index, list) => list.indexOf(genre) === index).sort((a, b) => a.localeCompare(b))
+    : knownGenres.get(genreScope) ?? []);
 
   // On-demand discovery state
   let discoverResults = $state<SearchResult[]>([]);
@@ -461,12 +467,13 @@
       <button
         type="button"
         class="filter-toggle-btn"
-        class:active={showFilters || activeFilterCount > 0}
-        onclick={() => (showFilters = !showFilters)}
+        class:active={activeFilterCount > 0}
+        onclick={event => filterMenu?.toggle(event.currentTarget)}
+        aria-haspopup="dialog"
         aria-expanded={showFilters}
-        aria-label={$t('stats_advanced_filters')}
+        aria-label={$t('filters')}
       >
-        <Icon name="filter" size={15} />
+        <Icon name="filter" size={16} />
         <span class="filter-btn-text">{$t('filters')}</span>
         {#if activeFilterCount > 0}
           <span class="filter-count-badge">{activeFilterCount}</span>
@@ -475,68 +482,40 @@
     </form>
   </header>
 
-  <!-- Expandable Advanced Filter Drawer -->
-  {#if showFilters}
-    <div class="filters-drawer" transition:slide={{ duration: 180 }}>
-      <div class="drawer-grid">
-        <label class="drawer-field">
-          <span class="drawer-label">{$t('genre')}</span>
-          <input
-            bind:value={filterGenre}
-            placeholder={$t('animation_drama')}
-            maxlength="100"
-          />
+  <Menu bind:this={filterMenu} bind:open={showFilters} panel done label={$t('filters')} width={340}>
+    <div class="filters">
+      <div class="field" role="group" aria-label={$t('min_quality')}>
+        <span class="field-label">{$t('min_quality')}</span>
+        <div class="segments">
+          {#each ['', '720', '1080', '2160'] as value (value)}
+            <button type="button" aria-pressed={filterQuality === value} onclick={() => { filterQuality = value; handleFilterSubmit(); }}>{value ? QUALITIES[value as keyof typeof QUALITIES] : $t('all_extensions_filter')}</button>
+          {/each}
+        </div>
+      </div>
+      <label class="field">
+        <span class="field-label">{$t('filter_language')}</span>
+        <select bind:value={filterLanguage} onchange={() => handleFilterSubmit()}>
+          <option value="">{$t('all_extensions_filter')}</option>
+          {#each LANGUAGES as code (code)}<option value={code}>{$fmt.language(code)}</option>{/each}
+          {#if filterLanguage && !LANGUAGES.includes(filterLanguage)}<option value={filterLanguage}>{$fmt.language(filterLanguage)}</option>{/if}
+        </select>
+      </label>
+      <div class="pair">
+        <label class="field">
+          <span class="field-label">{$t('stats_w_year')}</span>
+          <input type="number" inputmode="numeric" bind:value={filterYear} placeholder={$t('e_g_2024')} min="1800" max="2200" oninput={() => { const year = String(filterYear ?? ''); if (!year || year.length === 4) handleFilterSubmit(); }} />
         </label>
-        <label class="drawer-field">
-          <span class="drawer-label">{$t('stats_w_year')}</span>
-          <input
-            type="number"
-            bind:value={filterYear}
-            placeholder={$t('e_g_2024')}
-            min="1800"
-            max="2200"
-          />
-        </label>
-        <label class="drawer-field">
-          <span class="drawer-label">{$t('min_quality')}</span>
-          <select bind:value={filterQuality}>
-            <option value="">{$t('all_extensions_filter')}</option>
-            <option value="720">720p</option>
-            <option value="1080">1080p</option>
-            <option value="2160">{$t('n_2160p_4k')}</option>
-          </select>
-        </label>
-        <label class="drawer-field">
-          <span class="drawer-label">{$t('codec')}</span>
-          <select bind:value={filterCodec}>
+        <label class="field">
+          <span class="field-label">{$t('codec')}</span>
+          <select bind:value={filterCodec} onchange={() => handleFilterSubmit()}>
             <option value="">{$t('stats_all_m')}</option>
-            <option value="av1">AV1</option>
-            <option value="hevc">HEVC</option>
-            <option value="h264">H.264</option>
-            <option value="opus">{$t('opus')}</option>
+            {#each Object.entries(CODECS) as [value, label] (value)}<option {value}>{label}</option>{/each}
           </select>
         </label>
-        <label class="drawer-field">
-          <span class="drawer-label">{$t('catalog_language')}</span>
-          <input
-            bind:value={filterLanguage}
-            placeholder={$t('fra_eng')}
-            maxlength="35"
-          />
-        </label>
       </div>
-      <div class="drawer-actions">
-        <button type="button" class="apply-filter-btn" onclick={() => handleFilterSubmit()}>
-          {$t('catalog_apply')}
-        </button>
-        {#if activeFilterCount > 0}
-          <button type="button" class="reset-filter-btn" onclick={resetFilters}>
-            {$t('reset')}
-          </button>
-        {/if}
-      </div>
+      {#if filtered}<button type="button" class="clear-filters" onclick={() => { filterMenu?.hide(); resetFilters(); }}>{$t('clear_filters')}</button>{/if}
     </div>
-  {/if}
+  </Menu>
 
   {#if sectionLibraries.length > 1}
     <div class="library-cards-bar" role="group" aria-label={$t('libraries')}>
@@ -579,13 +558,17 @@
   {/if}
 
   <!-- Quick Genre Filters Bar if available -->
-  {#if allAvailableGenres.length > 0}
-    <div class="genre-pills-bar" aria-label={$t('filter_by_genre')}>
+  {#if allAvailableGenres.length > 1 || filtered}
+    <div class="genre-pills-bar" role="group" aria-label={$t('filter_by_genre')}>
+      {#each activeFilters as filter (filter.label)}
+        <button type="button" class="genre-chip active removable" aria-label={$t('remove_filter', { value: filter.label })} onclick={() => { filter.clear(); handleFilterSubmit(); }}>{filter.label}<Icon name="close" size={14} /></button>
+      {/each}
       <button
         type="button"
         class="genre-chip"
-        class:active={activeGenre === null}
-        onclick={() => (activeGenre = null)}
+        class:active={!activeGenre}
+        aria-pressed={!activeGenre}
+        onclick={() => chooseGenre('')}
       >
         {$t('all_genres')}
       </button>
@@ -594,7 +577,8 @@
           type="button"
           class="genre-chip"
           class:active={activeGenre === g}
-          onclick={() => (activeGenre = activeGenre === g ? null : g)}
+          aria-pressed={activeGenre === g}
+          onclick={() => chooseGenre(g)}
         >
           {g}
         </button>
@@ -606,12 +590,12 @@
     <p class="approximate" role="status">{$t('approximate_results', { query })}</p>
   {/if}
 
-  {#if loading && filteredFilms.length === 0 && filteredSeries.length === 0}
+  {#if loading && films.length === 0 && series.length === 0}
     <CatalogSkeleton label={$t('searching')} />
   {/if}
 
   <!-- Films Shelf / Grid -->
-  {#if section !== 'series' && (selectedKindFilter === 'all' || selectedKindFilter === 'film') && (section !== 'search' || filteredFilms.length > 0)}
+  {#if section !== 'series' && (selectedKindFilter === 'all' || selectedKindFilter === 'film') && (section !== 'search' || films.length > 0)}
     <section class="shelf" aria-labelledby={section === 'search' ? 'shelf-films-title' : undefined}>
       {#if section === 'search'}
         <div class="section-heading">
@@ -621,15 +605,16 @@
       {/if}
 
       <div class="media-grid">
-        {#each filteredFilms as work, index (work.id)}
+        {#each films as work, index (work.id)}
           <Poster {work} href={detailUrl(work)} eager={index < 8} priority={index < 4 ? 'high' : 'auto'} />
         {:else}
           {#if !loading && pendingCatalogKinds === 0}
             <div class="empty-media-box">
               <Icon name="film" size={32} />
               <p>
-                {query ? $t('no_film_matches_your_search') : $t('no_films_in_this_library')}
+                {query || filtered ? $t('no_film_matches_your_search') : $t('no_films_in_this_library')}
               </p>
+              {#if filtered}<button type="button" class="clear-filters" onclick={resetFilters}>{$t('clear_filters')}</button>{/if}
             </div>
           {/if}
         {/each}
@@ -638,7 +623,7 @@
   {/if}
 
   <!-- Series Shelf / Grid -->
-  {#if section !== 'films' && (selectedKindFilter === 'all' || selectedKindFilter === 'series') && (section !== 'search' || filteredSeries.length > 0)}
+  {#if section !== 'films' && (selectedKindFilter === 'all' || selectedKindFilter === 'series') && (section !== 'search' || series.length > 0)}
     <section class="shelf" aria-labelledby={section === 'search' ? 'shelf-series-title' : undefined}>
       {#if section === 'search'}
         <div class="section-heading">
@@ -648,15 +633,16 @@
       {/if}
 
       <div class="media-grid">
-        {#each filteredSeries as work, index (work.id)}
-          <Poster {work} href={detailUrl(work)} eager={filteredFilms.length < 8 && index < 8 - filteredFilms.length} priority={filteredFilms.length < 4 && index < 4 - filteredFilms.length ? 'high' : 'auto'} />
+        {#each series as work, index (work.id)}
+          <Poster {work} href={detailUrl(work)} eager={films.length < 8 && index < 8 - films.length} priority={films.length < 4 && index < 4 - films.length ? 'high' : 'auto'} />
         {:else}
           {#if !loading && pendingCatalogKinds === 0}
             <div class="empty-media-box">
               <Icon name="tv" size={32} />
               <p>
-                {query ? $t('no_series_matches_your_search') : $t('no_series_in_this_library')}
+                {query || filtered ? $t('no_series_matches_your_search') : $t('no_series_in_this_library')}
               </p>
+              {#if filtered}<button type="button" class="clear-filters" onclick={resetFilters}>{$t('clear_filters')}</button>{/if}
             </div>
           {/if}
         {/each}
@@ -664,7 +650,7 @@
     </section>
   {/if}
 
-  {#if section === 'search' && !loading && pendingCatalogKinds === 0 && filteredFilms.length === 0 && filteredSeries.length === 0 && discoverMissing.length === 0 && !discoverLoading}
+  {#if section === 'search' && !loading && pendingCatalogKinds === 0 && films.length === 0 && series.length === 0 && discoverMissing.length === 0 && !discoverLoading}
     <div class="empty-media-box">
       <Icon name="search" size={32} />
       <p>{$t('no_results_search')}</p>
@@ -920,7 +906,7 @@
   .clear-btn:hover { background: var(--pn-2); color: var(--tx); }
 
   .control-select { flex: 0 1 auto; min-width: 0; }
-  .control-select select { height: 44px; min-height: 44px; width: auto; max-width: 100%; min-width: 130px; border: 0; border-radius: var(--r-sm); background-color: var(--pn); color: var(--tx); font-size: 14px; font-weight: 600; box-shadow: none; }
+  .control-select select { height: 44px; min-height: 44px; width: auto; max-width: 100%; border: 0; border-radius: var(--r-sm); background-color: var(--pn); color: var(--tx); font-size: 14px; font-weight: 600; box-shadow: none; }
   .control-select select:hover { background-color: var(--pn-2); }
 
   .filter-toggle-btn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border: 0; border-radius: var(--r-pill); background: var(--pn); color: var(--tx); font-size: 14px; font-weight: 700; white-space: nowrap; }
@@ -932,23 +918,26 @@
   .filter-toggle-btn.active { background: var(--ac-soft); color: var(--ac); }
   .filter-count-badge { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--radius-sm); background: var(--ac); color: var(--on-ac); font-size: 11px; font-weight: 800; }
 
-  .filters-drawer { padding: 20px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-2); }
-  .drawer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; }
-  .drawer-field { display: flex; flex-direction: column; gap: 8px; }
-  .drawer-label { font-size: 14px; font-weight: 700; color: var(--tx); }
-  .drawer-field input, .drawer-field select { height: 46px; min-height: 46px; padding: 0 14px; border: 1px solid transparent; border-radius: var(--r-sm); background-color: var(--pn); color: var(--tx); font-size: 14px; box-shadow: none; }
-  .drawer-field input:focus, .drawer-field select:focus { outline: none; border-color: var(--ac); background-color: var(--bg-3); }
-  .drawer-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-  .apply-filter-btn, .reset-filter-btn { height: 40px; padding: 0 18px; border: 0; border-radius: var(--r-sm); font-size: 14px; font-weight: 700; }
-  .apply-filter-btn { background: var(--btn); color: var(--btn-tx); }
-  .apply-filter-btn:hover { opacity: 0.9; }
-  .reset-filter-btn { background: none; color: var(--mu); }
-  .reset-filter-btn:hover { background: var(--pn); color: var(--tx); }
+  .filters { display: grid; gap: 18px; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .field { display: grid; gap: 8px; min-width: 0; }
+  .field-label { font-size: 14px; font-weight: 700; }
+  .field input, .field select { box-sizing: border-box; width: 100%; height: 44px; min-height: 44px; padding: 0 14px; border: 1px solid transparent; border-radius: var(--r-sm); background-color: var(--pn); color: var(--tx); font-size: 14px; box-shadow: none; }
+  .field select { text-transform: capitalize; }
+  .field input:focus, .field select:focus { outline: none; border-color: var(--ac); }
+  .segments { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; padding: 3px; border-radius: var(--r-sm); background: var(--pn); }
+  .segments button { min-height: 38px; padding: 0 4px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--mu); font-size: 14px; font-weight: 700; }
+  .segments button:hover { color: var(--tx); }
+  .segments button[aria-pressed='true'] { background: var(--btn); color: var(--btn-tx); }
+  .clear-filters { min-height: 42px; padding: 0 16px; border: 0; border-radius: var(--r-sm); background: var(--pn-2); color: var(--tx); font-size: 14px; font-weight: 700; }
+  .clear-filters:hover { background: var(--pn-3); }
 
   .genre-pills-bar { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
   .genre-pills-bar::-webkit-scrollbar { display: none; }
   .genre-chip { flex: none; height: 38px; padding: 0 14px; border: 0; border-radius: var(--r-pill); background: var(--pn); color: var(--tx); font-size: 14px; font-weight: 600; white-space: nowrap; }
   .genre-chip:hover { background: var(--pn-2); }
+  .removable { display: inline-flex; align-items: center; gap: 6px; padding-right: 10px; }
+  .removable::first-letter { text-transform: capitalize; }
   .genre-chip.active { background: var(--ac-soft); color: var(--ac); }
 
   .shelf { display: flex; flex-direction: column; gap: 14px; }
@@ -1004,7 +993,7 @@
   .discover-meta { margin: 0; font-size: 13px; color: var(--mu); }
   .discover-summary { margin: 0; font-size: 12px; color: var(--mu); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; }
   .discover-action { margin-top: auto; padding-top: 6px; }
-  .request-btn { height: 36px; padding: 0 14px; border: 0; border-radius: var(--r-pill); background: var(--ac); color: var(--on-ac); font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .request-btn { height: 36px; padding: 0 14px; border: 0; border-radius: var(--r-pill); background: var(--btn); color: var(--btn-tx); font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
   .request-btn:hover { opacity: 0.9; }
   .requested-btn { height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--pn); color: var(--mu); font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; cursor: default; }
   .feedback.success { padding: 12px 16px; border-radius: var(--radius-sm); background: var(--bg-3); color: var(--ok); margin: 0; }
@@ -1027,7 +1016,7 @@
   .dialog-footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; }
   .cancel-btn { height: 40px; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--r-sm); background: none; color: var(--tx); font-size: 14px; font-weight: 600; cursor: pointer; }
   .cancel-btn:hover { background: var(--pn); }
-  .submit-btn { height: 40px; padding: 0 18px; border: 0; border-radius: var(--r-sm); background: var(--ac); color: var(--on-ac); font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+  .submit-btn { height: 40px; padding: 0 18px; border: 0; border-radius: var(--r-sm); background: var(--btn); color: var(--btn-tx); font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
   .submit-btn:hover { opacity: 0.9; }
   .library-cards-bar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
   .library-switch-card { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 14px 4px 5px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-2); color: var(--tx); font-size: 14px; font-weight: 700; cursor: pointer; transition: border-color var(--t-fast) ease, background-color var(--t-fast) ease; }

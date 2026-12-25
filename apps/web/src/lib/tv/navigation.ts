@@ -41,8 +41,10 @@ function candidate(element: Element): Candidate | null {
   return { element, box, layer };
 }
 
-/** The layer arrows move in: the top modal dialog, or the page. */
+/** The layer arrows move in: the open menu, the top modal dialog, or the page. */
 export function navigationScope(): HTMLElement {
+  const menu = [...document.querySelectorAll<HTMLElement>('[data-menu-layer]')].pop();
+  if (menu) return menu;
   const dialogs = [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')];
   const modal = dialogs.reverse().find(dialog => { try { return dialog.matches(':modal'); } catch { return true; } });
   return modal ?? document.body;

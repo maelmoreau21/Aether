@@ -14,6 +14,7 @@ export const stats: Readonly<Record<keyof typeof source, string>> = {
   wrapped_cta_hint: 'Your year in plays, in a few screens.',
   settings_collection: 'Collection and retention',
   enable_collection: 'Enable statistics',
+  collection_intro: 'What is watched and listened to, by whom and on which device. Nothing leaves your server.',
   users_can_view:'Allow users to view their statistics',
   sections:'Statistics sections',
   advanced_filters:'Advanced filters',

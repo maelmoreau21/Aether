@@ -134,7 +134,7 @@ try {
     }
     for (const width of [360, 1440]) {
       await page.setViewportSize({ width, height: 1000 }); await page.goto('http://127.0.0.1:5187/app/settings/#account');
-      for (const id of ['account', 'playback', 'display', 'languages', 'security', 'devices', 'about']) {
+      for (const id of ['account', 'playback', 'display', 'languages', 'notifications', 'security', 'devices', 'about']) {
         await page.locator(`.settings-nav a[href$="#${id}"]`).click(); await page.locator(`.settings-nav a[href$="#${id}"][aria-current="page"]`).waitFor(); await noOverflow(`${theme}/${width}/${id}`);
       }
       await page.locator('.settings-nav a[href$="#playback"]').click();
@@ -167,8 +167,8 @@ try {
   await page.locator('.settings-nav a[href$="#playback"]').click();
   await page.getByLabel('Décalage audio (secondes)', { exact: true }).fill('1.5');
   await page.getByLabel('Décalage des sous-titres (secondes)', { exact: true }).fill('-2');
-  const offsetSaved = page.waitForResponse(r => r.url().endsWith('/preferences') && r.request().method() === 'PUT');
-  await page.getByRole('button', { name: 'Enregistrer les décalages' }).click();
+  const offsetSaved = page.waitForResponse(r => r.url().endsWith('/preferences') && r.request().method() === 'PUT' && r.request().postDataJSON()?.offsets?.subtitle === -2);
+  await page.getByLabel('Décalage des sous-titres (secondes)', { exact: true }).press('Tab');
   await offsetSaved;
   assert.deepEqual(preferences.offsets, { audio: 1.5, subtitle: -2 });
   await page.reload(); assert.equal(await page.getByLabel('Décalage audio (secondes)', { exact: true }).inputValue(), '1.5');

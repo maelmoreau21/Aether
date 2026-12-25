@@ -239,7 +239,7 @@ try {
     // Corrections: a title from its menu, then an album and an artist from their pages.
     await page.goto(`${base}/music/?album=Minéral&artist=Ensemble+Basalte`);
     await page.getByLabel('Options pour Marée basse', { exact: true }).click();
-    await button('Modifier les informations', page.locator('.track-menu')).click();
+    await page.getByRole('menuitem', { name: 'Modifier les informations', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Modifier le morceau', exact: true });
     await page.waitForFunction(() => document.querySelector('dialog input[type=text]')?.value === 'Marée basse');
     await shot('edit-track');
@@ -322,10 +322,13 @@ try {
     await page.getByRole('link', { name: 'Ouvrir l’album Rails', exact: true }).click();
     await heading('Rails').waitFor();
     await page.getByLabel('Options pour Contretemps', { exact: true }).click();
-    await page.getByText('Ajouter à une playlist', { exact: true }).click();
-    await button('Ma sélection').waitFor();
+    await page.getByRole('menuitem', { name: 'Ajouter à une playlist', exact: true }).click();
+    await page.getByRole('menuitemcheckbox', { name: 'Ma sélection', exact: true }).waitFor();
     await shot('menu');
-    await button('Lire ensuite').click();
+    // Back to the first page of the menu, then a choice closes it.
+    await page.getByRole('menuitem', { name: 'Ajouter à une playlist', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Lire ensuite', exact: true }).click();
+    await page.locator('[data-menu-layer]').waitFor({ state: 'detached' });
     await bar.getByRole('button', { name: 'File d’attente', exact: true }).click();
     const queue = page.getByRole('dialog', { name: 'File d’attente', exact: true });
     assert.equal(await queue.locator('.item').count(), 9);
@@ -370,7 +373,7 @@ try {
     await playing();
     await page.evaluate(() => history.pushState(null, '', location.href));
     await page.getByRole('button', { name: 'Menu profil', exact: true }).click();
-    await page.getByRole('link', { name: /Tableau de bord/ }).first().click();
+    await page.getByRole('menuitem', { name: 'Tableau de bord', exact: true }).click();
     await page.waitForURL(/\/admin\//);
     await bar.waitFor({ state: 'detached' });
     assert.equal(await page.locator('audio').evaluate(audio => audio.paused), true);

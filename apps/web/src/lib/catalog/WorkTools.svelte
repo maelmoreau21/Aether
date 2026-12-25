@@ -11,7 +11,9 @@
   import type { Media } from '../player/types';
   import { copyText } from '../ui/copy-text';
   import Icon from '../ui/Icon.svelte';
-  import { dismissibleDetails } from '../ui/dismissible-details';
+  import Menu from '../ui/Menu.svelte';
+  import MenuItem from '../ui/MenuItem.svelte';
+  import PlaylistPicker from '../music/PlaylistPicker.svelte';
   import { t } from '../i18n';
   import { watchTogetherEnabled } from '../config/presentation';
   import { startWatchParty } from '../syncplay/launch';
@@ -21,12 +23,15 @@
   let {
     work,
     selectedMedia,
-    onSegments
+    onSegments,
+    compact = false
   }: {
     work: Work;
     selectedMedia?: Media;
     /** Episode rows open the season's segment editor instead of the episode's own dialog. */
     onSegments?: () => void;
+    /** A row of a list keeps a single button: everything is in its menu. */
+    compact?: boolean;
   } = $props();
 
   let imagesOpen = $state(false);
@@ -35,16 +40,14 @@
   let identifyOpen = $state(false);
   let subtitlesOpen = $state(false);
   let infoOpen = $state(false);
-  let listOpen = $state(false);
+  let playlistMenu = $state<Menu>();
+  let playlistOpen = $state(false);
+  let menu = $state<Menu>();
   let menuOpen = $state(false);
+  let picking = $state(false);
   let watchPartyOpen = $state(false);
   let segmentsOpen = $state(false);
 
-  let lists = $state<{ id: string; name: string; owned?: boolean }[]>([]);
-  let listName = $state('');
-  let error = $state('');
-  let message = $state('');
-  let busy = $state(false);
   let copiedKey = $state('');
   let detailsById = $state<Record<string, { status: 'loading' | 'ready' | 'error'; data?: AssetDetails; error?: string }>>({});
   let detailsController: AbortController | null = null;
@@ -84,52 +87,6 @@
     }));
   }
 
-  async function loadLists() {
-    try {
-      const response = await fetch('/api/v1/lists');
-      if (!response.ok) throw new Error($t('lists_unavailable'));
-      lists = (await response.json()).lists.filter((list: { owned?: boolean }) => list.owned !== false);
-    } catch (cause) {
-      error = cause instanceof Error ? cause.message : $t('lists_unavailable');
-    }
-  }
-
-  async function mutate(path: string, method: string, body?: unknown, contentType = 'application/json') {
-    busy = true;
-    error = '';
-    message = '';
-    try {
-      const response = await fetch(path, {
-        method,
-        headers: {
-          'content-type': contentType,
-          'x-csrf-token': $session?.csrfToken ?? ''
-        },
-        body: body instanceof File ? body : body === undefined ? undefined : JSON.stringify(body)
-      });
-      if (!response.ok) throw new Error($t('catalog_saving_failed_http', { status: response.status }));
-      message = $t('saved_successfully');
-      return response.status === 204 ? true : await response.json();
-    } catch (cause) {
-      error = cause instanceof Error ? cause.message : $t('saving_failed');
-      return false;
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function createList() {
-    if (!listName.trim()) return;
-    const result = await mutate('/api/v1/lists', 'POST', { name: listName.trim() });
-    if (result) {
-      if (await mutate(`/api/v1/lists/${encodeURIComponent(result.id)}/items/${encodeURIComponent(work.id)}`, 'PUT')) {
-        listName = '';
-        await loadLists();
-        message = $t('list_created_and_media_added');
-      }
-    }
-  }
-
   async function copyValue(key: string, text: string) {
     if (!await copyText(text)) return;
     copiedKey = key;
@@ -138,10 +95,8 @@
 
   function handleKeydown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
-      menuOpen = false;
       if (infoOpen) closeInfo();
       if (metadataOpen) metadataOpen = false;
-      if (listOpen) listOpen = false;
     }
   }
 </script>
@@ -194,230 +149,58 @@
   <SubtitleDownloads {work} {selectedMedia} onclose={() => (subtitlesOpen = false)} />
 {/if}
 
-<!-- Actions bar (Add to playlist + Three dots menu) -->
-<div class="work-tools-container">
-  <ReportButton workId={work.id} title={work.title} />
-  <!-- Quick Playlist Dropdown -->
-  <details
-    class="list-picker"
-    use:dismissibleDetails
-    bind:open={listOpen}
-    ontoggle={event => {
-      if (event.currentTarget.open) {
-        void loadLists();
-      }
-    }}
-  >
-    <summary
-      class="tool-btn icon-btn"
+<div class="work-tools">
+  {#if !compact}
+    <ReportButton workId={work.id} title={work.title} />
+    <button
+      type="button"
+      class="tool-btn"
       aria-label={$t('add_to_playlist')}
       title={$t('add_to_playlist')}
+      aria-haspopup="menu"
+      aria-expanded={playlistOpen}
+      onclick={event => playlistMenu?.toggle(event.currentTarget)}
     >
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-        <path d="M12 4v16M4 12h16" />
-      </svg>
-    </summary>
-
-    <div class="list-dropdown-menu">
-      <div class="list-dropdown-header">
-        <Icon name="sparkles" size={16} />
-        <strong>{$t('add_to_playlist')}</strong>
-      </div>
-
-      <div class="playlists-grid">
-        {#each lists as list (list.id)}
-          <button
-            type="button"
-            class="playlist-item-btn"
-            disabled={busy}
-            onclick={async () => {
-              await mutate(`/api/v1/lists/${encodeURIComponent(list.id)}/items/${encodeURIComponent(work.id)}`, 'PUT');
-              listOpen = false;
-            }}
-          >
-            <span>{list.name}</span>
-            <Icon name="check" size={16} />
-          </button>
-        {:else}
-          <p class="empty-list-notice">{$t('no_playlists')}</p>
-        {/each}
-      </div>
-
-      <form
-        class="new-list-form"
-        onsubmit={event => {
-          event.preventDefault();
-          void createList();
-        }}
-      >
-        <label>{$t('new_playlist')}<input required bind:value={listName} maxlength="100" placeholder={$t('new_playlist')} /></label>
-        <button type="submit" class="btn primary-btn" disabled={busy || !listName.trim()}>
-          {$t('create_and_add')}
-        </button>
-      </form>
-    </div>
-  </details>
-
-  {#if isAdmin}
-    <button
-      type="button"
-      class="tool-btn icon-btn edit-meta-btn"
-      class:active={metadataOpen}
-      aria-label={$t('edit_metadata')}
-      title={$t('edit_metadata')}
-      onclick={() => (metadataOpen = true)}
-    >
-      <Icon name="edit" size={18} />
+      <Icon name="plus" size={20} />
     </button>
+    <Menu bind:this={playlistMenu} bind:open={playlistOpen} label={$t('add_to_playlist')} align="start" width={300}>
+      <PlaylistPicker id={work.id} />
+    </Menu>
   {/if}
 
-  <!-- Three dots menu trigger -->
-  <div class="menu-dropdown-wrapper">
-    <button
-      type="button"
-      class="tool-btn icon-btn more-btn"
-      class:active={menuOpen}
-      aria-label={$t('more_actions')}
-      title={$t('media_options')}
-      aria-haspopup="menu"
-      aria-expanded={menuOpen}
-      onclick={() => (menuOpen = !menuOpen)}
-    >
-      <Icon name="more" size={20} />
-    </button>
-
-    {#if menuOpen}
-      <button
-        type="button"
-        class="backdrop-dismiss"
-        aria-label={$t('close_menu')}
-        tabindex="-1"
-        onclick={() => (menuOpen = false)}
-      ></button>
-
-      <div class="dropdown-menu" role="menu">
-        {#if $watchTogetherEnabled}
-        <button
-          type="button"
-          class="menu-item"
-          role="menuitem"
-          onclick={() => {
-            menuOpen = false;
-            watchPartyOpen = true;
-          }}
-        >
-          <Icon name="users" size={16} />
-          <span>{$t('watch_together')}</span>
-        </button>
+  <button
+    type="button"
+    class="tool-btn"
+    aria-label={$t('more_actions')}
+    title={$t('media_options')}
+    aria-haspopup="menu"
+    aria-expanded={menuOpen}
+    onclick={event => menu?.toggle(event.currentTarget)}
+  >
+    <Icon name="more" size={20} />
+  </button>
+  <Menu bind:this={menu} bind:open={menuOpen} label={$t('media_options')} title={work.title} align="start" width={280} onclose={() => (picking = false)}>
+    {#if picking}
+      <PlaylistPicker id={work.id} onback={() => (picking = false)} />
+    {:else}
+      {#if $watchTogetherEnabled}<MenuItem icon="users" onclick={() => (watchPartyOpen = true)}>{$t('watch_together')}</MenuItem>{/if}
+      {#if compact}<MenuItem icon="playlist" stay more onclick={() => (picking = true)}>{$t('add_to_playlist')}</MenuItem>{/if}
+      <MenuItem icon="info" onclick={openInfo}>{$t('media_information')}</MenuItem>
+      {#if isAdmin}
+        <hr />
+        <p class="menu-group">{$t('media_management')}</p>
+        <MenuItem icon="edit" onclick={() => (metadataOpen = true)}>{$t('edit_metadata')}</MenuItem>
+        <MenuItem icon="image" onclick={() => (imagesOpen = true)}>{$t('edit_artwork')}</MenuItem>
+        <MenuItem icon="search" onclick={() => (identifyOpen = true)}>{$t('identify_media')}</MenuItem>
+        {#if work.kind !== 'series' && !work.synthetic}
+          <MenuItem icon="captions" onclick={() => (subtitlesOpen = true)}>{$t('search_subtitles')}</MenuItem>
         {/if}
-
-        <button
-          type="button"
-          class="menu-item"
-          role="menuitem"
-          onclick={() => {
-            menuOpen = false;
-            openInfo();
-          }}
-        >
-          <Icon name="info" size={16} />
-          <span>{$t('media_information')}</span>
-        </button>
-
-        <button
-          type="button"
-          class="menu-item"
-          role="menuitem"
-          onclick={() => {
-            menuOpen = false;
-            listOpen = true;
-            void loadLists();
-          }}
-        >
-          <Icon name="sparkles" size={16} />
-          <span>{$t('add_to_a_playlist')}</span>
-        </button>
-
-        {#if isAdmin}
-          <div class="menu-divider" role="separator"></div>
-          <div class="menu-section-header">{$t('media_management')}</div>
-
-          {#if work.kind !== 'series' && !work.synthetic}
-            <button
-              type="button"
-              class="menu-item"
-              role="menuitem"
-              onclick={() => {
-                menuOpen = false;
-                subtitlesOpen = true;
-              }}
-            >
-              <Icon name="search" size={16} />
-              <span>{$t('search_subtitles')}</span>
-            </button>
-          {/if}
-
-          {#if !work.synthetic && (work.kind === 'series' ? (work.seasons?.length ?? 0) > 0 : assetIds.length > 0)}
-            <button
-              type="button"
-              class="menu-item"
-              role="menuitem"
-              onclick={() => {
-                menuOpen = false;
-                if (onSegments) onSegments();
-                else segmentsOpen = true;
-              }}
-            >
-              <Icon name="film" size={16} />
-              <span>{onSegments ? $t('segment_edit_episode') : $t('segments_tab')}</span>
-            </button>
-          {/if}
-
-          <button
-            type="button"
-            class="menu-item"
-            role="menuitem"
-            onclick={() => {
-              menuOpen = false;
-              imagesOpen = true;
-            }}
-          >
-            <Icon name="image" size={16} />
-            <span>{$t('edit_artwork')}</span>
-          </button>
-
-          <button
-            type="button"
-            class="menu-item"
-            role="menuitem"
-            onclick={() => {
-              menuOpen = false;
-              identifyOpen = true;
-            }}
-          >
-            <Icon name="search" size={16} />
-            <span>{$t('identify_media')}</span>
-          </button>
-
-          <button
-            type="button"
-            class="menu-item"
-            role="menuitem"
-            onclick={() => {
-              menuOpen = false;
-              metadataOpen = true;
-            }}
-          >
-            <Icon name="edit" size={16} />
-            <span>{$t('edit_metadata')}</span>
-          </button>
+        {#if !work.synthetic && (work.kind === 'series' ? (work.seasons?.length ?? 0) > 0 : assetIds.length > 0)}
+          <MenuItem icon="film" onclick={() => { if (onSegments) onSegments(); else segmentsOpen = true; }}>{onSegments ? $t('segment_edit_episode') : $t('segments_tab')}</MenuItem>
         {/if}
-      </div>
+      {/if}
     {/if}
-  </div>
-
-  {#if error}<p class="status-msg error" role="alert">{error}</p>{/if}
-  {#if message}<p class="status-msg success" role="status">{message}</p>{/if}
+  </Menu>
 </div>
 
 <!-- Modal: Informations média (fichiers par version : Media Node, chemin, pistes, conteneur) -->
@@ -437,33 +220,9 @@
 {/if}
 
 <style>
-  /* An open menu stays above the buttons of the rows below, which share this layer. */
-  .work-tools-container:has(.dropdown-menu, .list-picker[open]) { z-index: 41; }
+  .work-tools { display: inline-flex; align-items: center; gap: 10px; vertical-align: middle; }
 
-  .work-tools-container {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    position: relative;
-    z-index: 40;
-    vertical-align: middle;
-  }
-
-  /* Details list-picker */
-  details.list-picker {
-    position: relative;
-    display: inline-block;
-  }
-
-  details.list-picker summary {
-    list-style: none;
-  }
-
-  details.list-picker summary::-webkit-details-marker {
-    display: none;
-  }
-
-  /* Trigger buttons: same icon button as the hero action row */
+  /* Same icon button as the hero action row. */
   .tool-btn {
     display: inline-grid;
     place-items: center;
@@ -479,265 +238,8 @@
     cursor: pointer;
     transition: background-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
   }
-
-  .tool-btn:hover {
-    background: var(--pn-2);
-  }
-
-  .tool-btn:active {
-    transform: scale(0.98);
-  }
-
-  .tool-btn:focus-visible {
-    outline: 2px solid var(--ac);
-    outline-offset: 3px;
-  }
-
-  .tool-btn.active,
-  details.list-picker[open] > .tool-btn {
-    background: var(--pn-3);
-  }
-
-  .menu-dropdown-wrapper {
-    position: relative;
-  }
-
-  .backdrop-dismiss {
-    position: fixed;
-    inset: 0;
-    z-index: 290;
-    background: transparent;
-    border: none;
-    cursor: default;
-  }
-
-  /* Menus */
-  .dropdown-menu,
-  .list-dropdown-menu {
-    position: absolute;
-    top: calc(100% + 8px);
-    left: 0;
-    z-index: 300;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 6px;
-    background: var(--bg-3);
-    border: 1px solid var(--line);
-    border-radius: var(--r-md);
-    box-shadow: var(--shadow);
-    color: var(--tx);
-  }
-
-  .dropdown-menu {
-    min-width: 260px;
-  }
-
-  .list-dropdown-menu {
-    min-width: 290px;
-    max-width: min(340px, calc(100vw - 32px));
-  }
-
-  /* Téléphone : les boutons passent à la ligne, un menu ancré à son bouton sortait
-     de l'écran. Feuille fixée au-dessus de la barre de navigation mobile. */
-  @media (max-width: 760px) {
-    .dropdown-menu,
-    .list-dropdown-menu {
-      position: fixed;
-      top: auto;
-      left: 12px;
-      right: 12px;
-      bottom: calc(78px + env(safe-area-inset-bottom, 0px));
-      min-width: 0;
-      max-width: none;
-      max-height: min(70dvh, 520px);
-      overflow-y: auto;
-      overscroll-behavior: contain;
-    }
-  }
-
-  .list-dropdown-header {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 10px 10px;
-    font-size: 15px;
-    font-weight: 700;
-    color: var(--tx);
-  }
-
-  .list-dropdown-header :global(svg) {
-    color: var(--mu);
-  }
-
-  .menu-divider {
-    height: 1px;
-    background: var(--line);
-    margin: 6px 4px;
-  }
-
-  .menu-section-header {
-    padding: 8px 12px 4px;
-    font-size: 12px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.07em;
-    color: var(--mu);
-  }
-
-  .menu-item,
-  .playlist-item-btn {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    width: 100%;
-    min-height: 42px;
-    padding: 0 12px;
-    border: none;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--tx);
-    font-size: 14px;
-    font-weight: 600;
-    text-align: left;
-    cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease);
-  }
-
-  .menu-item :global(svg),
-  .playlist-item-btn :global(svg) {
-    color: var(--mu);
-    flex-shrink: 0;
-  }
-
-  .menu-item:hover,
-  .playlist-item-btn:hover:not(:disabled) {
-    background: var(--pn);
-  }
-
-  .menu-item:focus-visible,
-  .playlist-item-btn:focus-visible {
-    background: var(--pn);
-    outline: 2px solid var(--ac);
-    outline-offset: -2px;
-  }
-
-  /* Playlists */
-  .playlists-grid {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    max-height: 220px;
-    overflow-y: auto;
-  }
-
-  .playlist-item-btn {
-    justify-content: space-between;
-  }
-
-  .playlist-item-btn span {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .empty-list-notice {
-    margin: 4px 0;
-    padding: 8px 12px;
-    color: var(--mu);
-    font-size: 13px;
-  }
-
-  .new-list-form {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin-top: 6px;
-    padding: 12px 6px 6px;
-    border-top: 1px solid var(--line);
-  }
-
-  .new-list-form label {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    font-size: 14px;
-    font-weight: 700;
-    color: var(--tx);
-  }
-
-  .new-list-form label input {
-    width: 100%;
-  }
-
-  input {
-    box-sizing: border-box;
-    width: 100%;
-    min-height: 46px;
-    padding: 0 14px;
-    background: var(--pn);
-    border: 1px solid transparent;
-    border-radius: var(--r-sm);
-    color: var(--tx);
-    font: inherit;
-    font-size: 14px;
-    box-shadow: none;
-    transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
-  }
-
-  input:focus {
-    outline: none;
-    border-color: var(--ac);
-    background: var(--bg-3);
-    box-shadow: none;
-  }
-
-  /* Buttons */
-  .btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    min-height: 44px;
-    padding: 0 18px;
-    border-radius: var(--r-md);
-    font-size: 14px;
-    font-weight: 700;
-    cursor: pointer;
-    border: 1px solid transparent;
-    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
-  }
-
-  .btn:active:not(:disabled) {
-    transform: scale(0.98);
-  }
-
-  .primary-btn {
-    background: var(--btn);
-    color: var(--btn-tx);
-  }
-
-  .primary-btn:hover:not(:disabled) {
-    opacity: 0.9;
-  }
-
-  .btn:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-  }
-
-  .status-msg {
-    position: absolute;
-    top: calc(100% + 4px);
-    left: 0;
-    font-size: 13px;
-    font-weight: 600;
-    white-space: nowrap;
-    margin: 0;
-  }
-
-  .status-msg.error { color: var(--err); }
-
-  .status-msg.success { color: var(--ok); }
+  .tool-btn:hover { background: var(--pn-2); }
+  .tool-btn:active { transform: scale(0.98); }
+  .tool-btn:focus-visible { outline: 2px solid var(--ac); outline-offset: 3px; }
+  .tool-btn[aria-expanded='true'] { background: var(--pn-3); }
 </style>

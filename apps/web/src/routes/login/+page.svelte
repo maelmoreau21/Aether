@@ -14,6 +14,7 @@
   let name = $state(DEFAULT_NAME);
   let identifier = $state('');
   let password = $state('');
+  let passwordShown = $state(false);
   let ssoEnabled = $state(false);
   let ssoProvider = $state('SSO');
   let ssoButtonLabel = $state('Se connecter avec SSO');
@@ -342,7 +343,7 @@
               <span>{$t('initialisation_code_server_token')}</span>
             </label>
             <div class="input-container">
-              <span class="input-icon" aria-hidden="true"><Icon name="settings" size={17} /></span>
+              <span class="input-icon" aria-hidden="true"><Icon name="key" size={17} /></span>
               <input
                 id="bootstrap-token"
                 name="bootstrap-token"
@@ -385,7 +386,7 @@
               <span>{$t('password_15_characters_min')}</span>
             </label>
             <div class="input-container">
-              <span class="input-icon" aria-hidden="true"><Icon name="settings" size={17} /></span>
+              <span class="input-icon" aria-hidden="true"><Icon name="lock" size={17} /></span>
               <input
                 id="bootstrap-password"
                 name="bootstrap-password"
@@ -407,7 +408,7 @@
               <span>{$t('confirm_the_password')}</span>
             </label>
             <div class="input-container">
-              <span class="input-icon" aria-hidden="true"><Icon name="settings" size={17} /></span>
+              <span class="input-icon" aria-hidden="true"><Icon name="lock" size={17} /></span>
               <input
                 id="bootstrap-confirm"
                 name="bootstrap-confirm"
@@ -556,11 +557,11 @@
                 <span>{$t('password')}</span>
               </label>
               <div class="input-container">
-                <span class="input-icon" aria-hidden="true"><Icon name="settings" size={17} /></span>
+                <span class="input-icon" aria-hidden="true"><Icon name="lock" size={17} /></span>
                 <input
                   id="password"
                   name="password"
-                  type="password"
+                  type={passwordShown ? 'text' : 'password'}
                   autocomplete="current-password"
                   maxlength="512"
                   required
@@ -568,6 +569,7 @@
                   disabled={busy}
                   placeholder="••••••••••••"
                 />
+                <button type="button" class="reveal" aria-pressed={passwordShown} aria-label={$t('show_password')} title={$t('show_password')} onclick={() => (passwordShown = !passwordShown)}><Icon name={passwordShown ? 'eye-off' : 'eye'} size={18} /></button>
               </div>
             </div>
 
@@ -576,8 +578,8 @@
               <span class="arrow-glyph" aria-hidden="true">→</span>
             </button>
             {#if canUsePasskeys}
-              <button type="button" class="btn-sso" onclick={signInWithPasskey} disabled={busy}>
-                <span class="btn-sso-left"><span class="sso-icon"><Icon name="shield" size={20} /></span><span class="btn-sso-text">{$t('sign_in_with_a_passkey')}</span></span>
+              <button type="button" class="btn-sso centered" onclick={signInWithPasskey} disabled={busy}>
+                <span class="btn-sso-left"><span class="sso-icon"><Icon name="key" size={20} /></span><span class="btn-sso-text">{$t('sign_in_with_a_passkey')}</span></span>
               </button>
             {/if}
           </form>
@@ -585,27 +587,20 @@
 
         <QuickConnect />
 
-        <footer class="card-footer">
+        {#if !localLoginEnabled || ssoEnabled}<footer class="card-footer">
           {#if !localLoginEnabled}
             <p class="help-text">
               {$t('local_sign_in_is_disabled_use', { ssoProvider })}
             </p>
-          {:else if ssoEnabled}
+          {:else}
             <p class="help-text">
               {$t('single_sign_on_sso_is_enabled')}
             </p>
-          {:else}
-            <p class="help-text">
-              {$t('use_the_local_account_created_when')}
-            </p>
           {/if}
-        </footer>
+        </footer>{/if}
       </section>
     {/if}
 
-    <footer class="site-footer">
-      <span>{$t('your_cinema_differently', { name })}</span>
-    </footer>
   </div>
 </main>
 
@@ -769,6 +764,8 @@
     transition: background-color var(--t-fast) ease, transform var(--t-fast) var(--ease);
   }
 
+  .centered { justify-content: center; }
+
   .btn-sso:hover:not(:disabled) {
     background: var(--pn-3);
   }
@@ -865,6 +862,11 @@
     display: flex;
     align-items: center;
   }
+
+  .reveal { position: absolute; right: 5px; display: grid; place-items: center; width: 38px; height: 38px; min-height: 38px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--mu); cursor: pointer; }
+  .reveal:hover { background: var(--pn-2); color: var(--tx); }
+  .reveal:focus-visible { outline: 2px solid var(--ac); }
+  .input-container:has(.reveal) input { padding-right: 50px; }
 
   .input-icon {
     position: absolute;
@@ -976,12 +978,6 @@
     font-size: 13px;
     line-height: 1.6;
     color: var(--mu);
-  }
-
-  .site-footer {
-    text-align: center;
-    font-size: 13px;
-    color: var(--mu-2);
   }
 
   @media (prefers-reduced-motion: reduce) {

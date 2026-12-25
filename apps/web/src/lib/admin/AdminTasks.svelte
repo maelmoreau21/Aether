@@ -521,9 +521,9 @@
   .action { flex: none; width: 40px; padding: 0; border: 0; border-radius: var(--radius-full); color: var(--color-muted); }
   .action > span { display: none; }
   .action:hover:not(:disabled) { background: var(--color-accent-soft); color: var(--color-accent); }
-  .action.labelled { width: auto; padding: 8px 18px 8px 14px; border-radius: var(--radius-full); background: var(--color-accent-solid); color: var(--color-on-accent); font-weight: 600; }
+  .action.labelled { width: auto; padding: 8px 18px 8px 14px; border-radius: var(--radius-full); background: var(--btn); color: var(--btn-tx); font-weight: 600; }
   .action.labelled > span { display: inline; }
-  .action.labelled:hover:not(:disabled) { background: var(--color-accent-hover); color: var(--color-on-accent); }
+  .action.labelled:hover:not(:disabled) { background: var(--btn); color: var(--btn-tx); opacity: 0.9; }
   .action.labelled.secondary { background: transparent; color: var(--color-text); box-shadow: inset 0 0 0 1px var(--color-line-strong); }
   .action.labelled.secondary:hover:not(:disabled) { background: var(--color-surface-hover); color: var(--color-text); }
   .icon { width: 40px; padding: 0; border: 0; border-radius: var(--radius-full); }

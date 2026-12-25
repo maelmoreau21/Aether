@@ -1,5 +1,30 @@
 # Cinema Design System — règles durables
 
+## Menus, filtres, playlists et réglages — 25 décembre 2026
+
+- Un seul petit menu dans l'application : `ui/Menu.svelte` et ses lignes `ui/MenuItem.svelte`.
+  Il vit dans la couche supérieure du navigateur : rien ne le coupe, il passe au-dessus du bouton
+  s'il manque de place dessous. Sous 760 px, c'est une feuille en bas de l'écran, à portée du pouce,
+  qui se ferme en la tirant. Flèches, Début, Fin, Échap et télécommande fonctionnent partout.
+  Un appui à côté ferme le menu, sans activer ce qui se trouve dessous.
+  Ne pas écrire un autre menu déroulant : `panel` accueille un petit formulaire (filtres, création).
+- « Ajouter à une playlist » est partout le même panneau (`music/PlaylistPicker.svelte`) : un appui
+  ajoute, un second retire, la création se fait sur place.
+- Affiches : un appui long ouvre le menu sur un écran tactile, où le survol n'existe pas.
+- Fiches : une action n'est offerte qu'une fois. L'édition est dans ⋯ ; les épisodes ne gardent que
+  Lire, Vu et ⋯. La vignette d'un épisode le lance.
+- Filtres : appliqués dès qu'ils changent, dans un panneau et non au-dessus de la grille ; chacun se
+  retire d'une croix. Le genre est demandé au serveur : il porte sur tout le catalogue, pas sur la page.
+- Playlists : grille de pochettes comme Musique, puis la playlist en pleine page, avec sa propre adresse.
+- Paramètres : `ui/SettingGroup.svelte` et `ui/SettingRow.svelte`, le réglage à gauche et son contrôle
+  à droite ; une case à cocher y est un interrupteur. Tout s'enregistre au changement, sans bouton.
+  Ce qui demande plus d'un geste (mot de passe, double authentification) se déplie sous sa ligne
+  (`editor`) ; le mot de passe n'est demandé qu'au moment d'une modification. Les réglages du serveur
+  qui agissent ensemble gardent un seul bouton Enregistrer.
+- Fenêtres : titre à gauche, croix à droite, action principale en encre inversée à droite. Une action
+  qui jette du travail (« Revenir aux métadonnées du scan ») reste à part. Sous 640 px, plein écran.
+- Fonction indisponible : dire ce qui manque et y mener, jamais un formulaire grisé.
+
 ## Parcours vus comme un utilisateur — 22 décembre 2026
 
 - Fiches : le synopsis est dans l'en-tête (« de quoi ça parle ? » avant tout), trois lignes

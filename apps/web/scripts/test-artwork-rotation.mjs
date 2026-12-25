@@ -103,10 +103,9 @@ try {
   await nextVisit.close();
   await page.goto(`${origin}/app/settings/#display`);
   const rotation = page.getByRole('checkbox', { name: 'Activer la rotation automatique' });
-  await rotation.uncheck();
-  await page.getByLabel('Langue des affiches').selectOption('original');
-  const saved = page.waitForResponse(response => response.url().endsWith('/preferences') && response.request().method()==='PUT');
-  await page.getByRole('button',{name:'Enregistrer l’affichage',exact:true}).click(); await saved;
+  const saved = () => page.waitForResponse(response => response.url().endsWith('/preferences') && response.request().method()==='PUT');
+  const unchecked = saved(); await rotation.uncheck(); await unchecked;
+  const chosen = saved(); await page.getByLabel('Langue des affiches').selectOption('original'); await chosen;
   assert.equal(savedPreferences.artworkRotation.enabled,false);
   await page.reload(); await rotation.waitFor(); assert.equal(await rotation.isChecked(),false);
   assert.equal(await page.getByLabel('Langue des affiches').inputValue(),'original');

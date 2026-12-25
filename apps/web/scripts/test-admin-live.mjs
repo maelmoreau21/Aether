@@ -140,8 +140,8 @@ try {
   await page.goto(`${origin}/app/settings/#playback`);
   await page.getByLabel('Décalage audio (secondes)', { exact: true }).fill('1.5');
   await page.getByLabel('Décalage des sous-titres (secondes)', { exact: true }).fill('-2');
-  const offsetSaved = page.waitForResponse(r => r.url().endsWith('/preferences') && r.request().method() === 'PUT');
-  await page.getByRole('button', { name: 'Enregistrer les décalages' }).click();
+  const offsetSaved = page.waitForResponse(r => r.url().endsWith('/preferences') && r.request().method() === 'PUT' && r.request().postDataJSON()?.offsets?.subtitle === -2);
+  await page.getByLabel('Décalage des sous-titres (secondes)', { exact: true }).press('Tab');
   assert.equal((await offsetSaved).status(), 204);
   assert.deepEqual((await (await page.request.get(`${origin}/api/v1/preferences`)).json()).offsets, { audio: 1.5, subtitle: -2 });
   await page.reload();

@@ -120,7 +120,7 @@
     <div class="block-head">
       <div class="block-title-row">
         <h3 id="activity-heading">{$t('right_now')}</h3>
-        {#if !activityError && updated}
+        {#if !activityError && updated && playing.length}
           <span class="count-pill" class:active={playing.length > 0}>{playing.length}</span>
         {/if}
       </div>
@@ -165,7 +165,7 @@
               <span class="state" title={item.playbackId?(item.paused?$t('paused'):$t('playing')):'Navigation'}>
                 <Icon name={item.playbackId?(item.paused?'pause':'play'):'eye'} size={15} />
               </span>
-              <span class="avatar" aria-hidden="true">{item.name.slice(0,1).toLocaleUpperCase()}</span>
+              <span class="avatar" aria-hidden="true">{item.name.slice(0,1).toLocaleUpperCase()}<img src={`/api/v1/admin/users/${encodeURIComponent(item.userId)}/avatar`} alt="" width="28" height="28" loading="lazy" onerror={event => (event.currentTarget as HTMLImageElement).remove()} /></span>
               <strong class="user">{item.name}</strong>
               {#if item.playbackId}
                 {@const pid = item.playbackId}
@@ -288,7 +288,8 @@
   .session-foot { display: flex; align-items: center; gap: 10px; padding: 10px 14px; min-width: 0; }
   .state { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 50%; background: var(--pn); color: var(--mu); }
   .watching .state { color: var(--ac); background: var(--ac-soft); }
-  .avatar { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--ac-soft); color: var(--ac); font-size: 13px; font-weight: 700; }
+  .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .avatar { position: relative; overflow: hidden; display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--ac-soft); color: var(--ac); font-size: 13px; font-weight: 700; }
   .user { min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .session-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
   .session-btn { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 1px solid var(--line-2); border-radius: 50%; background: var(--pn); color: var(--tx); cursor: pointer; transition: background-color var(--t-fast) ease, border-color var(--t-fast) ease, color var(--t-fast) ease; }

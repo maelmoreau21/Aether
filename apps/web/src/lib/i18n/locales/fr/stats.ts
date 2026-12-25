@@ -12,6 +12,7 @@ export const stats = {
   wrapped_cta_hint: 'Votre année en lectures, en quelques écrans.',
   settings_collection: 'Collecte et conservation',
   enable_collection: 'Activer les statistiques',
+  collection_intro: 'Ce qui est regardé et écouté, par qui et sur quel appareil. Rien ne quitte votre serveur.',
   users_can_view: 'Autoriser les utilisateurs à consulter leurs statistiques',
   sections: 'Rubriques des statistiques',
   advanced_filters:'Filtres avancés',

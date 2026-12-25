@@ -1,6 +1,8 @@
 <script lang="ts">
   import { session } from '../auth/session';
   import { features, loadFeatures } from '../applications/api';
+  import SettingGroup from '../ui/SettingGroup.svelte';
+  import SettingRow from '../ui/SettingRow.svelte';
   import { t, fmt } from '../i18n';
   type Config = { destination:string; smtpHost:string; smtpPort:number; sender:string; recipient:string; username:string; hasSecret?:boolean };
   type Channel = { id:string; name:string; recipientId:string; kind:string; enabled:boolean; config:Config };
@@ -33,9 +35,9 @@
       if(!recipientId)recipientId=$session?.user.id??'';
     }catch{if(!signal?.aborted)error=$t('notification_configuration_or_history');}
   }
-  async function savePreferences(event:SubmitEvent){
-    event.preventDefault();busy=true;error='';notice='';
-    try{await request('/api/v1/account/notifications','PUT',{enabled,scans,tasks:admin&&tasks,content,requests,reports});notice=$t('preferences_saved');}catch(cause){error=cause instanceof Error?cause.message:'Erreur';}finally{busy=false;}
+  async function savePreferences(){
+    busy=true;error='';notice='';
+    try{await request('/api/v1/account/notifications','PUT',{enabled,scans,tasks:admin&&tasks,content,requests,reports});}catch(cause){error=cause instanceof Error?cause.message:'Erreur';}finally{busy=false;}
   }
   function edit(channel?:Channel){editId=channel?.id??'';name=channel?.name??'';recipientId=channel?.recipientId??$session?.user.id??'';kind=channel?.kind??'webhook';channelEnabled=channel?.enabled??false;config=channel?{...channel.config}:emptyConfig();secret='';}
   async function saveChannel(event:SubmitEvent){
@@ -49,19 +51,33 @@
   async function remove(id:string){busy=true;error='';notice='';try{await request(`/api/v1/admin/notifications/channels/${encodeURIComponent(id)}`,'DELETE');if(editId===id)edit();await loadAdmin();notice=$t('destination_deleted_and_its_queue_removed');}catch(cause){error=cause instanceof Error?cause.message:'Erreur';}finally{busy=false;}}
 </script>
 
-<section class="notification-settings" aria-labelledby="notification-heading">
-  <h2 id="notification-heading">{$t('notifications')}</h2>
-  <p>{$t('external_notifications_are_optional_an')}</p>
-  <form onsubmit={savePreferences}><fieldset disabled={busy||!loaded}>
-    <legend>{$t('my_preferences')}</legend>
-    <label class="check"><input type="checkbox" bind:checked={enabled} /> {$t('receive_notifications_on_my_configured')}</label>
-    <label class="check"><input type="checkbox" bind:checked={scans} /> {$t('completed_scans_of_my_authorised_libraries')}</label>
-    <label class="check"><input type="checkbox" bind:checked={content} /> {$t('new_films_series_and_episodes_allowed')}</label>
-    {#if $features.requests}<label class="check"><input type="checkbox" bind:checked={requests} /> {$t('follow_up_on_my_content_requests')}</label>{/if}
-    {#if $features.reports}<label class="check"><input type="checkbox" bind:checked={reports} /> {$t('replies_and_status_changes_on_my')}</label>{/if}
-    {#if admin}<label class="check"><input type="checkbox" bind:checked={tasks} /> {$t('completed_or_failed_tasks_administration')}</label>{/if}
-    <button>{$t('save_my_preferences')}</button>
-  </fieldset></form>
+<SettingGroup title={$t('notifications')} note={$t('external_notifications_are_optional_an')}>
+  <SettingRow label={$t('receive_notifications_on_my_configured')}>
+    {#snippet children(id)}<input {id} type="checkbox" bind:checked={enabled} disabled={busy||!loaded} onchange={savePreferences} />{/snippet}
+  </SettingRow>
+  <SettingRow label={$t('completed_scans_of_my_authorised_libraries')}>
+    {#snippet children(id)}<input {id} type="checkbox" bind:checked={scans} disabled={busy||!loaded||!enabled} onchange={savePreferences} />{/snippet}
+  </SettingRow>
+  <SettingRow label={$t('new_films_series_and_episodes_allowed')}>
+    {#snippet children(id)}<input {id} type="checkbox" bind:checked={content} disabled={busy||!loaded||!enabled} onchange={savePreferences} />{/snippet}
+  </SettingRow>
+  {#if $features.requests}
+  <SettingRow label={$t('follow_up_on_my_content_requests')}>
+    {#snippet children(id)}<input {id} type="checkbox" bind:checked={requests} disabled={busy||!loaded||!enabled} onchange={savePreferences} />{/snippet}
+  </SettingRow>
+  {/if}
+  {#if $features.reports}
+  <SettingRow label={$t('replies_and_status_changes_on_my')}>
+    {#snippet children(id)}<input {id} type="checkbox" bind:checked={reports} disabled={busy||!loaded||!enabled} onchange={savePreferences} />{/snippet}
+  </SettingRow>
+  {/if}
+  {#if admin}
+  <SettingRow label={$t('completed_or_failed_tasks_administration')}>
+    {#snippet children(id)}<input {id} type="checkbox" bind:checked={tasks} disabled={busy||!loaded||!enabled} onchange={savePreferences} />{/snippet}
+  </SettingRow>
+  {/if}
+</SettingGroup>
+<section class="notification-settings">
   {#if admin}
     <details><summary>{$t('destinations_and_administrator_history')}</summary>
       <p>{$t('smtp_tls_email_ntfy_gotify_and')}</p>
@@ -95,7 +111,6 @@
 </section>
 <style>
   .notification-settings { display: grid; gap: 12px; min-width: 0; color: var(--tx); overflow-wrap: anywhere; }
-  h2 { margin: 0 0 6px; font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
   p, li { margin: 0; color: var(--mu); font-size: 14px; line-height: 1.6; }
   form { margin: 0; }
   fieldset { display: grid; gap: 14px; min-width: 0; margin: 8px 0 0; padding: 20px 0 0; border: 0; border-top: 1px solid var(--line); }
@@ -116,9 +131,9 @@
   [role='alert'] { margin: 0; padding: 12px 14px; border-radius: var(--r-sm); background: var(--err-soft); color: var(--err); font-weight: 600; }
   fieldset > button:last-child { height: 48px; padding: 0 22px; background: var(--btn); color: var(--btn-tx); }
   fieldset > button:last-child:hover:not(:disabled) { background: var(--btn); opacity: 0.9; }
-  details { margin-top: 8px; border-top: 1px solid var(--line); }
-  details[open] { display: grid; gap: 12px; }
-  summary { display: flex; align-items: center; min-height: 52px; padding-top: 12px; font-size: 15px; font-weight: 700; cursor: pointer; border-radius: var(--r-xs); }
+  details { padding: 0 20px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-2); }
+  details[open] { display: grid; gap: 12px; padding-bottom: 20px; }
+  summary { display: flex; align-items: center; min-height: 56px; font-size: 15px; font-weight: 700; cursor: pointer; border-radius: var(--r-xs); }
   summary:focus-visible { outline: 2px solid var(--ac); outline-offset: 3px; }
   .channel { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-height: 56px; padding: 6px 8px 6px 16px; border-radius: var(--r-md); background: var(--pn); }
   .channel span { flex: 1; min-width: 180px; font-size: 14px; font-weight: 600; color: var(--tx); }

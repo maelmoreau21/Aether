@@ -112,8 +112,8 @@ form { display: grid; gap: 16px; font-family: var(--font-sans); color: var(--col
   button:disabled { opacity: 0.45; cursor: not-allowed; }
   .window > button { color: var(--color-danger); }
   .window > button:hover:not(:disabled) { background: var(--color-danger-soft); }
-  button:not([type]) { height: 44px; padding: 0 22px; border-color: transparent; background: var(--color-accent); color: var(--color-on-accent); }
-  button:not([type]):hover:not(:disabled) { background: var(--color-accent-hover); }
+  button:not([type]) { height: 44px; padding: 0 22px; border-color: transparent; background: var(--btn); color: var(--btn-tx); }
+  button:not([type]):hover:not(:disabled) { background: var(--btn); opacity: 0.9; }
   p[role='alert'], p[role='status'] { max-width: none; padding: 12px 16px; border-radius: var(--radius-md); color: var(--color-text); font-size: 14px; }
   p[role='alert'] { background: var(--color-danger-soft); }
   p[role='status'] { background: var(--color-success-soft); }

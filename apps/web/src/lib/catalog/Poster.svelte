@@ -21,6 +21,10 @@
   import { isResumable } from '../player/progress';
   import { serverPresentation } from '../config/presentation';
   import Icon from '../ui/Icon.svelte';
+  import Menu from '../ui/Menu.svelte';
+  import MenuItem from '../ui/MenuItem.svelte';
+  import { swallowClick } from '../ui/menu';
+  import PlaylistPicker from '../music/PlaylistPicker.svelte';
   import { imagePreviewUrl, isImageLoaded, markImageLoaded } from './image-url';
   import { tvLayout } from '../theme';
   import { fitArtwork } from '../ui/fit-artwork';
@@ -108,13 +112,12 @@
   const isAdmin = $derived($session?.user.role === 'administrator');
 
   let favorite = $state<boolean | null>(null);
-  let busy = $state<'' | 'play' | 'watched' | 'favorite' | 'playlist'>('');
+  let busy = $state<'' | 'play' | 'watched' | 'favorite'>('');
   let actionError = $state('');
+  let menu = $state<Menu>();
   let menuOpen = $state(false);
   let metadataOpen = $state(false);
-  let playlists = $state<{ id: string; name: string }[]>([]);
-  let showPlaylists = $state(false);
-  let playlistNotice = $state('');
+  let picking = $state(false);
 
   function prime() {
     if (actions && favorite === null && $session) {
@@ -123,7 +126,7 @@
     }
   }
 
-  async function run(kind: 'play' | 'watched' | 'favorite' | 'playlist', task: () => Promise<unknown>) {
+  async function run(kind: 'play' | 'watched' | 'favorite', task: () => Promise<unknown>) {
     if (busy) return;
     busy = kind;
     actionError = '';
@@ -144,46 +147,23 @@
       favorite = await toggleFavorite(work.id, $session?.csrfToken ?? '');
     });
 
-  async function loadPlaylists() {
-    try {
-      const response = await fetch('/api/v1/lists');
-      if (response.ok) {
-        const data = await response.json();
-        playlists = (data.lists ?? []).filter((list: { owned?: boolean }) => list.owned !== false);
-      }
-    } catch {}
+  // Touch screens have no hover: a long press on the poster opens the same menu.
+  let pressTimer: ReturnType<typeof setTimeout> | undefined;
+  let touching = false;
+  let origin = { x: 0, y: 0 };
+  function pressStart(event: PointerEvent) {
+    touching = event.pointerType !== 'mouse';
+    if (!touching) return;
+    const card = event.currentTarget as HTMLElement;
+    origin = { x: event.clientX, y: event.clientY };
+    clearTimeout(pressTimer);
+    pressTimer = setTimeout(() => { swallowClick(); prime(); menu?.show(card); }, 480);
   }
-
-  async function addToPlaylist(listId: string, listName: string) {
-    await run('playlist', async () => {
-      const response = await fetch(`/api/v1/lists/${encodeURIComponent(listId)}/items/${encodeURIComponent(work.id)}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CSRF-Token': $session?.csrfToken ?? ''
-        }
-      });
-      if (!response.ok) throw new Error($t('saving_failed'));
-      playlistNotice = $t('added_to_playlist', { name: listName });
-      setTimeout(() => {
-        menuOpen = false;
-        showPlaylists = false;
-        playlistNotice = '';
-      }, 1000);
-    });
+  function pressMove(event: PointerEvent) {
+    if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 10) clearTimeout(pressTimer);
   }
-
-  function handleKeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape' && menuOpen) {
-      menuOpen = false;
-      showPlaylists = false;
-    }
-  }
-  $effect(() => {
-    if (!menuOpen) return;
-    window.addEventListener('keydown', handleKeydown);
-    return () => window.removeEventListener('keydown', handleKeydown);
-  });
+  const pressEnd = () => clearTimeout(pressTimer);
+  $effect(() => pressEnd);
 </script>
 
 {#snippet posterContent()}
@@ -275,8 +255,19 @@
     onfocusin={prime}
   >
     <div class="poster-frame">
-      <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- URL resolved by caller. -->
-      <a class="media-card card-link poster-link" class:landscape={wide} {href} aria-label={$t('catalog_view', { displayTitle })}>
+      <!-- eslint-disable svelte/no-navigation-without-resolve -- URL resolved by caller. -->
+      <a
+        class="media-card card-link poster-link"
+        class:landscape={wide}
+        {href}
+        aria-label={$t('catalog_view', { displayTitle })}
+        onpointerdown={pressStart}
+        onpointermove={pressMove}
+        onpointerup={pressEnd}
+        onpointercancel={pressEnd}
+        oncontextmenu={(event) => { if (touching) event.preventDefault(); }}
+      >
+        <!-- eslint-enable svelte/no-navigation-without-resolve -->
         {@render posterContent()}
       </a>
 
@@ -344,8 +335,7 @@
           onclick={(e) => {
             e.stopPropagation();
             e.preventDefault();
-            menuOpen = !menuOpen;
-            if (menuOpen) void loadPlaylists();
+            menu?.toggle(e.currentTarget);
           }}
         >
           <Icon name="more-vertical" size={18} />
@@ -354,142 +344,6 @@
 
       {#if actionError}<p class="quick-error" role="alert">{actionError}</p>{/if}
 
-      {#if menuOpen}
-        <button
-          type="button"
-          class="menu-backdrop"
-          aria-label={$t('close_menu')}
-          tabindex="-1"
-          onclick={(e) => {
-            e.stopPropagation();
-            e.preventDefault();
-            menuOpen = false;
-            showPlaylists = false;
-          }}
-        ></button>
-
-        <div class="card-dropdown-menu" role="menu">
-          <button
-            type="button"
-            class="menu-item"
-            role="menuitem"
-            onclick={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              menuOpen = false;
-              launch();
-            }}
-          >
-            <Icon name="play" size={16} />
-            <span>{$t('play_action')}</span>
-          </button>
-
-          {#if canMarkWatched}
-            <button
-              type="button"
-              class="menu-item"
-              role="menuitem"
-              onclick={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                menuOpen = false;
-                toggleWatched();
-              }}
-            >
-              <Icon name="check" size={16} />
-              <span>{isWatched ? $t('mark_as_unwatched') : $t('mark_as_watched')}</span>
-            </button>
-          {/if}
-
-          <button
-            type="button"
-            class="menu-item"
-            role="menuitem"
-            onclick={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              menuOpen = false;
-              toggleFav();
-            }}
-          >
-            <Icon name="heart" size={16} />
-            <span>{favorite ? $t('remove_from_favourites') : $t('add_to_favourites')}</span>
-          </button>
-
-          <button
-            type="button"
-            class="menu-item"
-            role="menuitem"
-            onclick={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              showPlaylists = !showPlaylists;
-              if (showPlaylists) void loadPlaylists();
-            }}
-          >
-            <Icon name="playlist" size={16} />
-            <span>{$t('add_to_playlist')}</span>
-          </button>
-
-          {#if showPlaylists}
-            <div class="playlist-sublist">
-              {#each playlists as list (list.id)}
-                <button
-                  type="button"
-                  class="menu-subitem"
-                  disabled={!!busy}
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    e.preventDefault();
-                    void addToPlaylist(list.id, list.name);
-                  }}
-                >
-                  <span>{list.name}</span>
-                </button>
-              {:else}
-                <p class="empty-playlists">{$t('no_playlists')}</p>
-              {/each}
-              {#if playlistNotice}
-                <p class="playlist-notice">{playlistNotice}</p>
-              {/if}
-            </div>
-          {/if}
-
-          <button
-            type="button"
-            class="menu-item"
-            role="menuitem"
-            onclick={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              menuOpen = false;
-              // eslint-disable-next-line svelte/no-navigation-without-resolve -- href is resolved by the caller.
-              goto(href);
-            }}
-          >
-            <Icon name="info" size={16} />
-            <span>{$t('media_information')}</span>
-          </button>
-
-          {#if isAdmin}
-            <div class="menu-divider" role="separator"></div>
-            <button
-              type="button"
-              class="menu-item"
-              role="menuitem"
-              onclick={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                menuOpen = false;
-                metadataOpen = true;
-              }}
-            >
-              <Icon name="edit" size={16} />
-              <span>{$t('edit_metadata')}</span>
-            </button>
-          {/if}
-        </div>
-      {/if}
       </div>
     </div>
 
@@ -499,6 +353,22 @@
         {@render metadataContent()}
       </a>
     {/if}
+
+    <Menu bind:this={menu} bind:open={menuOpen} label={$t('more_actions')} title={displayTitle} width={256} onclose={() => (picking = false)}>
+      {#if picking}
+        <PlaylistPicker id={work.id} onback={() => (picking = false)} />
+      {:else}
+        <MenuItem icon="play" disabled={work.available === false} onclick={launch}>{$t('play_action')}</MenuItem>
+        {#if canMarkWatched}
+          <MenuItem icon="check" onclick={toggleWatched}>{isWatched ? $t('mark_as_unwatched') : $t('mark_as_watched')}</MenuItem>
+        {/if}
+        <MenuItem icon="heart" fill={favorite === true} onclick={toggleFav}>{favorite ? $t('remove_from_favourites') : $t('add_to_favourites')}</MenuItem>
+        <MenuItem icon="playlist" stay more onclick={() => (picking = true)}>{$t('add_to_playlist')}</MenuItem>
+        <hr />
+        <MenuItem icon="info" {href}>{$t('open_the_page')}</MenuItem>
+        {#if isAdmin}<MenuItem icon="edit" onclick={() => (metadataOpen = true)}>{$t('edit_metadata')}</MenuItem>{/if}
+      {/if}
+    </Menu>
   </div>
 
   {#if metadataOpen && isAdmin}
@@ -569,9 +439,8 @@
     min-width: 0;
   }
 
-  .card-shell.has-menu-open {
-    z-index: 30;
-  }
+  /* The long press belongs to the menu, not to the browser's own link preview. */
+  .poster-link { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
 
   .poster-frame {
     position: relative;
@@ -643,7 +512,7 @@
 
   /* Touch screens and phone-width windows: plain card (three buttons are wider than it), tap opens the page */
   @media (hover: none), (max-width: 639px) {
-    .has-actions:not(:focus-within):not(.has-menu-open) .quick-actions {
+    .has-actions:not(:has(:focus-visible)) .quick-actions {
       display: none;
     }
   }
@@ -744,133 +613,6 @@
     background: rgb(0 0 0 / 0.9);
     color: var(--ac);
     border-color: var(--ac);
-  }
-
-  /* Backdrop to close menu when clicking outside */
-  .menu-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 20;
-    background: transparent;
-    cursor: default;
-    border: 0;
-    padding: 0;
-    pointer-events: auto;
-  }
-
-  /* Dropdown Menu for 3-dots */
-  .card-dropdown-menu {
-    position: absolute;
-    right: 8px;
-    bottom: 50px;
-    min-width: 200px;
-    background: var(--bg-2);
-    border: 1px solid var(--line);
-    border-radius: var(--r-md);
-    box-shadow: 0 12px 32px rgb(0 0 0 / 0.65);
-    padding: 6px;
-    z-index: 25;
-    pointer-events: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    animation: menu-appear var(--t-fast) var(--ease);
-  }
-
-  @keyframes menu-appear {
-    from {
-      opacity: 0;
-      transform: translateY(6px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
-  }
-
-  .menu-item {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
-    padding: 8px 12px;
-    border-radius: var(--r-xs);
-    border: 0;
-    background: transparent;
-    color: var(--tx);
-    font: inherit;
-    font-size: 13px;
-    font-weight: 600;
-    text-align: left;
-    cursor: pointer;
-    transition: background-color var(--t-fast) ease, color var(--t-fast) ease;
-  }
-
-  .menu-item:hover {
-    background: var(--pn);
-    color: var(--ac);
-  }
-
-  .menu-item:focus-visible {
-    outline: 2px solid var(--ac);
-    outline-offset: -2px;
-  }
-
-  .menu-divider {
-    height: 1px;
-    background: var(--line);
-    margin: 4px 6px;
-  }
-
-  .playlist-sublist {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding-left: 14px;
-    max-height: 140px;
-    overflow-y: auto;
-    border-left: 2px solid var(--line);
-    margin: 4px 8px;
-  }
-
-  .menu-subitem {
-    display: block;
-    width: 100%;
-    padding: 6px 10px;
-    border: 0;
-    background: transparent;
-    color: var(--tx);
-    font: inherit;
-    font-size: 12px;
-    font-weight: 500;
-    text-align: left;
-    border-radius: var(--r-xs);
-    cursor: pointer;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    transition: background-color var(--t-fast) ease, color var(--t-fast) ease;
-  }
-
-  .menu-subitem:hover:not(:disabled) {
-    background: var(--pn);
-    color: var(--ac);
-  }
-
-  .empty-playlists {
-    margin: 0;
-    padding: 6px 10px;
-    font-size: 12px;
-    color: var(--mu);
-    font-style: italic;
-  }
-
-  .playlist-notice {
-    margin: 0;
-    padding: 4px 10px;
-    font-size: 11px;
-    color: var(--ac);
-    font-weight: 600;
   }
 
   .quick-error {

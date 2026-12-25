@@ -145,7 +145,6 @@ try {
     // Fallbacks, then back to "same as the interface" clears the preference.
     await page.goto(`${base}/settings/#languages`);
     await page.getByLabel('Add a fallback language').selectOption('en');
-    await page.getByRole('button', { name: 'Add', exact: true }).click();
     await page.getByText('1. English').waitFor();
     await savedLast(server, { metadataFallbackLocales: ['en'] });
     await page.getByLabel('Language of titles, summaries and taglines').selectOption('');

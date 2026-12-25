@@ -47,7 +47,9 @@ try {
   await page.getByRole('navigation', { name: 'Pagination des éléments' }).getByRole('button', { name: 'Suivants', exact: true }).click();
   assert.equal(await page.locator('.entries li').count(), 50);
   assert.match(await page.locator('.entries li').first().innerText(), /Film 51/);
-  assert.equal(await page.locator('.entries li').first().getByRole('button', { name: 'Monter Film 51' }).isEnabled(), true);
+  await page.locator('.entries li').first().getByRole('button', { name: 'Options pour Film 51', exact: true }).click();
+  assert.equal(await page.getByRole('menuitem', { name: 'Monter', exact: true }).isEnabled(), true);
+  await page.keyboard.press('Escape');
   await page.goto(`${base}/series/?work=large-series`);
   await page.getByRole('heading', { name: 'Grande série', exact: true }).waitFor();
   assert.equal(await page.locator('.episodes-list .episode').count(), 24);

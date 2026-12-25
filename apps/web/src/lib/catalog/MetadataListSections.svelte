@@ -627,9 +627,9 @@
   }
 
   .add-circle-btn:hover {
-    background: var(--ac);
-    color: var(--ac-ink, #090c12);
-    border-color: var(--ac);
+    background: var(--btn);
+    color: var(--btn-tx);
+    border-color: var(--btn);
   }
 
   .inline-add-box {
@@ -790,7 +790,7 @@
   }
 
   .primary-btn {
-    background: var(--ac);
-    color: var(--ac-ink, #090c12);
+    background: var(--btn);
+    color: var(--btn-tx);
   }
 </style>

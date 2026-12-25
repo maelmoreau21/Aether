@@ -46,6 +46,10 @@
   }
   function opened() { markAccountChosen(); window.location.assign(resolve('/')); }
 
+  /** Pictures this session may read: its own, and everyone's for an administrator. The initial stays otherwise. */
+  const picture = (account: DeviceAccount) => account.current ? `/api/v1/account/avatar?account=${encodeURIComponent(account.id)}`
+    : $session?.user.role === 'administrator' ? `/api/v1/admin/users/${encodeURIComponent(account.id)}/avatar` : '';
+
   // A short PIN stands in for the password; the keypad works with a TV remote.
   function askPin(account: DeviceAccount) {
     pinFor = account; pin = ''; pinError = '';
@@ -83,7 +87,10 @@
       {#each device.accounts as account (account.id)}
         <li class="tile" class:current={account.current}>
           <button type="button" class="pick" disabled={busy || managing} onclick={() => choose(account)} aria-label={$t('accounts_open', { name: account.name })}>
-            <span class="avatar" aria-hidden="true">{accountInitial(account.name)}</span>
+            <span class="avatar" aria-hidden="true">
+              {accountInitial(account.name)}
+              {#if picture(account)}<img src={picture(account)} alt="" decoding="async" onerror={event => (event.currentTarget as HTMLImageElement).remove()} />{/if}
+            </span>
             <span class="name">{account.name}</span>
             <span class="badges">
               {#if account.current}<span class="badge">{$t('accounts_active')}</span>
@@ -150,6 +157,8 @@
   .pick { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
   .pick:disabled { cursor: default; }
   .avatar { display: grid; place-items: center; width: 120px; height: 120px; border-radius: var(--r-lg); border: 3px solid transparent; background: var(--pn-2); color: var(--tx); font-size: 48px; font-weight: 800; transition: border-color .15s ease, transform .15s ease; }
+  .avatar { position: relative; overflow: hidden; }
+  .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .avatar.add { background: none; border: 2px dashed var(--line-2, var(--line)); color: var(--mu); font-weight: 400; }
   .current .avatar { border-color: var(--ac); }
   .pick:not(:disabled):hover .avatar, .pick:focus-visible .avatar { border-color: var(--tx); transform: scale(1.04); }
@@ -157,7 +166,7 @@
   .name { font-weight: 700; text-align: center; overflow-wrap: anywhere; }
   .badges { display: flex; justify-content: center; min-height: 20px; }
   .badge { padding: 2px 8px; border-radius: 999px; background: var(--pn); color: var(--mu); font-size: 12px; font-weight: 600; }
-  button:not(.pick), a { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--pn); color: var(--tx); font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
+  button:not(.pick), a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 18px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--pn); color: var(--tx); font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
   button.danger { min-height: 30px; padding: 0 10px; color: var(--danger, #e5484d); font-size: 13px; }
   button:disabled { opacity: .5; cursor: not-allowed; }
   button:focus-visible, a:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }

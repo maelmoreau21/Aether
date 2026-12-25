@@ -3,6 +3,8 @@
   import { fmt, locale, localeOptions, setLocale, t, type SupportedLocale } from '../i18n';
   import { ensurePreferences, preferenceState, savePreferences, type PreferencePatch } from '../preferences';
   import { METADATA_LANGUAGES, MAX_FALLBACK_LANGUAGES, cleanFallbacks } from '../i18n/languages';
+  import SettingGroup from '../ui/SettingGroup.svelte';
+  import SettingRow from '../ui/SettingRow.svelte';
   import Icon from '../ui/Icon.svelte';
 
   // Five independent choices. Each one is saved on its own; a missing value means "follow the
@@ -37,117 +39,86 @@
   const choosable = $derived(METADATA_LANGUAGES.filter(code => !fallbacks.includes(code) && code !== (metadataLanguage || $locale)));
 </script>
 
-<section class="card languages" aria-labelledby="languages-heading">
-  <h2 id="languages-heading">{$t('lang_page_title')}</h2>
-  <p class="muted">{$t('lang_page_intro')}</p>
+<h2 class="page-title">{$t('lang_page_title')}</h2>
+<p class="intro">{$t('lang_page_intro')}</p>
 
-  <div class="language-block">
-    <h3><Icon name="globe" size={16} /> {$t('lang_interface_title')}</h3>
-    <label>
-      <span>{$t('language')}</span>
-      <select value={$locale} onchange={(event) => setLocale(valueOf(event) as SupportedLocale)}>
+<SettingGroup title={$t('lang_interface_title')}>
+  <SettingRow label={$t('language')} hint={$t('lang_interface_note')}>
+    {#snippet children(id)}
+      <select {id} value={$locale} onchange={(event) => setLocale(valueOf(event) as SupportedLocale)}>
         {#each localeOptions as option (option.code)}<option value={option.code}>{$fmt.language(option.code)}</option>{/each}
       </select>
-    </label>
-    <p class="muted">{$t('lang_interface_note')}</p>
-  </div>
+    {/snippet}
+  </SettingRow>
+</SettingGroup>
 
-  <div class="language-block">
-    <h3><Icon name="film" size={16} /> {$t('lang_metadata_title')}</h3>
-    <label>
-      <span>{$t('lang_metadata_label')}</span>
-      <select value={metadataLanguage} onchange={(event) => void save({ metadataLocale: optional(valueOf(event)) })}>
+<SettingGroup title={$t('lang_metadata_title')}>
+  <SettingRow label={$t('lang_metadata_label')} hint={$t('lang_metadata_note')}>
+    {#snippet children(id)}
+      <select {id} value={metadataLanguage} onchange={(event) => void save({ metadataLocale: optional(valueOf(event)) })}>
         <option value="">{$t('lang_follow_interface')}</option>
         {#each METADATA_LANGUAGES as code (code)}<option value={code}>{$fmt.language(code)}</option>{/each}
       </select>
-    </label>
-    <p class="muted">{$t('lang_metadata_note')}</p>
+    {/snippet}
+  </SettingRow>
+  <SettingRow label={$t('lang_fallbacks')} hint={$t('lang_availability_note')} stacked>
+    {#snippet children(id)}
+      <div class="fallbacks">
+        {#each fallbacks as code, index (code)}
+          <span class="chip"><span>{index + 1}. {$fmt.language(code)}</span><button type="button" onclick={() => removeFallback(code)} aria-label={$t('lang_fallback_remove', { language: $fmt.language(code) })}><Icon name="close" size={14} /></button></span>
+        {/each}
+        {#if fallbacks.length < MAX_FALLBACK_LANGUAGES}
+          <select {id} aria-label={$t('lang_fallback_add')} bind:value={pendingFallback} onchange={addFallback}>
+            <option value="">{$t('lang_fallback_add')}</option>
+            {#each choosable as code (code)}<option value={code}>{$fmt.language(code)}</option>{/each}
+          </select>
+        {:else}<span class="limit">{$t('lang_fallbacks_limit')}</span>{/if}
+      </div>
+    {/snippet}
+  </SettingRow>
+</SettingGroup>
 
-    <fieldset class="fallbacks">
-      <legend>{$t('lang_fallbacks')}</legend>
-      {#if fallbacks.length}
-        <ol>
-          {#each fallbacks as code, index (code)}
-            <li>
-              <span>{index + 1}. {$fmt.language(code)}</span>
-              <button type="button" class="link-button" onclick={() => removeFallback(code)} aria-label={$t('lang_fallback_remove', { language: $fmt.language(code) })}>{$t('remove')}</button>
-            </li>
-          {/each}
-        </ol>
-      {:else}
-        <p class="muted">{$t('lang_fallbacks_none')}</p>
-      {/if}
-      {#if fallbacks.length < MAX_FALLBACK_LANGUAGES}
-        <div class="fallback-add">
-          <label>
-            <span class="visually-hidden">{$t('lang_fallback_add')}</span>
-            <select bind:value={pendingFallback} aria-label={$t('lang_fallback_add')}>
-              <option value="">{$t('lang_fallback_add')}</option>
-              {#each choosable as code (code)}<option value={code}>{$fmt.language(code)}</option>{/each}
-            </select>
-          </label>
-          <button type="button" disabled={!pendingFallback} onclick={addFallback}>{$t('lang_add_button')}</button>
-        </div>
-      {:else}
-        <p class="muted">{$t('lang_fallbacks_limit')}</p>
-      {/if}
-    </fieldset>
-    <p class="muted">{$t('lang_availability_note')}</p>
-  </div>
-
-  <div class="language-block">
-    <h3><Icon name="image" size={16} /> {$t('lang_artwork_title')}</h3>
-    <label>
-      <span>{$t('lang_artwork_label')}</span>
-      <select value={prefs.artworkLocale ?? ''} onchange={(event) => void save({ artworkLocale: optional(valueOf(event)) })}>
+<SettingGroup title={$t('lang_artwork_title')}>
+  <SettingRow label={$t('lang_artwork_label')} hint={$t('lang_artwork_note')}>
+    {#snippet children(id)}
+      <select {id} value={prefs.artworkLocale ?? ''} onchange={(event) => void save({ artworkLocale: optional(valueOf(event)) })}>
         <option value="">{$t('lang_follow_metadata')}</option>
         {#each METADATA_LANGUAGES as code (code)}<option value={code}>{$fmt.language(code)}</option>{/each}
       </select>
-    </label>
-    <p class="muted">{$t('lang_artwork_note')}</p>
-  </div>
+    {/snippet}
+  </SettingRow>
+</SettingGroup>
 
-  <div class="language-block">
-    <h3><Icon name="play" size={16} /> {$t('lang_audio_title')}</h3>
-    <label>
-      <span>{$t('settings_pref_audio')}</span>
-      <select value={prefs.audioLanguage ?? ''} onchange={(event) => void save({ audioLanguage: optional(valueOf(event)) })}>
+<SettingGroup title={$t('lang_audio_and_subtitles')}>
+  <SettingRow label={$t('settings_pref_audio')} hint={$t('lang_audio_note')}>
+    {#snippet children(id)}
+      <select {id} value={prefs.audioLanguage ?? ''} onchange={(event) => void save({ audioLanguage: optional(valueOf(event)) })}>
         <option value="">{$t('lang_follow_interface')}</option>
         {#each audioChoices as code (code)}<option value={code}>{code === 'original' ? $t('original_version') : $fmt.language(code)}</option>{/each}
       </select>
-    </label>
-    <p class="muted">{$t('lang_audio_note')}</p>
-  </div>
-
-  <div class="language-block">
-    <h3><Icon name="info" size={16} /> {$t('lang_subtitles_title')}</h3>
-    <label>
-      <span>{$t('lang_subtitles_label')}</span>
-      <select value={prefs.subtitleLanguage ?? ''} onchange={(event) => void save({ subtitleLanguage: optional(valueOf(event)) })}>
+    {/snippet}
+  </SettingRow>
+  <SettingRow label={$t('lang_subtitles_label')} hint={$t('lang_subtitles_note')}>
+    {#snippet children(id)}
+      <select {id} value={prefs.subtitleLanguage ?? ''} onchange={(event) => void save({ subtitleLanguage: optional(valueOf(event)) })}>
         <option value="">{$t('lang_follow_metadata')}</option>
         {#each audioChoices.filter(code => code !== 'original') as code (code)}<option value={code}>{$fmt.language(code)}</option>{/each}
       </select>
-    </label>
-    <p class="muted">{$t('lang_subtitles_note')}</p>
-  </div>
+    {/snippet}
+  </SettingRow>
+</SettingGroup>
 
-  <p class="status" role="status" aria-live="polite">
-    {#if status === 'saved'}{$t('lang_saved')}{:else if status === 'failed'}{$t('save_preferences_failed')}{/if}
-  </p>
-</section>
+<p class="status" role="status" aria-live="polite">
+  {#if status === 'saved'}{$t('lang_saved')}{:else if status === 'failed'}{$t('save_preferences_failed')}{/if}
+</p>
 
 <style>
-  .languages { display: grid; gap: var(--space-4, 1.25rem); }
-  .language-block { display: grid; gap: 0.5rem; padding-top: 0.75rem; border-top: 1px solid var(--border, rgba(127, 127, 127, 0.25)); }
-  .language-block h3 { display: flex; align-items: center; gap: 0.5rem; margin: 0; }
-  label { display: grid; gap: 0.25rem; }
-  .fallbacks { border: 0; padding: 0; margin: 0.25rem 0 0; display: grid; gap: 0.5rem; }
-  .fallbacks legend { font-weight: 600; padding: 0; }
-  .fallbacks ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; }
-  .fallbacks li { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
-  .fallback-add { display: flex; gap: 0.5rem; align-items: end; }
-  .fallback-add label { flex: 1; }
-  .link-button { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; }
-  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .status { min-height: 1.25em; margin: 0; }
+  .page-title { margin: 0; padding: 0 4px; font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
+  .intro { margin: 6px 0 28px; padding: 0 4px; max-width: 70ch; color: var(--mu); font-size: 14px; line-height: 1.5; }
+  .fallbacks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; height: 42px; padding: 0 6px 0 14px; border-radius: var(--r-sm); background: var(--pn-2); font-size: 14px; font-weight: 600; }
+  .chip button { display: grid; place-items: center; width: 30px; height: 30px; min-height: 30px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--mu); }
+  .chip button:hover { background: var(--pn-2); color: var(--tx); }
+  .limit { color: var(--mu); font-size: 13px; }
+  .status { min-height: 1.25em; margin: -12px 0 0; padding: 0 4px; color: var(--ok); font-size: 14px; font-weight: 600; }
 </style>

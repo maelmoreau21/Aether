@@ -1,49 +1,42 @@
 <script lang="ts">
-  import {onMount} from 'svelte';
-  import {adminRequest} from './request';
+  import { onMount } from 'svelte';
+  import { adminRequest } from './request';
+  import SettingGroup from '../ui/SettingGroup.svelte';
+  import SettingRow from '../ui/SettingRow.svelte';
   import { t } from '../i18n';
-  let allowPublic=$state(false),allowSharing=$state(false),busy=$state(true),error=$state(''),notice=$state('');
-  onMount(()=>{void adminRequest<{allowPublic:boolean;allowSharing:boolean}>('/api/v1/admin/playlists/policy').then(policy=>{allowPublic=policy.allowPublic;allowSharing=policy.allowSharing;}).catch(cause=>error=cause.message).finally(()=>busy=false);});
-  async function save(event:SubmitEvent){event.preventDefault();busy=true;error='';notice='';try{await adminRequest('/api/v1/admin/playlists/policy',{method:'PUT',body:JSON.stringify({allowPublic,allowSharing})});notice=$t('playlist_permissions_saved');}catch(cause){error=(cause as Error).message;}finally{busy=false;}}
+
+  interface Policy { allowPublic: boolean; allowSharing: boolean }
+  let policy = $state<Policy>({ allowPublic: false, allowSharing: false });
+  let busy = $state(true), error = $state('');
+
+  onMount(() => {
+    void adminRequest<Policy>('/api/v1/admin/playlists/policy')
+      .then(({ allowPublic, allowSharing }) => { policy = { allowPublic, allowSharing }; busy = false; })
+      .catch(cause => (error = cause.message));
+  });
+  async function save(change: Partial<Policy>) {
+    const before = policy;
+    policy = { ...policy, ...change };
+    busy = true; error = '';
+    try { await adminRequest('/api/v1/admin/playlists/policy', { method: 'PUT', body: JSON.stringify(policy) }); }
+    catch (cause) { policy = before; error = (cause as Error).message; }
+    finally { busy = false; }
+  }
 </script>
-<section aria-labelledby="playlist-policy-heading"><h2 id="playlist-policy-heading">{$t('playlist_sharing')}</h2><p>{$t('playlists_remain_reserved_for_signed_in')}</p><form onsubmit={save}><fieldset disabled={busy}><label><input type="checkbox" bind:checked={allowSharing} /> {$t('allow_sharing_with_people')}</label><label><input type="checkbox" bind:checked={allowPublic} /> {$t('allow_public_playlists_on_the_server')}</label><p>{$t('disabling_an_option_makes_the_affected')}</p><button>{$t('save_playlist_permissions')}</button></fieldset></form>{#if error}<p role="alert">{error}</p>{/if}{#if notice}<p role="status">{notice}</p>{/if}</section>
+
+<div class="policy">
+  <SettingGroup title={$t('playlist_sharing')} note={$t('playlists_remain_reserved_for_signed_in')}>
+    <SettingRow label={$t('allow_sharing_with_people')}>
+      {#snippet children(id)}<input {id} type="checkbox" checked={policy.allowSharing} disabled={busy} onchange={event => void save({ allowSharing: event.currentTarget.checked })} />{/snippet}
+    </SettingRow>
+    <SettingRow label={$t('allow_public_playlists_on_the_server')} hint={$t('disabling_an_option_makes_the_affected')}>
+      {#snippet children(id)}<input {id} type="checkbox" checked={policy.allowPublic} disabled={busy} onchange={event => void save({ allowPublic: event.currentTarget.checked })} />{/snippet}
+    </SettingRow>
+  </SettingGroup>
+  {#if error}<p role="alert">{error}</p>{/if}
+</div>
+
 <style>
-section { margin-top: 24px; padding: 24px; border-radius: var(--radius-md); background: var(--color-surface); font-family: var(--font-sans); color: var(--color-text); }
-  h2 { margin: 0 0 8px; font-size: 17px; font-weight: 700; letter-spacing: 0; }
-  p { max-width: 720px; margin: 0; color: var(--color-muted); font-size: 13px; line-height: 1.5; }
-  form { margin-top: 16px; }
-  fieldset { display: grid; gap: 0; min-width: 0; margin: 0; padding: 0; border: 0; }
-  fieldset:disabled { opacity: 0.7; }
-  label { display: flex; align-items: center; gap: 12px; min-height: 60px; border-bottom: 1px solid var(--color-line-subtle); font-size: 14px; font-weight: 600; cursor: pointer; }
-  input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--color-accent); }
-  fieldset p { margin-top: 12px; }
-  button {
-    justify-self: start;
-    height: 48px;
-    margin-top: 16px;
-    padding: 0 22px;
-    border: 0;
-    border-radius: var(--radius-md);
-    background: var(--color-accent);
-    color: var(--color-on-accent);
-    font: inherit;
-    font-size: 14px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: opacity var(--transition-fast), transform var(--transition-fast);
-  }
-  button:hover:not(:disabled) { background: var(--color-accent-hover); opacity: 1; }
-  button:active:not(:disabled) { transform: scale(0.98); }
-  button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
-  button:disabled { opacity: 0.45; cursor: not-allowed; }
-  p[role='alert'], p[role='status'] { max-width: none; margin-top: 16px; padding: 12px 16px; border-radius: var(--radius-md); color: var(--color-text); font-size: 14px; }
-  p[role='alert'] { background: var(--color-danger-soft); }
-  p[role='status'] { background: var(--color-success-soft); }
-  @media (max-width: 640px) {
-    section { padding: 16px; border-radius: var(--radius-md); }
-    button { width: 100%; justify-self: stretch; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    button { transition: none; }
-  }
+  .policy { margin-top: 12px; }
+  p { margin: -16px 0 24px; padding: 12px 14px; border-radius: var(--r-sm); background: var(--err-soft); color: var(--err); font-size: 14px; font-weight: 600; }
 </style>

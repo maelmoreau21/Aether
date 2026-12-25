@@ -168,7 +168,6 @@
           <Icon name="play" size={20} />{$t('detail_resume_episode', { season: resume.season, episode: resume.episode.number ?? '' })}
           <span class="cta-progress" aria-hidden="true" style:width="{resumeRatio}%"></span>
         </button>
-        <button type="button" class="secondary-cta" onclick={showEpisodes}>{$t('view_episodes')}</button>
       {:else if start}
         <button
           type="button"
@@ -179,7 +178,6 @@
         >
           <Icon name="play" size={20} />{$t('detail_start_episode', { season: start.season, episode: start.episode.number ?? '' })}
         </button>
-        <button type="button" class="secondary-cta" onclick={showEpisodes}>{$t('view_episodes')}</button>
       {:else}
         <button type="button" class="hero-cta" onclick={showEpisodes}><Icon name="tv" size={20} />{$t('view_episodes')}</button>
       {/if}
@@ -254,6 +252,8 @@
           <div class="episode-artwork">
             {#if thumbnail && !failedImages.includes(thumbnail)}<img class="episode-thumb" src={thumbnail} alt="" width="640" height="360" loading="lazy" decoding="async" use:fitArtwork onerror={() => failedImages = [...failedImages, thumbnail]} />{:else}<Icon name="tv" size={32} />{/if}
             {#if progress && isResumable(progress, $serverPresentation) && progress.duration > 0}<progress value={progress.position} max={progress.duration} aria-label={$t('progress_of_3', { epTitle })}></progress>{/if}
+            <!-- The picture plays too; the named button beside it is the one for the keyboard and screen readers. -->
+            {#if episode.available !== false}<button type="button" class="art-play" tabindex="-1" aria-hidden="true" disabled={launchingEpisodeId === episode.id} onclick={() => { onSelectEpisode(episode); void onLaunchEpisode(episode, 'auto'); }}><span><Icon name="play" size={22} /></span></button>{/if}
           </div>
           <div class="episode-content">
             <p class="episode-meta">{$t('episode_meta', { number: episode.number ?? '—', duration: duration && duration > 0 ? ` · ${$t('minutes_short', { count: Math.ceil(duration / 60) })}` : '', state: progress?.watched ? ` · ${$t('seen_short')}` : progress && isResumable(progress, $serverPresentation) ? ` · ${$t('stats_kpi_active')}` : '' })}</p>
@@ -263,8 +263,8 @@
               <EpisodePlayer {episode} {media} {immersive} isLaunching={launchingEpisodeId === episode.id} onlaunch={onLaunchEpisode} onselect={() => onSelectEpisode(episode)} />
               {#if !episode.synthetic}<WatchStatus workId={episode.id} {duration} compact />{/if}
               {#if !episode.synthetic}<NativeDownload id={episode.id} kind="episode" title={epTitle} />{/if}
-              {#if !episode.synthetic && $session?.user.role === 'administrator'}
-                <WorkTools work={episode} selectedMedia={descriptor} onSegments={() => editSegments(episode, descriptor?.id ?? null)} />
+              {#if !episode.synthetic}
+                <WorkTools compact work={episode} selectedMedia={descriptor} onSegments={() => editSegments(episode, descriptor?.id ?? null)} />
               {/if}
               {#if descriptor && !episode.synthetic}<ChapterImages assetId={descriptor.id} hasChapters={descriptor.chapters ? descriptor.chapters.length > 0 : undefined} />{/if}
             </div>
@@ -288,6 +288,11 @@
 
 <style>
   .series-detail-view { padding-bottom: 40px; }
+  .art-play { position: absolute; inset: 0; display: grid; place-items: center; width: 100%; min-height: 0; padding: 0; border: 0; border-radius: inherit; background: none; color: #fff; }
+  .art-play span { display: grid; place-items: center; width: 48px; height: 48px; padding-left: 2px; border-radius: var(--r-md); background: rgb(6 8 14 / 0.65); opacity: 0; transition: opacity var(--t-fast) ease; }
+  .art-play :global(svg) { fill: currentColor; }
+  .episode:hover .art-play span { opacity: 1; }
+  @media (hover: none) { .art-play span { opacity: 0.85; width: 40px; height: 40px; } }
   .series-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; width: 100%; margin-top: 8px; }
   .personal-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; }
   .hero-cta { display: inline-flex; align-items: center; justify-content: center; gap: 10px; height: 56px; padding: 0 26px; border: 0; border-radius: var(--r-lg); background: var(--btn); color: var(--btn-tx); font-size: 15px; font-weight: 700; transition: transform var(--t-fast) var(--ease), opacity var(--t-fast) ease; }
@@ -296,8 +301,6 @@
   .hero-cta:disabled { opacity: 0.7; cursor: wait; }
   .hero-cta.resume { position: relative; overflow: hidden; }
   .cta-progress { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--ac); }
-  .secondary-cta { display: inline-flex; align-items: center; height: 56px; padding: 0 18px; border: 1px solid var(--line-2); border-radius: var(--r-lg); background: var(--pn-2); color: inherit; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; transition: background-color var(--t-fast) ease; }
-  .secondary-cta:hover { background: var(--pn-3); }
   .detail-sections { display: flex; flex-direction: column; gap: 24px; margin-top: 28px; scroll-margin-top: 88px; }
   .panel { min-width: 0; }
   .section-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 16px; }
@@ -337,6 +340,6 @@
   .episode-pagination button:hover:not(:disabled), .retry:hover:not(:disabled) { background: var(--pn-3); }
   .error-banner { color: var(--err); line-height: 1.6; }
   .empty-episodes-box { padding: 36px 24px; border-radius: var(--r-lg); background: var(--bg-2); color: var(--mu); text-align: center; }
-  @media (max-width: 760px) { .episode { grid-template-columns: 128px minmax(0, 1fr); gap: 12px; padding: 10px 4px; } .episode-actions-row { grid-column: 1 / -1; } .hero-cta { width: 100%; height: 50px; } .secondary-cta { width: 100%; justify-content: center; } .detail-sections { margin-top: 20px; gap: 18px; } }
+  @media (max-width: 760px) { .episode { grid-template-columns: 128px minmax(0, 1fr); gap: 12px; padding: 10px 4px; } .episode-actions-row { grid-column: 1 / -1; } .hero-cta { width: 100%; height: 50px; } .detail-sections { margin-top: 20px; gap: 18px; } }
 
 </style>

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { adminRequest } from './request';
+  import SettingGroup from '../ui/SettingGroup.svelte';
+  import SettingRow from '../ui/SettingRow.svelte';
   import { t } from '../i18n';
   let {extensionId}:{extensionId?:string}=$props();
   type Pack={id:string;name:string;count:number};
@@ -44,15 +46,17 @@
     {#if legacy.packs > 0}
       <div class="legacy-notice"><strong>{$t('collections_to_transfer')}</strong><p>{$t('and_come_from_a_former_installation', { packs: legacy.packs, images: legacy.images })}</p><button disabled={busy} onclick={()=>void migrateLegacy()}>{$t('transfer_collections')}</button></div>
     {/if}
-    <form class="avatar-rules" onsubmit={event=>{event.preventDefault();void savePolicy();}}>
-      <h3>{$t('avatar_settings')}</h3>
-      <label class="toggle"><input type="checkbox" bind:checked={policy.requireAvatar} disabled={busy||!policyReady} />{$t('make_avatars_mandatory')}</label>
-      <p>{$t('enabled_by_default_each_account_keeps')}</p>
-      <label class="toggle"><input type="checkbox" bind:checked={policy.allowCustom} disabled={busy||!policyReady} />{$t('allow_importing_personal_images')}</label>
-      <label class="toggle"><input type="checkbox" bind:checked={policy.assignOnCreate} disabled={busy||!policyReady||policy.requireAvatar} />{$t('automatically_assign_an_avatar_to_new')}</label>
-      <p>{$t('when_avatars_are_mandatory_automatic')}</p>
-      <button disabled={busy||!policyReady}>{$t('save_extension_settings')}</button>
-    </form>
+    <SettingGroup title={$t('avatar_settings')}>
+      <SettingRow label={$t('make_avatars_mandatory')} hint={$t('enabled_by_default_each_account_keeps')}>
+        {#snippet children(id)}<input {id} type="checkbox" bind:checked={policy.requireAvatar} disabled={busy||!policyReady} onchange={() => void savePolicy()} />{/snippet}
+      </SettingRow>
+      <SettingRow label={$t('allow_importing_personal_images')}>
+        {#snippet children(id)}<input {id} type="checkbox" bind:checked={policy.allowCustom} disabled={busy||!policyReady} onchange={() => void savePolicy()} />{/snippet}
+      </SettingRow>
+      <SettingRow label={$t('automatically_assign_an_avatar_to_new')} hint={$t('when_avatars_are_mandatory_automatic')}>
+        {#snippet children(id)}<input {id} type="checkbox" bind:checked={policy.assignOnCreate} disabled={busy||!policyReady||policy.requireAvatar} onchange={() => void savePolicy()} />{/snippet}
+      </SettingRow>
+    </SettingGroup>
   {/if}
   <h3>{$t('your_avatar_gallery')}</h3><p>{$t('add_your_images_and_organise_them')}</p>
   <button disabled={busy || (!!extensionId && !packs.some(pack=>pack.count>0))} onclick={()=>void assignMissing()}>{$t('assign_missing_avatars_now')}</button>
@@ -78,15 +82,12 @@
 </section>
 <style>
   .avatar-collections { display: grid; gap: 16px; min-width: 0; margin-top: 8px; font-family: var(--font-sans); color: var(--color-text); }
-  .avatar-rules { display: grid; }
-  .toggle { display: flex; align-items: center; min-width: 0; }
-  .toggle input { width: 18px; height: 18px; flex: none; }
   .avatar-collections > p { margin: 0; }
   h3 { margin: 4px 0 0; font-size: 16px; font-weight: 600; }
   p, small { margin: 0; font-size: 13px; line-height: 1.6; color: var(--color-muted); }
   small { display: block; }
   /* Surfaces plates */
-  .avatar-rules, .upload, .legacy-notice { min-width: 0; margin: 0; padding: 16px 20px; border: 0; border-radius: var(--radius-md); background: var(--color-surface); }
+  .upload, .legacy-notice { min-width: 0; margin: 0; padding: 16px 20px; border: 0; border-radius: var(--radius-md); background: var(--color-surface); }
   .legacy-notice { display: grid; justify-items: start; gap: 4px; background: var(--color-warning-soft); }
   .legacy-notice strong { font-size: 14px; font-weight: 600; color: var(--color-text); }
   .legacy-notice p { margin-bottom: 8px; }
@@ -122,7 +123,7 @@
   .gallery button { width: 100%; min-height: 34px; padding: 4px 10px; font-size: 12px; border-color: transparent; }
   [role='alert'] { color: var(--status-error); }
   /* Dans la carte d'une extension : pas de panneau dans un panneau */
-  .embedded .avatar-rules, .embedded .upload { padding-inline: 0; border-radius: 0; background: transparent; }
+  .embedded .upload { padding-inline: 0; border-radius: 0; background: transparent; }
   @media (max-width: 640px) {
     form { display: grid; grid-template-columns: minmax(0, 1fr); align-items: stretch; }
     label { min-width: 0; }

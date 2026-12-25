@@ -559,18 +559,18 @@
         </fieldset>
       </div>
 
-      <!-- Footer matching Jellyfin: Annuler | Réinitialiser | Sauvegarder -->
-      <div class="modal-footer jellyfin-footer">
-        <button type="button" class="btn secondary-btn" onclick={onclose}>
-          {$t('sched_cancel')}
-        </button>
+      <!-- Going back to the scan throws corrections away: it stays apart from the two usual buttons. -->
+      <div class="modal-footer">
         <button
           type="button"
-          class="btn outline-btn"
+          class="btn outline-btn revert"
           disabled={busy}
           onclick={handleReset}
         >
           {$t('revert_to_scan_metadata')}
+        </button>
+        <button type="button" class="btn secondary-btn" onclick={onclose}>
+          {$t('sched_cancel')}
         </button>
         <button type="submit" class="btn primary-btn" disabled={busy}>
           {busy ? $t('meta_save_saving') : $t('meta_save_button')}
@@ -634,8 +634,9 @@
 
   .modal-title-group h3 {
     margin: 0;
-    font-size: 18px;
+    font-size: 22px;
     font-weight: 800;
+    letter-spacing: -0.02em;
   }
 
   .modal-subtitle {
@@ -650,9 +651,11 @@
   .close-modal-btn {
     display: inline-grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
-    border-radius: var(--radius-sm);
+    flex: none;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: var(--r-md);
     border: 1px solid transparent;
     background: var(--pn);
     color: var(--tx);
@@ -759,22 +762,22 @@
     transition: all var(--t-fast) var(--ease);
   }
 
-  .lang-pill:hover {
+  .lang-pill:hover:not(.active) {
     color: var(--tx);
-    border-color: var(--ac);
+    border-color: var(--line-2);
   }
 
   .lang-pill.active {
-    background: var(--ac);
-    border-color: var(--ac);
-    color: var(--ac-ink, #090c12);
+    background: var(--btn);
+    border-color: var(--btn);
+    color: var(--btn-tx);
   }
 
   .lang-badge.default {
     font-size: 10px;
     padding: 1px 6px;
     border-radius: 4px;
-    background: rgba(255, 255, 255, 0.16);
+    background: rgb(128 128 128 / 0.3);
   }
 
   .lang-dot {
@@ -1006,10 +1009,12 @@
   }
 
 /* Footer */
-  .modal-footer.jellyfin-footer {
+  .revert { margin-right: auto; }
+  .modal-footer {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-end;
     gap: 12px;
     padding: 16px 24px;
     background: var(--bg-3);
@@ -1043,9 +1048,10 @@
   }
 
   .primary-btn {
-    background: var(--ac);
-    color: var(--ac-ink, #090c12);
+    background: var(--btn);
+    color: var(--btn-tx);
   }
+  .primary-btn:hover:not(:disabled) { opacity: 0.9; }
 
   .secondary-btn {
     background: var(--pn-2);
@@ -1067,4 +1073,16 @@
   .secondary-btn:hover:not(:disabled) { background: var(--pn-3); }
 
   .danger-btn:hover:not(:disabled) { background: rgba(239, 68, 68, 0.26); }
+  /* Phone: the whole screen, like the other editors, and one line of languages that scrolls. */
+  @media (max-width: 640px) {
+    .modal-overlay { padding: 0; }
+    .metadata-editor-card { width: 100%; height: 100dvh; max-height: none; border: 0; border-radius: 0; }
+    .modal-header { padding: 14px 16px; }
+    .modal-title-group h3 { font-size: 20px; }
+    .lang-pills { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    .lang-pill { flex: none; }
+    .modal-footer { padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); }
+    .modal-footer .btn { flex: 1 1 auto; }
+    .revert { flex-basis: 100% !important; order: 3; }
+  }
 </style>

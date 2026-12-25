@@ -2,6 +2,7 @@
   import { adminRequest } from './request';
   import { serverPresentation } from '../config/presentation';
   import PlaylistPolicy from './PlaylistPolicy.svelte';
+  import SettingRow from '../ui/SettingRow.svelte';
   import { t } from '../i18n';
   let { section }: { section: string } = $props();
   let name = $state(''), welcome = $state(''), ssoLabel = $state('Se connecter avec SSO'), error = $state(''), notice = $state('');
@@ -141,21 +142,20 @@
   <p class="lead">{$t('general_settings_intro')}</p>
   <form onsubmit={save}><fieldset disabled={loading || saving}>
     <div class="settings-panel">
-    <label>{$t('server_name')}<input bind:value={name} required maxlength="80" autocomplete="off" /></label>
-    <label>{$t('welcome_message')}<textarea bind:value={welcome} maxlength="500" rows="3"></textarea></label>
-    <label>{$t('sso_button_label')}<input bind:value={ssoLabel} required maxlength="80" placeholder={$t('sign_in_with_authentik')} /></label>
-    <label class="policy-toggle"><input type="checkbox" bind:checked={blockSsoLocalAccounts} />{$t('block_sso_local')}</label>
-    <label class="policy-toggle"><input type="checkbox" bind:checked={homeLibraryCardsEnabled} />{$t('enable_home_library_cards')}</label>
-    <p class="hint">{$t('playback_settings_moved')}</p>
+    <SettingRow label={$t('server_name')}>{#snippet children(id)}<input {id} bind:value={name} required maxlength="80" autocomplete="off" />{/snippet}</SettingRow>
+    <SettingRow label={$t('welcome_message')} hint={$t('welcome_message_hint')} stacked>{#snippet children(id)}<textarea {id} bind:value={welcome} maxlength="500" rows="3"></textarea>{/snippet}</SettingRow>
+    <SettingRow label={$t('sso_button_label')}>{#snippet children(id)}<input {id} bind:value={ssoLabel} required maxlength="80" placeholder={$t('sign_in_with_authentik')} />{/snippet}</SettingRow>
+    <SettingRow label={$t('block_sso_local')}>{#snippet children(id)}<input {id} type="checkbox" bind:checked={blockSsoLocalAccounts} />{/snippet}</SettingRow>
+    <SettingRow label={$t('enable_home_library_cards')}>{#snippet children(id)}<input {id} type="checkbox" bind:checked={homeLibraryCardsEnabled} />{/snippet}</SettingRow>
     </div>
 
     <details class="adv">
       <summary>{$t('previews_in_the_playback_bar')}</summary>
       <fieldset class="settings-fieldset">
         <p>{$t('trickplay_server_note')}</p>
-        <label class="policy-toggle"><input type="checkbox" bind:checked={trickplayEnabled} />{$t('previews_in_the_playback_bar')}</label>
+        <SettingRow label={$t('previews_in_the_playback_bar')}>{#snippet children(id)}<input {id} type="checkbox" bind:checked={trickplayEnabled} />{/snippet}</SettingRow>
         {#if trickplayEnabled}
-          <label class="policy-toggle"><input type="checkbox" bind:checked={trickplayAutoGenerate} />{$t('prepare_thumbnails_after_media_analysis')}</label>
+          <SettingRow label={$t('prepare_thumbnails_after_media_analysis')}>{#snippet children(id)}<input {id} type="checkbox" bind:checked={trickplayAutoGenerate} />{/snippet}</SettingRow>
           <div class="settings-grid">
             <label>{$t('interval_s')}<input type="number" min="1" max="60" step="1" required bind:value={trickplayIntervalSeconds} /></label>
             <label>{$t('width_px')}<input type="number" min="160" max="1920" step="1" required bind:value={trickplayWidth} /></label>
@@ -171,8 +171,8 @@
       <summary>{$t('server_media_defaults')}</summary>
       <fieldset class="settings-fieldset">
         <p>{$t('server_media_defaults_note')}</p>
-        <label class="policy-toggle"><input type="checkbox" bind:checked={chapterImagesEnabled} />{$t('show_chapter_images')}</label>
-        <label class="policy-toggle"><input type="checkbox" bind:checked={introDetectionEnabled} />{$t('detect_intros_with_enabled_extensions')}</label>
+        <SettingRow label={$t('show_chapter_images')}>{#snippet children(id)}<input {id} type="checkbox" bind:checked={chapterImagesEnabled} />{/snippet}</SettingRow>
+        <SettingRow label={$t('detect_intros_with_enabled_extensions')}>{#snippet children(id)}<input {id} type="checkbox" bind:checked={introDetectionEnabled} />{/snippet}</SettingRow>
         {#if introDetectionEnabled}
           <label>{$t('marker_min_confidence', { value: markerMinConfidence })}<input type="range" min="50" max="99" step="1" bind:value={markerMinConfidence} /><small>{$t('marker_min_confidence_hint')}</small></label>
           <label>{$t('intro_analysis_percent', { value: introAnalysisPercent })}<input type="range" min="1" max="50" step="1" bind:value={introAnalysisPercent} /><small>{$t('intro_analysis_percent_hint')}</small></label>
@@ -216,7 +216,7 @@
       <summary>{$t('advanced_capabilities_heading')}</summary>
       <fieldset class="settings-fieldset">
         <p>{$t('advanced_capabilities_note')}</p>
-        <label class="policy-toggle"><input type="checkbox" bind:checked={clusterEnabled} />{$t('enable_cluster_nodes')}</label>
+        <SettingRow label={$t('enable_cluster_nodes')}>{#snippet children(id)}<input {id} type="checkbox" bind:checked={clusterEnabled} />{/snippet}</SettingRow>
       </fieldset>
     </details>
     <div class="actions"><button type="submit">{saving ? $t('loading') : $t('save')}</button></div>
@@ -240,21 +240,18 @@
   fieldset { display: grid; min-width: 0; margin: 0; padding: 0; border: 0; }
   form > fieldset { gap: 12px; }
   /* Lignes de formulaire sur surface plate */
-  .settings-panel { display: grid; padding: 4px 20px; border-radius: var(--radius-md); background: var(--color-surface); }
-  .settings-panel > label { padding: 16px 0; border-top: 1px solid var(--color-line-subtle); }
-  .settings-panel > label:first-child { border-top: 0; }
+  .settings-panel { display: grid; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-2); overflow: hidden; }
   label { display: grid; gap: 8px; font-size: 14px; font-weight: 600; color: var(--color-text); }
-  .policy-toggle { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
-  .policy-toggle input { flex: none; width: 20px; height: 20px; min-height: 20px; margin: 0; accent-color: var(--color-accent); }
-  input:not([type='checkbox']), textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: 0 12px; border: 1px solid var(--color-line-subtle); border-radius: var(--radius-sm); background: var(--color-raised); color: var(--color-text); font: inherit; font-size: 14px; font-weight: 400; }
-  input:not([type='checkbox']) { height: 42px; }
+  .settings-grid input, .settings-fieldset > label input:not([type='range']), textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: 0 12px; border: 1px solid var(--color-line-subtle); border-radius: var(--radius-sm); background: var(--color-raised); color: var(--color-text); font: inherit; font-size: 14px; font-weight: 400; }
+  .settings-grid input, .settings-fieldset > label input:not([type='range']) { height: 42px; }
   textarea { min-height: 96px; padding: 10px 12px; line-height: 1.5; resize: vertical; }
-  input:not([type='checkbox']):focus-visible, textarea:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+  .settings-grid input:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
   /* Options avancées repliées */
-  .adv { padding: 0 20px; border-radius: var(--radius-md); background: var(--color-surface); }
+  .adv { padding: 0 20px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-2); overflow: hidden; }
   .adv > summary { display: flex; align-items: center; min-height: 52px; font-size: 14px; font-weight: 600; cursor: pointer; }
   .adv[open] > summary { border-bottom: 1px solid var(--color-line-subtle); }
   .settings-fieldset { gap: 12px; padding: 16px 0; }
+  .settings-fieldset :global(.setting-row) { margin-inline: -20px; }
   .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px 20px; }
   /* Boutons : un seul primaire, le reste en ghost */
   button { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 8px 20px; border: 0; border-radius: var(--radius-sm); background: var(--color-play); color: var(--color-on-play); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; transition: background-color var(--transition-fast); }
@@ -279,7 +276,7 @@
   @media (max-width: 640px) {
     dl div { grid-template-columns: minmax(0, 1fr); gap: 6px; }
     button { width: 100%; }
-    input:not([type='checkbox']), textarea { font-size: 16px; }
+    .settings-grid input, .settings-fieldset > label input:not([type='range']), textarea { font-size: 16px; }
   }
   @media (prefers-reduced-motion: reduce) { button { transition: none; } }
 </style>

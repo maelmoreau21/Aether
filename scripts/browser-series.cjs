@@ -154,17 +154,18 @@ fs.mkdirSync(out, {recursive: true});
     await page.reload();
     await page.getByRole('button',{name:'Retirer des favoris',exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:'4,5 sur 5',exact:true}).getAttribute('aria-pressed'),'true');
-    await page.locator('summary[aria-label="Ajouter à une playlist"]').first().click();
-    await page.getByLabel('Nouvelle liste',{exact:true}).first().fill('Sélection navigateur');
+    await page.getByRole('button',{name:'Ajouter à une playlist',exact:true}).first().click();
+    await page.getByRole('menuitem',{name:'Nouvelle playlist',exact:true}).click();
+    await page.getByLabel('Nouvelle playlist',{exact:true}).fill('Sélection navigateur');
     const listCreated=page.waitForResponse(r=>r.url().endsWith('/api/v1/lists')&&r.request().method()==='POST');
     const listAdded=page.waitForResponse(r=>r.url().includes('/api/v1/lists/')&&r.url().includes('/items/')&&r.request().method()==='PUT');
     await page.getByRole('button',{name:'Créer et ajouter',exact:true}).first().click();
     const createdList=await listCreated;assert.equal(createdList.status(),200);const createdId=(await createdList.json()).id;
     assert.equal((await listAdded).status(),204);
-    await page.getByRole('button',{name:'Sélection navigateur',exact:true}).first().waitFor();
+    await page.getByRole('menuitemcheckbox',{name:'Sélection navigateur',exact:true,checked:true}).waitFor();
     const listRead=await page.request.get(origin+'/api/v1/lists/'+encodeURIComponent(createdId));assert.equal(listRead.status(),200);
     assert.ok((await listRead.json()).items.length>0);
-    await page.locator('summary[aria-label="Ajouter à une playlist"]').first().click();
+    await page.keyboard.press('Escape');await page.locator('[data-menu-layer]').waitFor({state:'detached'});
     report.results.quickFeedbackAndListMenu=true;
     // The title page groups its sections in tabs: the cast lives under « Distribution ».
     const seriesSections = page.getByRole('tablist',{name:'Sections de la fiche',exact:true});
@@ -439,7 +440,7 @@ fs.mkdirSync(out, {recursive: true});
 
     // Logout series-admin via ProfileMenu (pure SPA transition, real Core logout)
     await page.getByRole('button', {name: 'Menu profil', exact: true}).click();
-    await page.getByRole('button', {name: /^(Se déconnecter|Sign out)$/, exact: true}).click();
+    await page.getByRole('menuitem', { name: /^(Se déconnecter|Sign out)$/, exact: true}).click();
     await page.waitForURL('**/app/login/**');
 
     const cookieAfterLogout = (await context.cookies()).find(c => c.name === 'aether_session');
@@ -685,6 +686,7 @@ fs.mkdirSync(out, {recursive: true});
     await page.goto(origin+'/app/settings/#devices');await page.getByRole('heading',{name:'Vos sessions'}).waitFor();
     for(const width of [390,1440]){await page.setViewportSize({width,height:900});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:`${out}/account-security-${width}.png`,fullPage:true});}
     await page.goto(origin+'/app/settings/#security');
+    await page.getByRole('button',{name:'Modifier : Mot de passe',exact:true}).click();
     const passwordForm=page.locator('form').filter({has:page.getByRole('button',{name:'Changer le mot de passe',exact:true})});
     await passwordForm.getByLabel('Mot de passe actuel',{exact:true}).fill('disposable series user-b password');
     await page.getByLabel('Nouveau mot de passe',{exact:true}).fill('changed disposable user-b password');

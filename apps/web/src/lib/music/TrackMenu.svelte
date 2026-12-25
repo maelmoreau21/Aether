@@ -5,9 +5,10 @@
   import { editor } from './editor.svelte';
   import { isFavorite, toggleFavorite } from './favorites.svelte';
   import { enqueueMusic, playNext, type MusicTrack } from './queue';
-  import AddToPlaylist from './AddToPlaylist.svelte';
+  import PlaylistPicker from './PlaylistPicker.svelte';
   import Icon from '../ui/Icon.svelte';
-  import { dismissibleDetails } from '../ui/dismissible-details';
+  import Menu from '../ui/Menu.svelte';
+  import MenuItem from '../ui/MenuItem.svelte';
   import { t } from '../i18n';
 
   /**
@@ -16,51 +17,37 @@
    */
   let { track, library, queue = true, onnavigate }: { track: MusicTrack; library?: string; queue?: boolean; onnavigate?: () => void } = $props();
 
-  let details = $state<HTMLDetailsElement>();
-  let above = $state(false);
-
+  let menu = $state<Menu>();
   let open = $state(false);
-
-  function toggled() {
-    open = Boolean(details?.open);
-    if (!details || !open) return;
-    const player = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--music-player-height')) || 0;
-    const { top, bottom } = details.getBoundingClientRect();
-    above = window.innerHeight - player - bottom < 370 && top > 370;
-  }
-  function act(action: (track: MusicTrack) => void) { action(track); if (details) details.open = false; }
+  let picking = $state(false);
+  const label = $derived($t('track_options', { title: track.title }));
 </script>
 
-<details class="track-menu" bind:this={details} use:dismissibleDetails ontoggle={toggled}>
-  <summary aria-label={$t('track_options', { title: track.title })} title={$t('track_options', { title: track.title })}><Icon name="more" size={20} /></summary>
-  <!-- Rendered on demand: a long list holds hundreds of these menus. -->
-  {#if open}<div class="menu" class:above>
-    {#if queue}
-      <button type="button" onclick={() => act(playNext)}><Icon name="chapter-next" size={18} />{$t('play_next')}</button>
-      <button type="button" onclick={() => act(enqueueMusic)}><Icon name="playlist" size={18} />{$t('add_to_queue')}</button>
+<div class="track-menu">
+  <button type="button" class="trigger" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onclick={event => menu?.toggle(event.currentTarget)}><Icon name="more" size={20} /></button>
+  <Menu bind:this={menu} bind:open {label} title={track.title} width={264} onclose={() => (picking = false)}>
+    {#if picking}
+      <PlaylistPicker id={track.id} kind="music" onback={() => (picking = false)} />
+    {:else}
+      {#if queue}
+        <MenuItem icon="chapter-next" onclick={() => playNext(track)}>{$t('play_next')}</MenuItem>
+        <MenuItem icon="queue" onclick={() => enqueueMusic(track)}>{$t('add_to_queue')}</MenuItem>
+      {/if}
+      {#if !track.online}
+        {#if queue}<hr />{/if}
+        <MenuItem icon="heart" fill={isFavorite(track)} onclick={() => toggleFavorite(track)}>{$t(isFavorite(track) ? 'remove_from_favourites' : 'add_to_favourites')}</MenuItem>
+        <MenuItem icon="playlist" stay more onclick={() => (picking = true)}>{$t('add_to_playlist')}</MenuItem>
+        {#if track.album || pageArtist(track)}<hr />{/if}
+        {#if track.album}<MenuItem icon="music" href={resolve(albumPath(track, library))} onclick={onnavigate}>{$t('go_to_album')}</MenuItem>{/if}
+        {#if pageArtist(track)}<MenuItem icon="profile" href={resolve(artistPath(track, library))} onclick={onnavigate}>{$t('go_to_artist')}</MenuItem>{/if}
+        {#if $session?.user.role === 'administrator'}<hr /><MenuItem icon="edit" onclick={() => (editor.target = { track: track.id })}>{$t('edit_music_information')}</MenuItem>{/if}
+      {/if}
     {/if}
-    {#if !track.online}
-    {#if queue}<hr />{/if}
-    <button type="button" onclick={() => act(toggleFavorite)}><Icon name="heart" size={18} />{$t(isFavorite(track) ? 'remove_from_favourites' : 'add_to_favourites')}</button>
-    <AddToPlaylist id={track.id} />
-    {#if track.album}<a href={resolve(albumPath(track, library))} onclick={onnavigate}><Icon name="music" size={18} />{$t('go_to_album')}</a>{/if}
-    {#if pageArtist(track)}<a href={resolve(artistPath(track, library))} onclick={onnavigate}><Icon name="profile" size={18} />{$t('go_to_artist')}</a>{/if}
-    {#if $session?.user.role === 'administrator'}<hr /><button type="button" onclick={() => act(() => editor.target = { track: track.id })}><Icon name="edit" size={18} />{$t('edit_music_information')}</button>{/if}
-    {/if}
-  </div>{/if}
-</details>
+  </Menu>
+</div>
 
 <style>
-  .track-menu { position: relative; flex: none; }
-  .track-menu[open] { z-index: 20; }
-  summary { display: grid; place-items: center; width: 40px; height: 40px; min-height: 40px; border-radius: var(--r-sm); color: var(--mu); list-style: none; cursor: pointer; transition: background-color var(--t-fast) ease, color var(--t-fast) ease; }
-  summary::-webkit-details-marker { display: none; }
-  summary:hover, [open] > summary { background: var(--pn-2); color: var(--tx); }
-  .menu { position: absolute; top: calc(100% + 4px); right: 0; width: min(260px, calc(100vw - 48px)); max-height: 360px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 6px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-3); color: var(--tx); box-shadow: var(--shadow); text-align: left; }
-  .menu::-webkit-scrollbar { display: none; }
-  .menu.above { top: auto; bottom: calc(100% + 4px); }
-  .menu > :is(a, button) { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 42px; padding: 0 12px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--tx); font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; }
-  .menu > :is(a, button):hover { background: var(--pn); }
-  .menu > :is(a, button) :global(svg) { flex: none; color: var(--mu); }
-  hr { height: 1px; margin: 6px 12px; border: 0; background: var(--line); }
+  .track-menu { flex: none; }
+  .trigger { display: grid; place-items: center; width: 40px; height: 40px; min-height: 40px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--mu); }
+  .trigger:hover, .trigger[aria-expanded='true'] { background: var(--pn-2); color: var(--tx); }
 </style>

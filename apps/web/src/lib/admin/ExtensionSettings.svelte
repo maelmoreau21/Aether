@@ -40,8 +40,8 @@
   input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 
   .save-row { display: flex; justify-content: flex-end; margin-top: 20px; }
-  button { min-height: 42px; padding: 8px 20px; border: 0; border-radius: var(--radius-sm); background: var(--color-accent-solid); color: var(--color-on-accent); font: inherit; font-weight: 600; cursor: pointer; transition: background-color var(--transition-fast); }
-  button:hover:not(:disabled) { background: var(--color-accent-hover); opacity: 0.9; }
+  button { min-height: 42px; padding: 8px 20px; border: 0; border-radius: var(--radius-sm); background: var(--btn); color: var(--btn-tx); font: inherit; font-weight: 600; cursor: pointer; transition: background-color var(--transition-fast); }
+  button:hover:not(:disabled) { opacity: 0.9; }
   button:disabled { opacity: 0.45; cursor: not-allowed; }
 
   @media (max-width: 640px) {

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import SettingGroup from '../ui/SettingGroup.svelte';
+  import SettingRow from '../ui/SettingRow.svelte';
   import { onMount, untrack } from 'svelte';
   import { resolve } from '$app/paths';
   import { session, getSessionGeneration, onSessionGenerationChange } from '../auth/session';
@@ -225,7 +227,11 @@
 <section class="statistics" aria-label={administrator ? $st('title_server') : $st('title_personal')}>
   {#if administrator && !enabled}
     {#if !embedded}<h2>{$st('title_server')}</h2>{/if}
-    {#if !settingsReady}<p role="status">{$st('loading')}</p>{:else}<label class="check activation"><input type="checkbox" bind:checked={enabled} disabled={saving} onchange={() => { dirty=true;void save(); }} /> {$st('enable_collection')}</label>{/if}
+    {#if !settingsReady}<p role="status">{$st('loading')}</p>{:else}<SettingGroup title={$st('settings_collection')} note={$st('collection_intro')}>
+      <SettingRow label={$st('enable_collection')} hint={$st('collection_note')}>
+        {#snippet children(id)}<input {id} type="checkbox" bind:checked={enabled} disabled={saving} onchange={() => { dirty=true;void save(); }} />{/snippet}
+      </SettingRow>
+    </SettingGroup>{/if}
     {#if error}<p class="notice error" role="alert">{error}</p>{/if}
   {:else}
   <header class="heading">

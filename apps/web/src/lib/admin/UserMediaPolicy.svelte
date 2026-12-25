@@ -50,15 +50,15 @@ form { display: grid; gap: 16px; font-family: var(--font-sans); color: var(--col
     padding: 0 22px;
     border: 0;
     border-radius: var(--radius-md);
-    background: var(--color-accent);
-    color: var(--color-on-accent);
+    background: var(--btn);
+    color: var(--btn-tx);
     font: inherit;
     font-size: 14px;
     font-weight: 600;
     cursor: pointer;
     transition: opacity var(--transition-fast), transform var(--transition-fast);
   }
-  button:hover:not(:disabled) { background: var(--color-accent-hover); }
+  button:hover:not(:disabled) { opacity: 0.9; }
   button:active:not(:disabled) { transform: scale(0.98); }
   button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
   button:disabled { opacity: 0.45; cursor: not-allowed; }

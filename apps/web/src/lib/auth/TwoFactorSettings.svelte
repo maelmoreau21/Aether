@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { session } from './session';
   import { createPasskey, passkeysSupported } from './webauthn';
+  import SettingRow from '../ui/SettingRow.svelte';
   import { t } from '../i18n';
 
   interface Passkey { id: string; name: string; createdAt: number; lastUsedAt: number | null }
@@ -59,108 +60,107 @@
     finally { busy = false; password = ''; code = ''; }
   }
 
-  const startTotp = (event: SubmitEvent) => { event.preventDefault(); return run(async () => { recoveryCodes = []; enrolment = await call<Enrolment>('/api/v1/account/security/totp/setup', 'POST', { password }); }); };
-  const confirmTotp = (event: SubmitEvent) => { event.preventDefault(); return run(async () => { recoveryCodes = (await call<{ recoveryCodes: string[] }>('/api/v1/account/security/totp/confirm', 'POST', { code: code.replace(/\s/g, '') })).recoveryCodes; enrolment = null; await load(); }); };
-  const disableTotp = () => run(async () => { await call('/api/v1/account/security/totp/disable', 'POST', { password }); recoveryCodes = []; await load(); });
-  const regenerate = () => run(async () => { recoveryCodes = (await call<{ recoveryCodes: string[] }>('/api/v1/account/security/recovery-codes', 'POST', { password })).recoveryCodes; await load(); });
-  const addPasskey = () => run(async () => {
-    const options = await call<Parameters<typeof createPasskey>[0]>('/api/v1/account/security/passkeys/options', 'POST', { password });
-    const credential = await createPasskey(options);
-    await call('/api/v1/account/security/passkeys', 'POST', { ...credential, name: passkeyName.trim() || undefined });
-    passkeyName = '';
-    await load();
-  });
-  const removePasskey = (id: string) => run(async () => { await call(`/api/v1/account/security/passkeys/${encodeURIComponent(id)}`, 'DELETE', { password }); await load(); });
+  /** What the password is being asked for; every security change needs it. */
+  type Change = 'totp' | 'codes' | 'disable' | 'passkey' | { remove: string; name: string };
+  let change = $state<Change | null>(null);
+  const forPasskeys = $derived(change === 'passkey' || (typeof change === 'object' && change !== null));
+  const changeLabel = $derived(change === 'totp' ? $t('continue_action') : change === 'codes' ? $t('new_recovery_codes') : change === 'disable' ? $t('disable_two_factor') : change === 'passkey' ? $t('add_a_passkey') : $t('remove'));
+  function ask(next: Change) { change = next; error = ''; password = ''; recoveryCodes = []; }
+  function cancel() { change = null; enrolment = null; error = ''; password = ''; code = ''; }
+
+  const confirm = (event: SubmitEvent) => {
+    event.preventDefault();
+    return run(async () => {
+      if (change === 'totp') { enrolment = await call<Enrolment>('/api/v1/account/security/totp/setup', 'POST', { password }); return; }
+      if (change === 'disable') await call('/api/v1/account/security/totp/disable', 'POST', { password });
+      else if (change === 'codes') recoveryCodes = (await call<{ recoveryCodes: string[] }>('/api/v1/account/security/recovery-codes', 'POST', { password })).recoveryCodes;
+      else if (change === 'passkey') {
+        const options = await call<Parameters<typeof createPasskey>[0]>('/api/v1/account/security/passkeys/options', 'POST', { password });
+        const credential = await createPasskey(options);
+        await call('/api/v1/account/security/passkeys', 'POST', { ...credential, name: passkeyName.trim() || undefined });
+        passkeyName = '';
+      } else if (change) await call(`/api/v1/account/security/passkeys/${encodeURIComponent(change.remove)}`, 'DELETE', { password });
+      change = null;
+      await load();
+    });
+  };
+  const confirmTotp = (event: SubmitEvent) => { event.preventDefault(); return run(async () => { recoveryCodes = (await call<{ recoveryCodes: string[] }>('/api/v1/account/security/totp/confirm', 'POST', { code: code.replace(/\s/g, '') })).recoveryCodes; enrolment = null; change = null; await load(); }); };
   const date = (seconds: number) => new Date(seconds * 1000).toLocaleDateString();
 </script>
 
-{#if status?.localAccount}
-<section aria-labelledby="mfa-title">
-  <h3 id="mfa-title">{$t('two_factor_and_passkeys')}</h3>
-  <p>{$t('two_factor_explanation')}</p>
+{#snippet passwordForm()}
+  <form onsubmit={confirm}>
+    {#if typeof change === 'object' && change}<p>{$t('passkey_removed_question', { name: change.name })}</p>{/if}
+    {#if change === 'passkey'}<label>{$t('passkey_name')}<input maxlength="64" bind:value={passkeyName} disabled={busy} /></label>{/if}
+    <label>{$t('current_password')}<input type="password" autocomplete="current-password" required maxlength="512" bind:value={password} disabled={busy} /></label>
+    {#if error}<p role="alert">{error}</p>{/if}
+    <div class="buttons"><button type="submit" disabled={busy || !password}>{changeLabel}</button><button type="button" disabled={busy} onclick={cancel}>{$t('cancel')}</button></div>
+  </form>
+{/snippet}
 
+{#snippet totpEditor()}
   {#if recoveryCodes.length}
     <div class="codes" role="status">
       <strong>{$t('recovery_codes_shown_once')}</strong>
       <ul>{#each recoveryCodes as recovery (recovery)}<li><code>{recovery}</code></li>{/each}</ul>
+      <div class="buttons"><button type="button" onclick={() => (recoveryCodes = [])}>{$t('menu_done')}</button></div>
     </div>
-  {/if}
-
-  {#if enrolment}
+  {:else if enrolment}
     <form onsubmit={confirmTotp}>
       <p>{$t('scan_this_qr_code_with_your')}</p>
       <svg class="qr" viewBox={`0 0 ${enrolment.qrWidth + 8} ${enrolment.qrWidth + 8}`} role="img" aria-label={$t('authenticator_qr_code')} shape-rendering="crispEdges"><path class="qr-background" d={`M0 0h${enrolment.qrWidth + 8}v${enrolment.qrWidth + 8}H0z`} /><path d={qrPath} /></svg>
       <p>{$t('or_enter_this_key_manually')} <code class="secret">{enrolment.secret}</code></p>
       <label>{$t('authenticator_app_code')}<input autocomplete="one-time-code" inputmode="numeric" maxlength="7" required bind:value={code} disabled={busy} /></label>
-      <div class="row"><button class="primary" disabled={busy}>{$t('enable_two_factor')}</button><button type="button" onclick={() => (enrolment = null)} disabled={busy}>{$t('cancel')}</button></div>
+      {#if error}<p role="alert">{error}</p>{/if}
+      <div class="buttons"><button type="submit" disabled={busy}>{$t('enable_two_factor')}</button><button type="button" onclick={cancel} disabled={busy}>{$t('cancel')}</button></div>
     </form>
-  {:else}
-    <label>{$t('current_password')}<input type="password" autocomplete="current-password" maxlength="512" bind:value={password} disabled={busy} /></label>
-    <p class="hint">{$t('password_needed_for_security_changes')}</p>
+  {:else}{@render passwordForm()}{/if}
+{/snippet}
 
-    <h4>{$t('authenticator_app')}</h4>
-    {#if status.totpEnabled}
-      <p>{$t('two_factor_enabled_codes_left', { value: status.recoveryCodesLeft })}</p>
-      <div class="row">
-        <button onclick={regenerate} disabled={busy || !password}>{$t('new_recovery_codes')}</button>
-        <button onclick={disableTotp} disabled={busy || !password}>{$t('disable_two_factor')}</button>
-      </div>
-    {:else}
-      <form onsubmit={startTotp}><button class="primary" disabled={busy || !password}>{$t('set_up_an_authenticator_app')}</button></form>
-    {/if}
-
-    <h4>{$t('passkeys')}</h4>
-    {#if status.passkeys.length}
-      <ul class="keys">
-        {#each status.passkeys as key (key.id)}
-          <li><span><strong>{key.name}</strong> · {$t('passkey_added_on', { value: date(key.createdAt) })}{#if key.lastUsedAt} · {$t('passkey_last_used', { value: date(key.lastUsedAt) })}{/if}</span><button onclick={() => removePasskey(key.id)} disabled={busy || !password}>{$t('remove')}</button></li>
-        {/each}
-      </ul>
-    {:else}
-      <p>{$t('no_passkey_yet')}</p>
-    {/if}
-    {#if canUsePasskeys}
-      <div class="row">
-        <input aria-label={$t('passkey_name')} placeholder={$t('passkey_name')} maxlength="64" bind:value={passkeyName} disabled={busy} />
-        <button class="primary" onclick={addPasskey} disabled={busy || !password}>{$t('add_a_passkey')}</button>
-      </div>
-    {:else}
-      <p class="hint">{$t('passkey_unsupported')}</p>
-    {/if}
+{#snippet passkeyEditor()}
+  {#if status?.passkeys.length}
+    <ul class="keys">
+      {#each status.passkeys as key (key.id)}
+        <li><span><strong>{key.name}</strong> · {$t('passkey_added_on', { value: date(key.createdAt) })}{#if key.lastUsedAt} · {$t('passkey_last_used', { value: date(key.lastUsedAt) })}{/if}</span><button type="button" aria-label={`${$t('remove')} : ${key.name}`} disabled={busy} onclick={() => ask({ remove: key.id, name: key.name })}>{$t('remove')}</button></li>
+      {/each}
+    </ul>
   {/if}
-  {#if error}<p role="alert">{error}</p>{/if}
-</section>
+  {#if forPasskeys}{@render passwordForm()}{/if}
+{/snippet}
+
+{#if status?.localAccount}
+  {@const editingTotp = Boolean(recoveryCodes.length || enrolment || (change && !forPasskeys))}
+  <SettingRow
+    label={$t('authenticator_app')}
+    hint={status.totpEnabled ? $t('two_factor_enabled_codes_left', { value: status.recoveryCodesLeft }) : $t('two_factor_explanation')}
+    editor={editingTotp ? totpEditor : undefined}
+  >
+    {#if !editingTotp}
+      {#if status.totpEnabled}
+        <button type="button" class="action" onclick={() => ask('codes')}>{$t('new_recovery_codes')}</button>
+        <button type="button" class="action" aria-label={`${$t('disable_two_factor')} : ${$t('authenticator_app')}`} onclick={() => ask('disable')}>{$t('disable_two_factor')}</button>
+      {:else}<button type="button" class="action" aria-label={`${$t('set_up')} : ${$t('authenticator_app')}`} onclick={() => ask('totp')}>{$t('set_up')}</button>{/if}
+    {/if}
+  </SettingRow>
+  <SettingRow
+    label={$t('passkeys')}
+    hint={canUsePasskeys ? $t('passkeys_explanation') : $t('passkey_unsupported')}
+    editor={forPasskeys || status.passkeys.length ? passkeyEditor : undefined}
+  >
+    {#if canUsePasskeys && !forPasskeys}<button type="button" class="action" aria-label={$t('add_a_passkey')} onclick={() => ask('passkey')}>{$t('sched_add')}</button>{/if}
+  </SettingRow>
 {/if}
 
 <style>
-  section { display: grid; gap: 12px; margin-top: 24px; min-width: 0; }
-  h3 { margin: 0; font-size: 17px; font-weight: 700; color: var(--tx); }
-  h4 { margin: 8px 0 0; font-size: 15px; font-weight: 700; color: var(--tx); }
-  p { margin: 0; color: var(--mu); font-size: 14px; line-height: 1.6; }
-  .hint { font-size: 13px; }
-  form { display: grid; gap: 12px; }
-  label { display: grid; gap: 8px; font-size: 14px; font-weight: 700; color: var(--tx); }
-  input { width: 100%; max-width: 520px; height: 46px; box-sizing: border-box; padding: 0 14px; border: 1px solid transparent; border-radius: var(--r-sm); background: var(--pn); color: var(--tx); font: inherit; font-size: 15px; font-weight: 500; }
-  input:hover:not(:disabled) { background: var(--pn-2); }
-  input:focus { outline: none; border-color: var(--ac); background: var(--bg-3); }
-  input:disabled { opacity: 0.45; }
-  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-  .row input { flex: 1 1 220px; width: auto; }
-  button { justify-self: start; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px; border: 0; border-radius: var(--r-md); background: var(--pn-2); color: var(--tx); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; transition: background-color var(--t-fast) ease, opacity var(--t-fast) ease; }
-  button:hover:not(:disabled) { background: var(--pn-3); }
-  button:disabled { opacity: 0.45; cursor: default; }
-  button:focus-visible, input:focus-visible { outline: 2px solid var(--ac); outline-offset: 3px; }
-  .primary { background: var(--btn); color: var(--btn-tx); }
-  .primary:hover:not(:disabled) { background: var(--btn); opacity: 0.9; }
   .qr { width: 200px; max-width: 100%; height: auto; border-radius: var(--r-sm); }
   .qr path { fill: #000; }
   .qr .qr-background { fill: #fff; }
   code { font-family: var(--font-mono); font-size: 14px; color: var(--tx); }
   .secret { overflow-wrap: anywhere; }
-  .codes { display: grid; gap: 8px; padding: 14px; border-radius: var(--r-sm); background: var(--pn); color: var(--tx); }
+  .codes { display: grid; gap: 12px; padding: 16px; border-radius: var(--r-sm); background: var(--pn); color: var(--tx); }
   .codes ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
   .keys { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-  .keys li { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 14px; border-radius: var(--r-sm); background: var(--pn); color: var(--mu); font-size: 14px; min-width: 0; }
+  .keys + :global(form) { margin-top: 16px; }
+  .keys li { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; min-width: 0; padding: 8px 8px 8px 14px; border-radius: var(--r-sm); background: var(--pn); }
   .keys strong { color: var(--tx); }
-  [role='alert'] { padding: 12px 14px; border-radius: var(--r-sm); background: var(--err-soft); color: var(--err); font-weight: 600; }
 </style>

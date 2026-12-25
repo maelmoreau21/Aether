@@ -138,6 +138,7 @@ html {
 
 body {
   margin: 0;
+  accent-color: var(--color-accent);
   background: var(--color-canvas);
   color: var(--color-text);
   font-family: var(--font-sans);
@@ -267,6 +268,8 @@ optgroup {
   select:not([multiple]):not([size]),
   select:not([multiple])[size='1'] {
     background-image: none !important;
+    /* The room kept on the right is for the drawn arrow of the fallback above. */
+    padding-inline-end: 14px;
     align-items: center;
     gap: 12px;
   }

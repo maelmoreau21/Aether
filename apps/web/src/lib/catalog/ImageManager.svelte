@@ -444,8 +444,8 @@
 
 <dialog bind:this={dialog} class="image-manager" aria-labelledby="image-manager-title" onclose={onclose} oncancel={event => { if (busy) event.preventDefault(); }}>
   <header>
-    <button type="button" aria-label={$t('close_the_image_editor')} disabled={busy} onclick={() => dialog.close()}>←</button>
     <h2 id="image-manager-title">{$t('edit_images', { title })}</h2>
+    <button type="button" aria-label={$t('close_the_image_editor')} disabled={busy} onclick={() => dialog.close()}><Icon name="close" size={18} /></button>
   </header>
   <div class="manager-content">
     {#if error}<p role="alert" class="alert-box">{error}</p>{/if}
@@ -544,7 +544,7 @@
                   {#if group.id === 'other'}<span class="badge kind-badge">{labels[entry.kind]}</span>{/if}
                 </button>
                 <p class="meta" title={provenance(entry)}>
-                  {#if workId && entry.origin === 'provider'}{artworkCategories(entry.language, originalLanguage).join(' · ')}{#if entry.provider} · {entry.provider}{/if}{:else}{provenance(entry)}{/if}{#if entry.width && entry.height} · <span class="res">{entry.width}×{entry.height}</span>{/if}
+                  {#if workId && entry.origin === 'provider'}{artworkCategories(entry.language, originalLanguage).join(' · ')}{#if entry.provider} · {entry.provider}{/if}{:else}{provenance(entry)}{/if}{#if entry.width && entry.height}&nbsp;· <span class="res">{entry.width}×{entry.height}</span>{/if}
                 </p>
                 <div class="card-actions">
                   {#if workId}
@@ -688,7 +688,7 @@
   dialog::backdrop { background: rgb(6 8 14 / 0.55); backdrop-filter: blur(4px); }
   :global(body:has(.image-manager[open])) { overflow: hidden; }
 
-  header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 14px; padding: 20px 28px 16px; background: var(--bg-3); border-bottom: 1px solid var(--line); }
+  header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 20px 28px 16px; background: var(--bg-3); border-bottom: 1px solid var(--line); }
   h2 { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; margin: 0; overflow-wrap: anywhere; min-width: 0; }
   .manager-content { padding: 18px 28px 28px; }
   section { margin-bottom: 0; }

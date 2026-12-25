@@ -5,7 +5,9 @@
   import type { Media } from '../player/types';
   import Icon from '../ui/Icon.svelte';
   import { subtitleErrorText, subtitleMatchText, subtitleRequest, type SubtitleInventory, type SubtitleResult } from './subtitle-download-api';
-  import { t, fmt } from '../i18n';
+  import { METADATA_LANGUAGES } from '../i18n/languages';
+  import { resolve } from '$app/paths';
+  import { t, fmt, locale } from '../i18n';
 
   let { work, selectedMedia, onclose }: { work: Work; selectedMedia?: Media; onclose: () => void } = $props();
   const copies = $derived.by(() => {
@@ -26,7 +28,8 @@
   let assetId = $state('');
   let inventory = $state<SubtitleInventory | null>(null);
   let providerId = $state('');
-  let language = $state('fr');
+  const LANGUAGES = METADATA_LANGUAGES.map(code => code.split('-')[0]).filter((code, index, list) => list.indexOf(code) === index);
+  let language = $state<string>($locale);
   let forced = $state(false);
   let sdh = $state(false);
   let items = $state<SubtitleResult[]>([]);
@@ -40,6 +43,7 @@
   let dialog: HTMLDialogElement;
   let controller: AbortController | undefined;
   const base = $derived(`/api/v1/admin/subtitles/${encodeURIComponent(assetId)}`);
+  const ready = $derived(Boolean(inventory?.enabled && inventory.providers.length));
   const quota = $derived(inventory?.quotas?.find(entry => entry.providerId === providerId));
 
   onMount(() => {
@@ -121,26 +125,30 @@
 <dialog bind:this={dialog} onclose={onclose} aria-labelledby="subtitle-download-title">
   <div class="modal-header"><h3 id="subtitle-download-title">{$t('subtitles')} · {work.title}</h3><button type="button" aria-label={$t('close')} onclick={() => dialog.close()}><Icon name="close" size={18} /></button></div>
   <div class="modal-body" aria-busy={busy}>
-    <p>{$t('subtitles_manual_note')}</p>
     {#if copies.length > 1}<label>{$t('copy_version')}<select bind:value={assetId} disabled={busy} onchange={() => void refresh()}>{#each copies as copy (copy.id)}<option value={copy.id}>{copy.label}</option>{/each}</select></label>{/if}
     {#if !assetId}<p role="status">{$t('no_copy_available')}</p>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     {#if message}<p role="status">{message}</p>{/if}
     {#if busy}<p role="status">{$t('operation_in_progress')}</p><button type="button" onclick={cancel}>{$t('interrupt_wait')}</button>{/if}
     {#if inventory}
-      {#if !inventory.enabled}<p role="status">{subtitleErrorText(inventory.unavailableCode ?? '')}</p>{/if}
-      {#if inventory.providers.length === 0}<p role="status">{$t('no_subtitle_provider')}</p>{/if}
+      <!-- Nothing can be searched yet: say what is missing and where to set it, not a greyed-out form. -->
+      {#if !ready}
+        <div class="missing" role="status">
+          <p>{inventory.providers.length === 0 ? $t('no_subtitle_provider') : subtitleErrorText(inventory.unavailableCode ?? '')}</p>
+          <a href={resolve(inventory.providers.length === 0 ? 'admin/libraries/#extensions-section' : 'admin/libraries/#libraries-section')}>{$t(inventory.providers.length === 0 ? 'admin_manage_extensions' : 'view_libraries')}</a>
+        </div>
+      {/if}
       {#if quota}
         <p role="status">{$t('provider_quota_prefix')} {quota.remaining === null ? $t('unknown_balance') : $t('download_s_left', { remaining: quota.remaining })}.{quota.resetTimeUtc ? $t('reset_announced', { resetTimeUtc: quota.resetTimeUtc }) : ''}{quota.nextAllowedAt > Date.now() / 1000 ? ` ${$t('next_attempt_earliest', { date: $fmt.dateTime(quota.nextAllowedAt) })}` : ''}</p>
       {/if}
-      <form onchange={() => { searched = false; items = []; searchId = ''; }} onsubmit={event => { event.preventDefault(); void search(); }}>
+      {#if ready}<form onchange={() => { searched = false; items = []; searchId = ''; }} onsubmit={event => { event.preventDefault(); void search(); }}>
         <label>{$t('subtitle_provider')}<select bind:value={providerId} disabled={busy || !inventory.enabled}>{#each inventory.providers as provider (provider.id)}<option value={provider.id}>{provider.name}</option>{/each}</select></label>
-        <label>{$t('language')}<input bind:value={language} required maxlength="35" pattern={'[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*'} placeholder="fr" disabled={busy || !inventory.enabled} /></label>
+        <label>{$t('language_short')}<select bind:value={language} disabled={busy}>{#each LANGUAGES as code (code)}<option value={code}>{$fmt.language(code)}</option>{/each}</select></label>
         <label class="check"><input type="checkbox" bind:checked={forced} disabled={busy || !inventory.enabled} /> {$t('subtitles_forced_only')}</label>
         <label class="check"><input type="checkbox" bind:checked={sdh} disabled={busy || !inventory.enabled} /> {$t('sdh_only')}</label>
         <p>{$t('subtitle_search_note')}</p>
-        <button type="submit" disabled={busy || !inventory.enabled || !providerId}>{$t('search_action')}</button>
-      </form>
+        <button type="submit" disabled={busy || !providerId}>{$t('search_action')}</button>
+      </form>{/if}
       {#if searched}
         <h4>{$t('results')}</h4>
         {#each items as item (item.id)}
@@ -183,6 +191,10 @@
   .subtitle-row strong { font-size: 14px; font-weight: 700; color: var(--tx); }
   .subtitle-row p { margin: 4px 0; }
   .subtitle-row button { flex: none; }
+  .missing { display: grid; justify-items: start; gap: 12px; padding: 18px 20px; border-radius: var(--r-md); background: var(--pn); }
+  .missing p { margin: 0; color: var(--tx); font-size: 14px; }
+  .missing a { display: inline-flex; align-items: center; min-height: 42px; padding: 0 16px; border-radius: var(--r-sm); background: var(--btn); color: var(--btn-tx); font-size: 14px; font-weight: 700; }
+  select { text-transform: capitalize; }
   .error { color: var(--err); }
   p.error[role=alert] { padding: 12px 16px; border-radius: var(--r-sm); background: var(--err-soft); font-weight: 600; }
   nav { display: flex; gap: 12px; align-items: center; margin-top: 16px; font-variant-numeric: tabular-nums; }

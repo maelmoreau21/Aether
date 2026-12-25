@@ -13,6 +13,7 @@ pub(super) const ALLOWED_PERMISSIONS: &[&str] = &[
     "requests",
     "reports",
     "artists.images",
+    "music.online",
 ];
 
 pub(super) fn is_allowed(permission: &str) -> bool {
@@ -27,6 +28,7 @@ pub(crate) fn permission_for_operation(operation: &str) -> Option<&'static str> 
         }
         "metadata.images" => Some("images"),
         "artists.images" => Some("artists.images"),
+        "music.online.search" | "music.online.track" => Some("music.online"),
         "subtitles.search" | "subtitles.download" => Some("subtitles"),
         "avatars.list" | "avatars.generate" => Some("avatars"),
         "requests.validate" | "requests.plan" => Some("requests"),
@@ -55,7 +57,7 @@ pub(super) fn default_all_libraries(permissions: &[String]) -> bool {
     permissions.iter().any(|permission| {
         matches!(
             permission.as_str(),
-            "metadata.read" | "reports" | "requests" | "artists.images"
+            "metadata.read" | "reports" | "requests" | "artists.images" | "music.online"
         )
     })
 }
@@ -73,6 +75,8 @@ mod tests {
             "lyrics.get",
             "metadata.images",
             "artists.images",
+            "music.online.search",
+            "music.online.track",
             "subtitles.search",
             "subtitles.download",
             "avatars.list",
@@ -113,6 +117,7 @@ mod tests {
         assert!(default_all_libraries(&["reports".into()]));
         assert!(default_all_libraries(&["requests".into()]));
         assert!(default_all_libraries(&["artists.images".into()]));
+        assert!(default_all_libraries(&["music.online".into()]));
         assert!(!default_all_libraries(&["playback.markers".into()]));
         assert!(!default_all_libraries(&["subtitles".into()]));
     }

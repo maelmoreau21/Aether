@@ -10,7 +10,10 @@
   import { dismissibleDetails } from '../ui/dismissible-details';
   import { t } from '../i18n';
 
-  /** Everything that can be done with a track. `queue` is off for the one already playing. */
+  /**
+   * Everything that can be done with a track. `queue` is off for the one already playing. An online
+   * title can only be queued: the rest belongs to the library.
+   */
   let { track, library, queue = true, onnavigate }: { track: MusicTrack; library?: string; queue?: boolean; onnavigate?: () => void } = $props();
 
   let details = $state<HTMLDetailsElement>();
@@ -35,13 +38,15 @@
     {#if queue}
       <button type="button" onclick={() => act(playNext)}><Icon name="chapter-next" size={18} />{$t('play_next')}</button>
       <button type="button" onclick={() => act(enqueueMusic)}><Icon name="playlist" size={18} />{$t('add_to_queue')}</button>
-      <hr />
     {/if}
+    {#if !track.online}
+    {#if queue}<hr />{/if}
     <button type="button" onclick={() => act(toggleFavorite)}><Icon name="heart" size={18} />{$t(isFavorite(track) ? 'remove_from_favourites' : 'add_to_favourites')}</button>
     <AddToPlaylist id={track.id} />
     {#if track.album}<a href={resolve(albumPath(track, library))} onclick={onnavigate}><Icon name="music" size={18} />{$t('go_to_album')}</a>{/if}
     {#if pageArtist(track)}<a href={resolve(artistPath(track, library))} onclick={onnavigate}><Icon name="profile" size={18} />{$t('go_to_artist')}</a>{/if}
     {#if $session?.user.role === 'administrator'}<hr /><button type="button" onclick={() => act(() => editor.target = { track: track.id })}><Icon name="edit" size={18} />{$t('edit_music_information')}</button>{/if}
+    {/if}
   </div>{/if}
 </details>
 

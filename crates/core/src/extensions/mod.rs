@@ -56,6 +56,7 @@ mod image_collection;
 mod install;
 mod matching;
 pub mod objects;
+pub(crate) mod online_music;
 mod package;
 pub(crate) mod permissions;
 pub(crate) mod person_images;

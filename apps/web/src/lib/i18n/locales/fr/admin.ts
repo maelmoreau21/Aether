@@ -990,6 +990,7 @@ export const admin = {
   import_images: 'Importer des images',
   offer_avatars: 'Proposer des avatars',
   external_provider: 'Fournisseur externe',
+  play_online_music: 'Proposer des titres en ligne',
   anime: 'Animés',
   library_action_artwork_hint: 'Choisir les affiches et les fonds de la bibliothèque.',
   extension_settings_button: 'Paramètres',

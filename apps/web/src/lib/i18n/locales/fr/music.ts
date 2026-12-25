@@ -75,4 +75,10 @@ export const music = {
   music_remove_photo: 'Retirer la photo',
   music_edit_reset: 'Rétablir les informations des fichiers',
   music_edit_failed: 'Enregistrement impossible. Vérifiez les champs et l’image (PNG, JPEG ou WebP), puis réessayez.',
+  online_on: 'Sur {service}',
+  online_hint: 'Pas dans votre bibliothèque : écoute en ligne.',
+  online_searching: 'Recherche sur {service}…',
+  online_failed: '{service} ne répond pas.',
+  open_on_service: 'Ouvrir sur {service}',
+  online_playback_unavailable: 'Lecture impossible : {service} ne répond pas ou a retiré ce titre.',
 } as const;

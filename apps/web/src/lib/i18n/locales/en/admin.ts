@@ -992,6 +992,7 @@ export const admin: Readonly<Record<keyof typeof source, string>> = {
   import_images: 'Import images',
   offer_avatars: 'Offer avatars',
   external_provider: 'External provider',
+  play_online_music: 'Offer online tracks',
   anime: 'Anime',
   library_action_artwork_hint: 'Choose the library posters and backdrops.',
   extension_settings_button: 'Settings',

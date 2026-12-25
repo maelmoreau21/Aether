@@ -10,6 +10,7 @@
   import { musicPath, type MusicView } from '../../lib/music/links';
   import MusicGrid from '../../lib/music/MusicGrid.svelte';
   import MusicState from '../../lib/music/MusicState.svelte';
+  import OnlineResults from '../../lib/music/OnlineResults.svelte';
   import { playMusic, shuffleTracks } from '../../lib/music/queue';
   import TrackList from '../../lib/music/TrackList.svelte';
   import Icon from '../../lib/ui/Icon.svelte';
@@ -52,6 +53,10 @@
     failed: found.artists.failed || found.albums.failed || found.tracks.failed,
     more: () => { for (const item of [found.artists, found.albums, found.tracks]) void item.ensure(); }
   });
+
+  /** Titles found online: with some to show, an empty library is not "no result". */
+  let online = $state(0);
+  let onlinePending = $state(true);
 
   let query = $state(untrack(() => q));
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -101,7 +106,7 @@
     </header>
 
     {#if found && searchState}
-      {#if nothingFound}<MusicState list={searchState} searching />
+      {#if nothingFound}{#if !online || searchState.failed || !searchState.ready}<MusicState list={{ ...searchState, loading: searchState.loading || onlinePending }} searching />{/if}
       {:else}
         {#if found.artists.items.length}<section><h2>{$t('music_artists')}</h2><MusicGrid items={found.artists.items.slice(0, 20)} {library} row /></section>{/if}
         {#if found.albums.items.length}<section><h2>{$t('music_albums')}</h2><MusicGrid items={found.albums.items.slice(0, 30)} {library} row /></section>{/if}
@@ -113,6 +118,7 @@
           </section>
         {/if}
       {/if}
+      <OnlineResults {q} local={found.tracks.items} partial={Boolean(library)} bind:count={online} bind:pending={onlinePending} />
     {:else if !list.items.length}
       <MusicState {list} shape={view === 'tracks' || view === 'favorites' ? 'rows' : 'covers'} favorites={view === 'favorites'} />
     {:else}
@@ -135,7 +141,7 @@
   header { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 16px 28px; margin-bottom: 28px; }
   h1 { margin: 0; font-size: clamp(30px, 3vw, 42px); font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; overflow-wrap: anywhere; }
   h2 { margin: 0 0 18px; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
-  section + section { margin-top: 44px; }
+  section + section, section + :global(.online) { margin-top: 44px; }
   nav { display: inline-flex; gap: 4px; padding: 4px; border-radius: var(--r-pill); background: var(--pn); }
   nav a { display: inline-flex; align-items: center; min-height: 38px; padding: 0 18px; border-radius: var(--r-pill); color: var(--mu); font-size: 14px; font-weight: 700; }
   nav a:not([aria-current]):hover { color: var(--tx); }

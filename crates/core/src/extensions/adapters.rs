@@ -180,6 +180,9 @@ pub(super) fn validate_result(operation: &str, result: Value) -> Result<Value, E
                 return Err(invalid());
             }
         }
+        "music.online.search" | "music.online.track" => {
+            return super::online_music::validate_result(operation, result).ok_or_else(invalid);
+        }
         "lyrics.get" => {
             let lyrics: Lyrics = serde_json::from_value(result.clone()).map_err(|_| invalid())?;
             if lyrics.track_name.trim().is_empty()

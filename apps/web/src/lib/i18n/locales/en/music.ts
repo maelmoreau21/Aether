@@ -77,4 +77,10 @@ export const music: Readonly<Record<keyof typeof source, string>> = {
   music_remove_photo: 'Remove photo',
   music_edit_reset: 'Restore the files’ details',
   music_edit_failed: 'Could not save. Check the fields and the picture (PNG, JPEG or WebP), then try again.',
+  online_on: 'On {service}',
+  online_hint: 'Not in your library: played online.',
+  online_searching: 'Searching {service}…',
+  online_failed: '{service} is not responding.',
+  open_on_service: 'Open on {service}',
+  online_playback_unavailable: 'Cannot play: {service} is not responding or has removed this track.',
 };

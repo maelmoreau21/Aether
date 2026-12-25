@@ -111,7 +111,7 @@ where
 }
 
 /// [`scan_streaming`] limited to the top-level entries of `scope` (`None`: the whole library).
-/// The caller must publish a limited scan as partial: the rest of the library was not read.
+/// The caller must publish a limited scan with its scope: the rest of the library was not read.
 #[allow(clippy::too_many_arguments)]
 pub async fn scan_streaming_in<F, Fut>(
     root: &Path,

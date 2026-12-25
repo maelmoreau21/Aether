@@ -117,7 +117,7 @@ fn attempt<'a>(node: &'a str, scan: &'a str) -> ScanAttempt<'a> {
 }
 
 async fn publish(store: &IdentityStore, node: &str, scan: &str) -> Publication {
-    publish_fenced_scan(store, attempt(node, scan), Path::new(ROOT), true)
+    publish_fenced_scan(store, attempt(node, scan), Path::new(ROOT), true, None)
         .await
         .unwrap()
 }
@@ -344,9 +344,15 @@ async fn aborted_publication_leaves_nothing_and_the_next_attempt_publishes_once(
     .await;
     failpoint::arm(&failed, Action::Fail);
     assert!(
-        publish_fenced_scan(&store, attempt("local", &failed), Path::new(ROOT), true)
-            .await
-            .is_err()
+        publish_fenced_scan(
+            &store,
+            attempt("local", &failed),
+            Path::new(ROOT),
+            true,
+            None
+        )
+        .await
+        .is_err()
     );
     assert_eq!(inventory(&store).await, before, "zero partial publication");
 
@@ -360,7 +366,7 @@ async fn aborted_publication_leaves_nothing_and_the_next_attempt_publishes_once(
         let store = store.clone();
         let hung = hung.clone();
         tokio::spawn(async move {
-            publish_fenced_scan(&store, attempt("local", &hung), Path::new(ROOT), true).await
+            publish_fenced_scan(&store, attempt("local", &hung), Path::new(ROOT), true, None).await
         })
     };
     reached.notify.notified().await;
@@ -513,7 +519,7 @@ async fn postgres_brutal_stop_mid_publication_then_the_other_core_publishes_once
         let a = a.clone();
         let scan = scan.clone();
         tokio::spawn(async move {
-            publish_fenced_scan(&a, attempt("local", &scan), Path::new(ROOT), true).await
+            publish_fenced_scan(&a, attempt("local", &scan), Path::new(ROOT), true, None).await
         })
     };
     reached.notify.notified().await;

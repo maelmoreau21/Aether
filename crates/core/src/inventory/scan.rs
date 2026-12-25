@@ -275,6 +275,36 @@ pub async fn ingest(
     Ok(())
 }
 
+/// Staged instead of the subtitles of a file whose published ones are the same. Their text is
+/// by far the largest part of a scan: an unchanged library must not write it again.
+pub(super) const SUBTITLES_UNCHANGED: &str = "null";
+
+async fn staged_subtitles(
+    tx: &mut sqlx::Transaction<'_, sqlx::Any>,
+    library_id: &str,
+    file: &crate::node::scanner::ScannedFile,
+) -> Result<String, sqlx::Error> {
+    let subtitles = json!(file.subtitles).to_string();
+    if file.subtitles.is_empty() {
+        return Ok(subtitles);
+    }
+    let published: i64 = query_scalar(
+        "SELECT COUNT(*) FROM inventory_assets a \
+            JOIN inventory_subtitles t ON t.asset_id=a.id \
+            WHERE a.library_id=? AND a.relative_path=? AND t.subtitles_json=?",
+    )
+    .bind(library_id)
+    .bind(&file.relative_path)
+    .bind(&subtitles)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(if published == 0 {
+        subtitles
+    } else {
+        SUBTITLES_UNCHANGED.into()
+    })
+}
+
 pub async fn clean_staging(store: &IdentityStore, scan_id: &str) -> Result<(), sqlx::Error> {
     query("DELETE FROM scan_batch_receipts WHERE scan_id=?")
         .bind(scan_id)
@@ -459,7 +489,9 @@ async fn stage(
         };
 
         let external_ids_json = json!(file.external_ids).to_string();
+        let subtitles_json = staged_subtitles(&mut tx, library_id, file).await?;
 
+        // One statement per file: every further UPDATE would write the whole row again.
         query(
             "INSERT INTO scan_staging_files (
                 scan_id, library_id, relative_path, size, modified_ns, mime,
@@ -469,8 +501,8 @@ async fn stage(
                 series_identity_key, series_title, series_year, series_external_ids_json,
                 series_editorial_json, series_poster_path, series_poster_size,
                 series_poster_modified_ns, series_poster_mime, series_poster_priority,
-                season_number, episode_number
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                season_number, episode_number, artwork_json, subtitles_json, audios_json
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(scan_id, relative_path) DO UPDATE SET
                 size=excluded.size, modified_ns=excluded.modified_ns, mime=excluded.mime,
                 title=excluded.title, year=excluded.year, identity_key=excluded.identity_key,
@@ -491,7 +523,9 @@ async fn stage(
                 series_poster_mime=excluded.series_poster_mime,
                 series_poster_priority=excluded.series_poster_priority,
                 season_number=excluded.season_number,
-                episode_number=excluded.episode_number",
+                episode_number=excluded.episode_number,
+                artwork_json=excluded.artwork_json, subtitles_json=excluded.subtitles_json,
+                audios_json=excluded.audios_json",
         )
         .bind(scan_id)
         .bind(library_id)
@@ -526,22 +560,11 @@ async fn stage(
         .bind(series_poster_priority)
         .bind(file.season_number.map(i64::from))
         .bind(file.episode_number.map(i64::from))
+        .bind(json!(file.artwork).to_string())
+        .bind(&subtitles_json)
+        .bind(json!(file.audios).to_string())
         .execute(&mut *tx)
         .await?;
-
-        query("UPDATE scan_staging_files SET artwork_json=? WHERE scan_id=? AND relative_path=?")
-            .bind(json!(file.artwork).to_string())
-            .bind(scan_id)
-            .bind(&file.relative_path)
-            .execute(&mut *tx)
-            .await?;
-        query("UPDATE scan_staging_files SET subtitles_json=?,audios_json=? WHERE scan_id=? AND relative_path=?")
-            .bind(json!(file.subtitles).to_string())
-            .bind(json!(file.audios).to_string())
-            .bind(scan_id)
-            .bind(&file.relative_path)
-            .execute(&mut *tx)
-            .await?;
         // A malformed or absent fingerprint only means "no rename hint" for this file.
         if let Some(fingerprint) = file
             .content_fingerprint

@@ -17,6 +17,11 @@ use wasmi::{
 
 pub const DEFAULT_MAX_HTTP_REQUESTS: usize = 10;
 pub const DEFAULT_MAX_RESPONSE_SIZE: usize = 2_097_152; // 2 MiB
+/// CPU budget added for every byte of an HTTP response handed to the guest. Bodies cross the
+/// broker as JSON byte arrays, which cost an optimized guest about 1 100 units per byte to read:
+/// a fixed budget made every long series fail, at every retry. The request count, the response
+/// size and [`INVOCATION_TIMEOUT_SECS`] still bound the whole run.
+const FUEL_PER_RESPONSE_BYTE: u64 = 1_500;
 pub const DEFAULT_HTTP_TIMEOUT_SECS: u64 = 6;
 // Ten bounded HTTP requests plus compilation/serialization, below the Web request deadline.
 pub const INVOCATION_TIMEOUT_SECS: u64 = 65;
@@ -556,6 +561,10 @@ fn execute_inner(
                 );
             }
 
+            let received = result.as_ref().map_or(0, |response| response.body.len()) as u64;
+            if let Ok(left) = caller.get_fuel() {
+                let _ = caller.set_fuel(left.saturating_add(received * FUEL_PER_RESPONSE_BYTE));
+            }
             let packed = write_host_result_to_guest(&mut caller, result);
             if packed == 0 {
                 let err_res: Result<HostHttpResponse, HostHttpError> = Err(HostHttpError {

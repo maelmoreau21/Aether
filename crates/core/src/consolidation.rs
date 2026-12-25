@@ -275,7 +275,9 @@ pub async fn sync_work_summary_tx(
     work_id: &str,
 ) -> Result<(), sqlx::Error> {
     let row = query(
-        "SELECT kind, title, title_sort, year, external_ids_json, editorial_json, manual_json, added_at \
+        "SELECT kind, title, title_sort, year, external_ids_json, editorial_json, manual_json, added_at, \
+                display_title_sort, effective_year, max_height, codecs_csv, languages_csv, genres_csv, \
+                has_available_asset, season_count_cached, episode_count_cached \
          FROM inventory_works WHERE id = ?",
     )
     .bind(work_id)
@@ -486,37 +488,65 @@ pub async fn sync_work_summary_tx(
             added_at
         };
 
-    query(
-        "UPDATE inventory_works \
-         SET display_title_sort = ?, effective_year = ?, max_height = ?, \
-             codecs_csv = ?, languages_csv = ?, genres_csv = ?, \
-             has_available_asset = ?, season_count_cached = ?, episode_count_cached = ?, \
-             added_at = COALESCE(?, added_at) \
-         WHERE id = ?",
-    )
-    .bind(&display_title_sort)
-    .bind(effective_year)
-    .bind(max_height)
-    .bind(&codecs_csv)
-    .bind(&languages_csv)
-    .bind(&genres_csv)
-    .bind(has_available_asset)
-    .bind(season_count)
-    .bind(episode_count)
-    .bind(effective_added_at)
-    .bind(work_id)
-    .execute(&mut *tx)
-    .await?;
+    // Every scan comes here for every series: an unchanged summary is not written again.
+    let unchanged = row.get::<String, _>("display_title_sort") == display_title_sort
+        && row.get::<Option<i64>, _>("effective_year") == effective_year
+        && row.get::<i64, _>("max_height") == max_height
+        && row.get::<String, _>("codecs_csv") == codecs_csv
+        && row.get::<String, _>("languages_csv") == languages_csv
+        && row.get::<String, _>("genres_csv") == genres_csv
+        && row.get::<i64, _>("has_available_asset") == has_available_asset
+        && row.get::<i64, _>("season_count_cached") == season_count
+        && row.get::<i64, _>("episode_count_cached") == episode_count
+        && (effective_added_at.is_none() || effective_added_at == added_at);
+    if !unchanged {
+        query(
+            "UPDATE inventory_works \
+             SET display_title_sort = ?, effective_year = ?, max_height = ?, \
+                 codecs_csv = ?, languages_csv = ?, genres_csv = ?, \
+                 has_available_asset = ?, season_count_cached = ?, episode_count_cached = ?, \
+                 added_at = COALESCE(?, added_at) \
+             WHERE id = ?",
+        )
+        .bind(&display_title_sort)
+        .bind(effective_year)
+        .bind(max_height)
+        .bind(&codecs_csv)
+        .bind(&languages_csv)
+        .bind(&genres_csv)
+        .bind(has_available_asset)
+        .bind(season_count)
+        .bind(episode_count)
+        .bind(effective_added_at)
+        .bind(work_id)
+        .execute(&mut *tx)
+        .await?;
+    }
 
     // Original titles feed the search index next to the translated ones.
     crate::translations::search::refresh(&mut *tx, work_id).await?;
 
     // Sync normalized external IDs table
+    let ext_ids = extract_external_ids_from_json(&external_ids_json, manual_json.as_deref());
+    let wanted: BTreeSet<(String, String, String)> = ext_ids
+        .iter()
+        .map(|(provider, ext_id)| (kind.clone(), provider.to_string(), ext_id.to_string()))
+        .collect();
+    let stored: BTreeSet<(String, String, String)> = query_as(
+        "SELECT kind, provider, external_id FROM media_work_external_ids WHERE work_id = ?",
+    )
+    .bind(work_id)
+    .fetch_all(&mut *tx)
+    .await?
+    .into_iter()
+    .collect();
+    if stored == wanted {
+        return Ok(());
+    }
     query("DELETE FROM media_work_external_ids WHERE work_id = ?")
         .bind(work_id)
         .execute(&mut *tx)
         .await?;
-    let ext_ids = extract_external_ids_from_json(&external_ids_json, manual_json.as_deref());
     for (provider, ext_id) in ext_ids {
         query(
             "INSERT INTO media_work_external_ids(work_id, kind, provider, external_id) \

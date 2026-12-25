@@ -754,7 +754,7 @@ async fn enqueue_one(
             // re-verifies attempt, lease and owner, and serializes the library across Cores.
             let _effects = crate::task_engine::EFFECT_GATE.lock().await;
             let attempt = inventory::ScanAttempt { library_id: &job_id, node_id: "local", scan_id: &scan_id };
-            if inventory::publish_fenced_scan(&store, attempt, &root, report.complete && scope.is_none()).await?
+            if inventory::publish_fenced_scan(&store, attempt, &root, report.complete, scope).await?
                 == inventory::Publication::Fenced
             {
                 return Err("Tentative de scan expirée".into());

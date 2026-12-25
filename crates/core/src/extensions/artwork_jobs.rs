@@ -29,6 +29,9 @@ pub(super) struct Input {
 /// A work handled by an automatic pass is asked again after this delay at most, so
 /// images published later by the providers are still picked up.
 const AUTO_RETRY_AFTER: i64 = 30 * 86_400;
+/// Next try after an answer that asking again soon would not change: the extension itself
+/// failed on it, or the provider left these seasons out.
+const SAME_ANSWER_RETRY_AFTER: i64 = 86_400;
 /// Images already present for a work: provider pool, files beside the media, legacy poster.
 async fn present_kinds(
     auth: &AuthState,
@@ -574,10 +577,15 @@ pub(super) async fn episode_stills_tick(auth: &AuthState) -> Result<bool, Error>
         let proposal = match response {
             Ok(Json(body)) => body.get("proposal").cloned().unwrap_or(Value::Null),
             Err((StatusCode::CONFLICT, _)) => return Ok(false),
-            Err(_) => {
+            Err((status, _)) => {
+                let retry_after = if status == StatusCode::UNPROCESSABLE_ENTITY {
+                    SAME_ANSWER_RETRY_AFTER
+                } else {
+                    3600
+                };
                 for (ep_id, _, _, _) in &pending_episodes {
-                    mark_auto_attempt_at(auth, ep_id, EPISODE_STILL_MODE, retry_cutoff + 3600)
-                        .await?;
+                    let attempt = retry_cutoff + retry_after;
+                    mark_auto_attempt_at(auth, ep_id, EPISODE_STILL_MODE, attempt).await?;
                 }
                 return Ok(false);
             }
@@ -702,9 +710,9 @@ pub(super) async fn episode_stills_tick(auth: &AuthState) -> Result<bool, Error>
                 mark_auto_attempt(auth, ep_id, EPISODE_STILL_MODE).await?;
             } else {
                 // The provider did not return episode data for this season (e.g. a provider without
-                // episode stills or a truncated response): back off for 6 hours instead of 30 days.
-                mark_auto_attempt_at(auth, ep_id, EPISODE_STILL_MODE, retry_cutoff + 6 * 3600)
-                    .await?;
+                // episode stills or a truncated response): back off for a day instead of 30 days.
+                let attempt = retry_cutoff + SAME_ANSWER_RETRY_AFTER;
+                mark_auto_attempt_at(auth, ep_id, EPISODE_STILL_MODE, attempt).await?;
             }
         }
         if populated > 0 {

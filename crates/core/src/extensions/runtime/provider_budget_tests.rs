@@ -100,3 +100,47 @@ fn tvdb_guest_search_details_and_images_fit_core_wasmi_budget() {
     assert_eq!(images.as_array().unwrap().len(), 1);
     assert_eq!(images[0]["imageType"], "poster");
 }
+
+/// A long series: nine seasons of episodes whose guest stars make up most of the 4.5 MB received.
+#[test]
+#[ignore = "requires MEDIA_TEST_TMDB_WASM pointing to the optimized external TMDb guest"]
+fn tmdb_guest_details_of_a_long_series_fit_core_wasmi_budget() {
+    let wasm =
+        std::fs::read(std::env::var_os("MEDIA_TEST_TMDB_WASM").expect("set MEDIA_TEST_TMDB_WASM"))
+            .unwrap();
+    let guest = json!({"character":"Synthetic character (voice)","credit_id":"0123456789abcdef01234567","order":1,"adult":false,"gender":2,"id":1,"known_for_department":"Acting","name":"Synthetic Person","original_name":"Synthetic Person","popularity":1.234,"profile_path":"/synthetic-profile-picture.jpg"});
+    let episodes: Vec<_> = (1..=30)
+        .map(|number| json!({"episode_number":number,"name":format!("Episode {number}"),"overview":"Synthetic plot. ".repeat(20),"still_path":format!("/still-{number}.jpg"),"guest_stars":vec![&guest; 60]}))
+        .collect();
+    let season = serde_json::to_vec(&json!({"name":"Season","episodes":episodes})).unwrap();
+    let seasons: Vec<_> = (1..=22)
+        .map(|number| json!({"season_number":number}))
+        .collect();
+    let url = |path: String| format!("https://api.themoviedb.org/3/{path}api_key=synthetic");
+    let mut responses = vec![(
+        url("tv/42?language=fr-FR&append_to_response=credits%2Cexternal_ids&".into()),
+        serde_json::to_vec(&json!({"name":"Synthetic","seasons":seasons})).unwrap(),
+    )];
+    responses.extend((1..DEFAULT_MAX_HTTP_REQUESTS).map(|number| {
+        let path = format!("tv/42/season/{number}?language=fr-FR&");
+        (url(path), season.clone())
+    }));
+    let _guard = OfflineResponses;
+    TEST_HTTP_SEQUENCE.with(|queue| *queue.borrow_mut() = Some(responses.into()));
+    let mut invocation = Invocation::new(
+        STANDARD.encode(wasm),
+        ExtensionRequest {
+            api_version: 1,
+            operation: "metadata.details".into(),
+            input: json!({"id":"42","mediaType":"tv_show","config":{"api_key":"synthetic"}}),
+        },
+    );
+    invocation.allowed_hosts = vec!["api.themoviedb.org".into()];
+    let details = execute(invocation)
+        .expect("TMDb guest must fit actual Core Wasmi limits")
+        .result;
+    assert_eq!(
+        details["seasons"][0]["episodes"][0]["stillUrl"],
+        "https://image.tmdb.org/t/p/original/still-1.jpg"
+    );
+}

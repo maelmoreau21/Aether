@@ -587,6 +587,7 @@ pub(super) async fn receive_scan_complete(
             attempt,
             root_path,
             comp.finished.complete,
+            None,
         )
         .await
         {

@@ -656,6 +656,18 @@ async fn music_scan_metadata_stable_identity_and_range() {
             .unwrap(),
         id
     );
+    // Nothing changed: nothing is written.
+    query("CREATE TRIGGER frozen_tracks BEFORE UPDATE ON music_tracks BEGIN SELECT RAISE(ABORT,'track rewritten'); END")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    crate::music::scan(&store, "music", &root, &cancel)
+        .await
+        .unwrap();
+    query("DROP TRIGGER frozen_tracks")
+        .execute(&store.pool)
+        .await
+        .unwrap();
     // A scan of an unchanged track preserves provider lyrics, but an actual
     // local sidecar replaces them and removing it does not revive stale data.
     query("INSERT INTO extension_publishers(id,public_key) VALUES('scan-publisher','fixture')")

@@ -1,7 +1,8 @@
 //! Real-time monitoring of the libraries on this machine. Every minute or so the folders are
 //! listed (names, sizes and times, no file opened) and compared with what the last successful
-//! scan covered. A library is scanned only when something changed, and only in the top-level
-//! folders concerned. Libraries of remote Nodes keep the periodic scan of `scheduler`.
+//! scan covered. A library is scanned only when something changed (files added, modified or
+//! removed), and only in the top-level folders concerned. Libraries of remote Nodes keep the
+//! periodic scan of `scheduler`.
 use crate::{auth::AuthState, scans::ScanJobs};
 use media_node::scanner::{Scope, Snapshot};
 use std::{
@@ -40,9 +41,10 @@ struct Watched {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Change {
     None,
-    /// Files added or modified in these top-level entries.
+    /// Files added, modified or removed in these top-level entries. A move between two folders
+    /// changes both, so the scan that covers them can tell it from a removal.
     Within(Scope),
-    /// Never scanned, or a file disappeared. Telling a removal from a move needs a whole scan.
+    /// Never scanned.
     Whole,
 }
 
@@ -57,14 +59,13 @@ fn compare(scanned: Option<&Snapshot>, settled: &Snapshot) -> Change {
     let Some(scanned) = scanned else {
         return Change::Whole;
     };
-    if scanned.keys().any(|file| !settled.contains_key(file)) {
-        return Change::Whole;
-    }
-    let scope: Scope = settled
+    let written = settled
         .iter()
-        .filter(|(file, entry)| scanned.get(file) != Some(entry))
-        .map(|(_, entry)| entry.top)
-        .collect();
+        .filter(|(file, entry)| scanned.get(file) != Some(entry));
+    let removed = scanned
+        .iter()
+        .filter(|(file, _)| !settled.contains_key(file));
+    let scope: Scope = written.chain(removed).map(|(_, entry)| entry.top).collect();
     if scope.is_empty() {
         Change::None
     } else {
@@ -282,16 +283,38 @@ mod tests {
         watch.finish("tv", seen, 2);
         assert!(!watch.needs_scan("tv", 2));
 
-        // A removal needs a whole scan, once confirmed by a second listing.
+        // So does a removal, once confirmed by a second listing.
         std::fs::remove_file(&added).unwrap();
         watch.observe("tv", root, list(root));
         assert!(!watch.needs_scan("tv", 3));
         watch.observe("tv", root, list(root));
         assert!(watch.needs_scan("tv", 3));
         let seen = watch.begin("tv", true);
-        assert!(seen.as_ref().unwrap().scope.is_none());
+        let only_b = Some(Scope::from([top_level_key("B".as_ref())]));
+        assert_eq!(seen.as_ref().unwrap().scope, only_b);
         watch.finish("tv", seen, 3);
         assert!(!watch.needs_scan("tv", 3));
+
+        // A converted episode (the old file gone, a new one in its place) stays in its folder.
+        std::fs::remove_file(root.join("B").join("S01E01.mkv")).unwrap();
+        std::fs::write(root.join("B").join("S01E01.mp4"), b"converted").unwrap();
+        watch.observe("tv", root, list(root));
+        watch.observe("tv", root, list(root));
+        let seen = watch.begin("tv", true);
+        assert_eq!(seen.as_ref().unwrap().scope, only_b);
+        watch.finish("tv", seen, 3);
+
+        // A move between two folders is read in both.
+        std::fs::rename(
+            root.join("B").join("S01E01.mp4"),
+            root.join("A").join("S01E03.mp4"),
+        )
+        .unwrap();
+        watch.observe("tv", root, list(root));
+        watch.observe("tv", root, list(root));
+        let seen = watch.begin("tv", true);
+        assert_eq!(seen.as_ref().unwrap().scope.as_ref().unwrap().len(), 2);
+        watch.finish("tv", seen, 3);
 
         // Files the scan ignores never trigger anything.
         std::fs::write(root.join("A").join("S01E02.mkv.part"), b"x").unwrap();
@@ -403,6 +426,7 @@ mod tests {
         std::fs::remove_file(root.join("Alpha/Alpha S01E01.mkv")).unwrap();
         pass(&auth, &root, &jobs).await.unwrap();
         pass(&auth, &root, &jobs).await.unwrap();
+        assert!(jobs.watch.begin("tv", true).unwrap().scope.is_some());
         tick(now + 300).await;
         assert_eq!(
             available().await,

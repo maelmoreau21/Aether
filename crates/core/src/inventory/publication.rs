@@ -5,9 +5,13 @@ use super::fence::{Effect, Hold, Publication, ScanAttempt};
 use super::{decode, id};
 use crate::database::{query, query_as, query_scalar};
 use crate::identity::IdentityStore;
+use crate::node::scanner::{Scope, top_level_key};
 use serde_json::{Value, json};
 use sqlx::Row;
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 /// Publish a staged scan without attempt fencing: tests and in-process tooling only. Scan
 /// executors publish with [`publish_fenced_scan`].
@@ -18,7 +22,21 @@ pub async fn publish_staged_scan(
     root: &Path,
     complete: bool,
 ) -> Result<(), sqlx::Error> {
-    publish(store, None, scan_id, library_id, root, complete)
+    publish(store, None, scan_id, library_id, root, complete, None)
+        .await
+        .map(drop)
+}
+
+/// [`publish_staged_scan`] of a scan that read everything in the top-level entries of `scope`
+/// and nothing else.
+pub async fn publish_staged_folders(
+    store: &IdentityStore,
+    scan_id: &str,
+    library_id: &str,
+    root: &Path,
+    scope: &Scope,
+) -> Result<(), sqlx::Error> {
+    publish(store, None, scan_id, library_id, root, true, Some(scope))
         .await
         .map(drop)
 }
@@ -26,11 +44,15 @@ pub async fn publish_staged_scan(
 /// Publish the staged scan of `attempt` in ONE transaction that first re-verifies, inside it,
 /// that the attempt still owns the scan (see [`super::fence`]) and records the publication.
 /// Nothing is written unless the outcome is [`Publication::Published`].
+///
+/// With `complete`, what the scan did not find is gone; `scope` limits that conclusion to the
+/// top-level entries the scan read (`None`: the whole library).
 pub async fn publish_fenced_scan(
     store: &IdentityStore,
     attempt: ScanAttempt<'_>,
     root: &Path,
     complete: bool,
+    scope: Option<&Scope>,
 ) -> Result<Publication, sqlx::Error> {
     publish(
         store,
@@ -39,9 +61,143 @@ pub async fn publish_fenced_scan(
         attempt.library_id,
         root,
         complete,
+        scope,
     )
     .await
 }
+
+/// Whether a scan limited to `scope` (`None`: the whole library) read this path.
+pub(super) fn covered(scope: Option<&Scope>, relative_path: &str) -> bool {
+    let top = relative_path.split('/').next().unwrap_or(relative_path);
+    scope.is_none_or(|scope| scope.contains(&top_level_key(top.as_ref())))
+}
+
+/// The pictures of a library as the catalogue holds them. The files of a series all report the
+/// same ones, at every scan: only a real difference is written.
+struct Pictures {
+    known: HashMap<(String, String), Picture>,
+    /// `(work, path)` of the pictures this scan found.
+    found: HashSet<(String, String)>,
+}
+
+#[derive(PartialEq)]
+struct Picture {
+    size: i64,
+    modified_ns: String,
+    mime: String,
+    /// `None`: artwork, whose stored priority is not compared.
+    priority: Option<i64>,
+    role: String,
+    available: bool,
+}
+
+impl Pictures {
+    async fn load(
+        tx: &mut sqlx::Transaction<'_, sqlx::Any>,
+        library_id: &str,
+        root_snapshot: &str,
+    ) -> Result<Self, sqlx::Error> {
+        let rows = query(
+            "SELECT work_id,relative_path,size,modified_ns,mime,priority,role,available \
+                FROM inventory_images WHERE library_id=? AND root_snapshot=?",
+        )
+        .bind(library_id)
+        .bind(root_snapshot)
+        .fetch_all(&mut **tx)
+        .await?;
+        let known = rows
+            .iter()
+            .map(|row| {
+                (
+                    (row.get("work_id"), row.get("relative_path")),
+                    Picture {
+                        size: row.get("size"),
+                        modified_ns: row.get("modified_ns"),
+                        mime: row.get("mime"),
+                        priority: Some(row.get("priority")),
+                        role: row.get("role"),
+                        available: row.get::<i64, _>("available") == 1,
+                    },
+                )
+            })
+            .collect();
+        Ok(Self {
+            known,
+            found: HashSet::new(),
+        })
+    }
+
+    /// `picture.priority` is only given for posters, which keep the role they already have.
+    async fn found(
+        &mut self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Any>,
+        library_id: &str,
+        root_snapshot: &str,
+        work_id: &str,
+        path: &str,
+        mut picture: Picture,
+    ) -> Result<(), sqlx::Error> {
+        let key = (work_id.to_owned(), path.to_owned());
+        self.found.insert(key.clone());
+        if let Some(known) = self.known.get(&key) {
+            if picture.priority.is_some() {
+                picture.role.clone_from(&known.role);
+            } else {
+                picture.priority = known.priority;
+            }
+            if *known == picture {
+                return Ok(());
+            }
+        }
+        query(
+            "INSERT INTO inventory_images(id,work_id,library_id,root_snapshot,relative_path,size,modified_ns,mime,priority,available,role) \
+             VALUES(?,?,?,?,?,?,?,?,?,1,?) ON CONFLICT(work_id,root_snapshot,relative_path) DO UPDATE \
+             SET size=excluded.size,modified_ns=excluded.modified_ns,mime=excluded.mime,priority=excluded.priority,available=1,role=excluded.role",
+        )
+        .bind(id())
+        .bind(work_id)
+        .bind(library_id)
+        .bind(root_snapshot)
+        .bind(path)
+        .bind(picture.size)
+        .bind(&picture.modified_ns)
+        .bind(&picture.mime)
+        .bind(picture.priority.unwrap_or(ARTWORK_PRIORITY))
+        .bind(&picture.role)
+        .execute(&mut **tx)
+        .await?;
+        self.known.insert(key, picture);
+        Ok(())
+    }
+
+    /// After a complete scan: the pictures it did not find are gone.
+    async fn sweep(
+        self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Any>,
+        library_id: &str,
+        root_snapshot: &str,
+        scope: Option<&Scope>,
+    ) -> Result<(), sqlx::Error> {
+        for (key, picture) in &self.known {
+            if picture.available && !self.found.contains(key) && covered(scope, &key.1) {
+                query("UPDATE inventory_images SET available=0 WHERE work_id=? AND root_snapshot=? AND relative_path=?")
+                    .bind(&key.0)
+                    .bind(root_snapshot)
+                    .bind(&key.1)
+                    .execute(&mut **tx)
+                    .await?;
+            }
+        }
+        query("UPDATE inventory_images SET available=0 WHERE library_id=? AND available=1 AND root_snapshot<>?")
+            .bind(library_id)
+            .bind(root_snapshot)
+            .execute(&mut **tx)
+            .await?;
+        Ok(())
+    }
+}
+
+const ARTWORK_PRIORITY: i64 = 100;
 
 async fn publish(
     store: &IdentityStore,
@@ -50,6 +206,7 @@ async fn publish(
     library_id: &str,
     root: &Path,
     complete: bool,
+    scope: Option<&Scope>,
 ) -> Result<Publication, sqlx::Error> {
     let mut conn = store.pool.acquire().await?;
     let mut tx = match fence {
@@ -122,6 +279,12 @@ async fn publish(
             .await?
             .unwrap_or_else(|| "incremental".into()),
     };
+    let encoded: String = query_scalar("SELECT options_json FROM libraries WHERE id=?")
+        .bind(library_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let options: crate::library_options::LibraryOptions = serde_json::from_str(&encoded)
+        .map_err(|_| sqlx::Error::Protocol("invalid library options".into()))?;
     let mut affected_work_ids = std::collections::BTreeSet::new();
 
     // A film or episode renamed or moved inside this library keeps its asset (and so its work, corrections and
@@ -133,15 +296,16 @@ async fn publish(
             library_id,
             &root_snapshot,
             lib_kind == "series",
+            scope,
         )
         .await?;
         affected_work_ids.extend(works);
     }
 
     if complete {
-        // Collect works whose available assets are about to be marked unavailable
-        let removed_works: Vec<String> = query_scalar(
-            "SELECT DISTINCT e.work_id 
+        // Files the catalogue holds and this scan did not find where it looked
+        let removed: Vec<(String, String, String)> = query_as(
+            "SELECT a.id, a.relative_path, e.work_id 
              FROM inventory_assets a 
              JOIN inventory_sources s ON s.id=a.source_id 
              JOIN inventory_versions v ON v.id=s.version_id 
@@ -155,37 +319,18 @@ async fn publish(
         .fetch_all(&mut *tx)
         .await?;
 
-        for w in removed_works {
-            affected_work_ids.insert(w);
+        for (asset, path, work) in removed {
+            if !covered(scope, &path) {
+                continue;
+            }
+            affected_work_ids.insert(work);
+            query("UPDATE inventory_assets SET available=0 WHERE id=?")
+                .bind(asset)
+                .execute(&mut *tx)
+                .await?;
         }
-
-        query(
-            "UPDATE inventory_assets 
-             SET available=0 
-             WHERE library_id=? AND available=1 AND relative_path NOT IN (
-                 SELECT relative_path FROM scan_staging_files WHERE scan_id=?
-             )",
-        )
-        .bind(library_id)
-        .bind(scan_id)
-        .execute(&mut *tx)
-        .await?;
-
-        query(
-            "UPDATE inventory_images 
-             SET available=0 
-             WHERE library_id=? AND available=1 AND relative_path NOT IN (
-                 SELECT poster_path FROM scan_staging_files WHERE scan_id=? AND poster_path IS NOT NULL
-                 UNION
-                 SELECT series_poster_path FROM scan_staging_files WHERE scan_id=? AND series_poster_path IS NOT NULL
-             )",
-        )
-        .bind(library_id)
-        .bind(scan_id)
-        .bind(scan_id)
-        .execute(&mut *tx)
-        .await?;
     }
+    let mut pictures = Pictures::load(&mut tx, library_id, &root_snapshot).await?;
 
     // Collect works whose assets had errors in this scan
     let error_works: Vec<String> = query_scalar(
@@ -210,7 +355,7 @@ async fn publish(
     query(
         "UPDATE inventory_assets 
          SET available=0 
-         WHERE library_id=? AND relative_path IN (
+         WHERE library_id=? AND available=1 AND relative_path IN (
              SELECT relative_path FROM scan_staging_issues WHERE scan_id=? AND kind='error' AND relative_path != ''
          )",
     )
@@ -404,7 +549,7 @@ async fn publish(
             let s_title_sort = s_title.to_lowercase();
 
             let existing_series = query(
-                "SELECT id, title, year, external_ids_json, editorial_json FROM inventory_works WHERE library_id=? AND identity_key=?",
+                "SELECT id, title, title_sort, kind, year, external_ids_json, editorial_json FROM inventory_works WHERE library_id=? AND identity_key=?",
             )
             .bind(library_id)
             .bind(&series_scoped_key)
@@ -426,14 +571,18 @@ async fn publish(
                     && has_invalid_nfo == 0
                     && !prev_is_nfo
                     && (prev_editorial != "{}" || prev_ext_ids != "{}");
-                if refresh_mode == "new_only"
+                let previous = (
+                    prev_title.clone(),
+                    prev_year,
+                    prev_ext_ids.clone(),
+                    row.get::<String, _>("title_sort"),
+                    prev_editorial.clone(),
+                );
+                let next = if refresh_mode == "new_only"
                     || (refresh_mode == "missing_metadata" && prev_is_nfo)
                     || (is_valid_nfo == 0 && has_invalid_nfo == 1 && prev_editorial != "{}")
                 {
-                    query("UPDATE inventory_works SET kind='series' WHERE id=?")
-                        .bind(&swid)
-                        .execute(&mut *tx)
-                        .await?;
+                    previous.clone()
                 } else if preserve_provider {
                     let merged_ext_ids = {
                         let mut merged =
@@ -454,27 +603,26 @@ async fn publish(
                         s_title.clone()
                     };
                     let keep_title_sort = keep_title.to_lowercase();
-                    let keep_year = prev_year.or(s_year);
-                    query(
-                        "UPDATE inventory_works SET title=?, year=?, external_ids_json=?, title_sort=?, editorial_json=?, kind='series' WHERE id=?",
+                    (
+                        keep_title,
+                        prev_year.or(s_year),
+                        merged_ext_ids,
+                        keep_title_sort,
+                        prev_editorial,
                     )
-                    .bind(&keep_title)
-                    .bind(keep_year)
-                    .bind(&merged_ext_ids)
-                    .bind(&keep_title_sort)
-                    .bind(&prev_editorial)
-                    .bind(&swid)
-                    .execute(&mut *tx)
-                    .await?;
                 } else {
+                    (s_title, s_year, s_ext_ids, s_title_sort, s_editorial)
+                };
+                if next != previous || row.get::<String, _>("kind") != "series" {
+                    let (title, year, external_ids, title_sort, editorial) = next;
                     query(
                         "UPDATE inventory_works SET title=?, year=?, external_ids_json=?, title_sort=?, editorial_json=?, kind='series' WHERE id=?",
                     )
-                    .bind(&s_title)
-                    .bind(s_year)
-                    .bind(&s_ext_ids)
-                    .bind(&s_title_sort)
-                    .bind(&s_editorial)
+                    .bind(title)
+                    .bind(year)
+                    .bind(external_ids)
+                    .bind(title_sort)
+                    .bind(editorial)
                     .bind(&swid)
                     .execute(&mut *tx)
                     .await?;
@@ -508,34 +656,25 @@ async fn publish(
                 let poster_mime: String = s_row.get("series_poster_mime");
                 let poster_priority: i64 = s_row.get("series_poster_priority");
 
-                if complete {
-                    query(
-                        "UPDATE inventory_images SET available=0 WHERE work_id=? AND root_snapshot=? AND relative_path != ?",
-                    )
-                    .bind(&series_work_id)
-                    .bind(&root_snapshot)
-                    .bind(&poster_path)
-                    .execute(&mut *tx)
-                    .await?;
+                if options.image_enabled("poster") {
+                    pictures
+                        .found(
+                            &mut tx,
+                            library_id,
+                            &root_snapshot,
+                            &series_work_id,
+                            &poster_path,
+                            Picture {
+                                size: poster_size,
+                                modified_ns: poster_modified_ns,
+                                mime: poster_mime,
+                                priority: Some(poster_priority),
+                                role: "poster".into(),
+                                available: true,
+                            },
+                        )
+                        .await?;
                 }
-
-                query(
-                    "INSERT INTO inventory_images(id, work_id, library_id, root_snapshot, relative_path, size, modified_ns, mime, priority, available)
-                     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-                     ON CONFLICT(work_id, root_snapshot, relative_path) DO UPDATE SET
-                        size=excluded.size, modified_ns=excluded.modified_ns, mime=excluded.mime, priority=excluded.priority, available=1",
-                )
-                .bind(id())
-                .bind(&series_work_id)
-                .bind(library_id)
-                .bind(&root_snapshot)
-                .bind(&poster_path)
-                .bind(poster_size)
-                .bind(&poster_modified_ns)
-                .bind(&poster_mime)
-                .bind(poster_priority)
-                .execute(&mut *tx)
-                .await?;
             }
         }
 
@@ -1049,7 +1188,7 @@ async fn publish(
     }
 
     // Unified single-pass keyset pagination for artwork and editorial across all staged files.
-    // LEFT JOIN with inventory_editorial and inventory_images eliminates thousands of redundant individual queries
+    // LEFT JOIN with inventory_editorial eliminates thousands of redundant individual queries
     // on unchanged media, reducing rescan publication time by over 90%.
     let mut last_staged_path = String::new();
     loop {
@@ -1057,15 +1196,13 @@ async fn publish(
             "SELECT s.artwork_json, s.relative_path, s.poster_path, s.poster_size, s.poster_modified_ns, s.poster_mime, s.poster_priority,
                     s.title, s.year, s.external_ids_json, s.editorial_outcome, s.editorial_json, s.editorial_path, s.editorial_priority,
                     a.id as asset_id, e.work_id,
-                    ed.fallback_json as curr_fallback, ed.nfo_json as curr_nfo, ed.nfo_path as curr_nfo_path, ed.nfo_priority as curr_nfo_priority,
-                    img.size as curr_img_size, img.modified_ns as curr_img_mod, img.priority as curr_img_prio, img.available as curr_img_avail
+                    ed.fallback_json as curr_fallback, ed.nfo_json as curr_nfo, ed.nfo_path as curr_nfo_path, ed.nfo_priority as curr_nfo_priority
              FROM scan_staging_files s
              JOIN inventory_assets a ON a.library_id=s.library_id AND a.relative_path=s.relative_path
              JOIN inventory_sources src ON src.id=a.source_id
              JOIN inventory_versions v ON v.id=src.version_id
              JOIN inventory_editions e ON e.id=v.edition_id
              LEFT JOIN inventory_editorial ed ON ed.asset_id=a.id
-             LEFT JOIN inventory_images img ON img.work_id=e.work_id AND img.root_snapshot=src.root_snapshot AND img.relative_path=s.poster_path
              WHERE s.scan_id=? AND s.relative_path > ?
              ORDER BY s.relative_path ASC
              LIMIT 250",
@@ -1111,46 +1248,48 @@ async fn publish(
                 } else {
                     (work_id.clone(), role.clone())
                 };
-                query("INSERT INTO inventory_images(id,work_id,library_id,root_snapshot,relative_path,size,modified_ns,mime,priority,available,role) VALUES(?,?,?,?,?,?,?,?,100,1,?) ON CONFLICT(work_id,root_snapshot,relative_path) DO UPDATE \
-                        SET size=excluded.size,modified_ns=excluded.modified_ns,mime=excluded.mime,available=1,role=excluded.role")
-                    .bind(id()).bind(owner).bind(library_id).bind(&root_snapshot).bind(&image.path).bind(image.size_bytes as i64).bind(&image.modified_ns).bind(&image.mime).bind(role).execute(&mut *tx).await?;
+                if !options.image_enabled(&role) {
+                    continue;
+                }
+                pictures
+                    .found(
+                        &mut tx,
+                        library_id,
+                        &root_snapshot,
+                        &owner,
+                        &image.path,
+                        Picture {
+                            size: image.size_bytes as i64,
+                            modified_ns: image.modified_ns.clone(),
+                            mime: image.mime.clone(),
+                            priority: None,
+                            role,
+                            available: true,
+                        },
+                    )
+                    .await?;
             }
             let poster_path: Option<String> = row.get("poster_path");
-            if let Some(poster_path) = poster_path {
-                let poster_size: i64 = row.get("poster_size");
-                let poster_modified_ns: String = row.get("poster_modified_ns");
-                let poster_mime: String = row.get("poster_mime");
-                let poster_priority: i64 = row.get("poster_priority");
-
-                let curr_img_size: Option<i64> = row.get("curr_img_size");
-                let curr_img_mod: Option<String> = row.get("curr_img_mod");
-                let curr_img_prio: Option<i64> = row.get("curr_img_prio");
-                let curr_img_avail: Option<i64> = row.get("curr_img_avail");
-
-                let poster_needs_update = curr_img_avail != Some(1)
-                    || curr_img_size != Some(poster_size)
-                    || curr_img_mod.as_deref() != Some(&poster_modified_ns)
-                    || curr_img_prio != Some(poster_priority);
-
-                if poster_needs_update {
-                    query(
-                        "INSERT INTO inventory_images(id,work_id,library_id,root_snapshot,relative_path,size,modified_ns,mime,priority,available) 
-                         VALUES(?,?,?,?,?,?,?,?,?,1) 
-                         ON CONFLICT(work_id,root_snapshot,relative_path) DO UPDATE SET 
-                            size=excluded.size, modified_ns=excluded.modified_ns, mime=excluded.mime, priority=excluded.priority, available=1",
+            if let Some(poster_path) = poster_path
+                && options.image_enabled("poster")
+            {
+                pictures
+                    .found(
+                        &mut tx,
+                        library_id,
+                        &root_snapshot,
+                        work_id,
+                        &poster_path,
+                        Picture {
+                            size: row.get("poster_size"),
+                            modified_ns: row.get("poster_modified_ns"),
+                            mime: row.get("poster_mime"),
+                            priority: Some(row.get("poster_priority")),
+                            role: "poster".into(),
+                            available: true,
+                        },
                     )
-                    .bind(id())
-                    .bind(work_id)
-                    .bind(library_id)
-                    .bind(&root_snapshot)
-                    .bind(&poster_path)
-                    .bind(poster_size)
-                    .bind(&poster_modified_ns)
-                    .bind(&poster_mime)
-                    .bind(poster_priority)
-                    .execute(&mut *tx)
                     .await?;
-                }
             }
 
             let asset_id: String = row.get("asset_id");
@@ -1228,19 +1367,19 @@ async fn publish(
         }
     }
 
+    if complete {
+        pictures
+            .sweep(&mut tx, library_id, &root_snapshot, scope)
+            .await?;
+    }
+
     // Every asset, edition and work of the scan is written but not committed.
     #[cfg(test)]
     super::fence::failpoint::hit(&mut tx, scan_id).await?;
     refresh_editorial_for_works(&mut tx, &affected_work_ids).await?;
-    let encoded: String = query_scalar("SELECT options_json FROM libraries WHERE id=?")
-        .bind(library_id)
-        .fetch_one(&mut *tx)
-        .await?;
-    let options: crate::library_options::LibraryOptions = serde_json::from_str(&encoded)
-        .map_err(|_| sqlx::Error::Protocol("invalid library options".into()))?;
     for role in ["poster", "backdrop", "logo", "thumb", "banner", "disc"] {
         if !options.image_enabled(role) {
-            query("UPDATE inventory_images SET available=0 WHERE library_id=? AND role=?")
+            query("UPDATE inventory_images SET available=0 WHERE library_id=? AND role=? AND available=1")
                 .bind(library_id)
                 .bind(role)
                 .execute(&mut *tx)
@@ -1248,16 +1387,21 @@ async fn publish(
         }
     }
 
-    // Publish text snapshots atomically with assets, including unchanged video files.
+    // Publish text snapshots atomically with assets, including unchanged video files. The outer
+    // joins leave out what is already published: PostgreSQL writes even a row it does not change.
     query(
         "INSERT INTO inventory_subtitles(asset_id,subtitles_json) SELECT a.id,f.subtitles_json \
             FROM scan_staging_files f \
             JOIN inventory_assets a ON a.library_id=f.library_id \
             AND a.relative_path=f.relative_path \
-            WHERE f.scan_id=? AND a.available=1 ON CONFLICT(asset_id) DO UPDATE \
+            LEFT JOIN inventory_subtitles t ON t.asset_id=a.id \
+            WHERE f.scan_id=? AND a.available=1 AND f.subtitles_json<>? \
+            AND (t.asset_id IS NULL OR t.subtitles_json<>f.subtitles_json) \
+            ON CONFLICT(asset_id) DO UPDATE \
             SET subtitles_json=excluded.subtitles_json",
     )
     .bind(scan_id)
+    .bind(super::scan::SUBTITLES_UNCHANGED)
     .execute(&mut *tx)
     .await?;
     query(
@@ -1265,7 +1409,10 @@ async fn publish(
             FROM scan_staging_files f \
             JOIN inventory_assets a ON a.library_id=f.library_id \
             AND a.relative_path=f.relative_path \
-            WHERE f.scan_id=? AND a.available=1 ON CONFLICT(asset_id) DO UPDATE \
+            LEFT JOIN inventory_audio t ON t.asset_id=a.id \
+            WHERE f.scan_id=? AND a.available=1 \
+            AND (t.asset_id IS NULL OR t.audios_json<>f.audios_json) \
+            ON CONFLICT(asset_id) DO UPDATE \
             SET audios_json=excluded.audios_json",
     )
     .bind(scan_id)
@@ -1278,7 +1425,9 @@ async fn publish(
             FROM scan_staging_fingerprints f \
             JOIN inventory_assets a ON a.library_id=f.library_id \
             AND a.relative_path=f.relative_path \
-            WHERE f.scan_id=? AND a.available=1 ON CONFLICT(asset_id) DO UPDATE \
+            LEFT JOIN inventory_asset_fingerprints t ON t.asset_id=a.id AND t.library_id=a.library_id \
+            AND t.size=a.size AND t.modified_ns=a.modified_ns AND t.fingerprint=f.fingerprint \
+            WHERE f.scan_id=? AND a.available=1 AND t.asset_id IS NULL ON CONFLICT(asset_id) DO UPDATE \
             SET library_id=excluded.library_id,size=excluded.size,modified_ns=excluded.modified_ns,fingerprint=excluded.fingerprint")
         .bind(scan_id).execute(&mut *tx).await?;
 

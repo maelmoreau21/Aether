@@ -935,12 +935,14 @@ pub(crate) async fn scan_fenced(
     }
     const SCAN_BATCH_SIZE: usize = 250;
     let pending = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::with_capacity(SCAN_BATCH_SIZE)));
+    let mut seen = std::collections::HashSet::new();
     let count = media_node::music::scan_with_exclusions_and_cache(
         root,
         cancel,
         &patterns,
         &scan_cache,
         |track| {
+            seen.insert(track.relative_path.clone());
             let store = store.clone();
             let library = library.to_owned();
             let root = root_snapshot.clone();
@@ -1001,11 +1003,22 @@ pub(crate) async fn scan_fenced(
     } else {
         crate::database::begin_write(&mut conn).await?
     };
-    query("UPDATE music_tracks SET available=0 WHERE library_id=? AND scan_id!=?")
-        .bind(library)
-        .bind(&scan)
-        .execute(&mut *tx)
-        .await?;
+    // Unchanged tracks keep the `scan_id` of the scan that wrote them: what is gone is what this
+    // one did not see.
+    let available: Vec<(String, String, String)> = query_as(
+        "SELECT id,root_snapshot,relative_path FROM music_tracks WHERE library_id=? AND available=1",
+    )
+    .bind(library)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (id, track_root, path) in available {
+        if track_root != root_snapshot || !seen.contains(&path) {
+            query("UPDATE music_tracks SET available=0 WHERE id=?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
     crate::automation::emit_music_snapshot(&mut tx, library, media_contracts::protocol::unix_now())
         .await?;
     crate::database::commit(tx).await?;
@@ -1044,12 +1057,61 @@ async fn prepare_track(
     Ok(track)
 }
 
+/// Whether the catalogue already holds exactly this track. `kept_lyrics`: the lyrics an extension
+/// supplied, which a file without lyrics does not erase.
+async fn is_published(
+    conn: &mut sqlx::AnyConnection,
+    library: &str,
+    root: &str,
+    track: &media_node::music::MusicTrack,
+    kept_lyrics: &str,
+) -> std::io::Result<bool> {
+    let row = query(
+        "SELECT size,modified_ns,title,artist,album,album_artist,track_number,disc_number,duration,\
+            codec,mime,lyrics,cover_path,cover_size,cover_modified_ns,cover_mime \
+            FROM music_tracks \
+            WHERE library_id=? AND root_snapshot=? AND relative_path=? AND available=1",
+    )
+    .bind(library)
+    .bind(root)
+    .bind(&track.relative_path)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(std::io::Error::other)?;
+    let Some(row) = row else {
+        return Ok(false);
+    };
+    let text = |column: &str| row.get::<String, _>(column);
+    let optional = |column: &str| row.get::<Option<String>, _>(column);
+    let number = |column: &str| row.get::<Option<i64>, _>(column);
+    let lyrics = text("lyrics");
+    Ok(row.get::<i64, _>("size") == track.size as i64
+        && text("modified_ns") == track.modified_ns
+        && text("title") == track.title
+        && text("artist") == track.artist
+        && text("album") == track.album
+        && text("album_artist") == track.album_artist
+        && number("track_number") == track.track_number
+        && number("disc_number") == track.disc_number
+        && row.get::<Option<f64>, _>("duration") == track.duration
+        && text("codec") == track.codec
+        && text("mime") == track.mime
+        && (lyrics == track.lyrics || (track.lyrics.is_empty() && lyrics == kept_lyrics))
+        && optional("cover_path") == track.cover_path
+        && number("cover_size") == track.cover_size.map(|size| size as i64)
+        && optional("cover_modified_ns") == track.cover_modified_ns
+        && optional("cover_mime") == track.cover_mime)
+}
+
+/// `stamp` writes the scan on an unchanged track too: the scan of a remote Node, whose tracks
+/// arrive one by one, finds the missing ones by it.
 async fn upsert_track(
     conn: &mut sqlx::AnyConnection,
     library: &str,
     root: &str,
     scan: &str,
     mut track: media_node::music::MusicTrack,
+    stamp: bool,
 ) -> std::io::Result<()> {
     edits::apply_to_scan(conn, library, root, &mut track).await?;
     // Preserve an externally supplied value only when its stored provenance still
@@ -1062,6 +1124,9 @@ async fn upsert_track(
                 && serde_json::from_str::<String>(value).ok().as_deref() == Some(text.as_str())
         })
         .unwrap_or_default();
+    if !stamp && is_published(conn, library, root, &track, &cached_text).await? {
+        return Ok(());
+    }
     query(
         "INSERT INTO music_tracks(id,library_id,root_snapshot,relative_path,size,modified_ns,\
             title,artist,album,album_artist,track_number,disc_number,duration,codec,mime,scan_id,\
@@ -1136,7 +1201,7 @@ async fn flush_tracks(
         .await
         .map_err(std::io::Error::other)?;
     for track in prepared {
-        upsert_track(&mut tx, library, root, scan, track).await?;
+        upsert_track(&mut tx, library, root, scan, track, false).await?;
     }
     crate::database::commit(tx)
         .await
@@ -1153,5 +1218,5 @@ pub async fn publish_track(
 ) -> std::io::Result<()> {
     let track = prepare_track(store, track).await?;
     let mut conn = store.pool.acquire().await.map_err(std::io::Error::other)?;
-    upsert_track(&mut conn, library, root, scan, track).await
+    upsert_track(&mut conn, library, root, scan, track, true).await
 }

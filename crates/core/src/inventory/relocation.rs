@@ -6,7 +6,9 @@
 //! - Same library only. Libraries carry their own permissions; nothing is ever matched, moved or
 //!   merged across libraries.
 //! - Only after a *complete* scan, so a path that is merely unreadable is never mistaken for a
-//!   path that vanished.
+//!   path that vanished. When the scan was limited to some folders, the available files of the
+//!   others are known to be present: they never vanish, and they count wherever a file "still
+//!   present" forbids a match.
 //! - A partial content fingerprint is a candidate, not an identity. It must be unique on both
 //!   sides (one vanished asset, one appeared file, no other staged file sharing it), the sizes
 //!   must be equal, the external identifiers must not contradict, and one independent signal must
@@ -17,7 +19,7 @@
 //! - Ambiguity of any kind (duplicates, two candidates, conflicting ids) relocates nothing: the
 //!   normal publication then creates a new work, which is always the safe outcome.
 use crate::database::{query, query_as, query_scalar};
-use crate::node::nfo::reconcile_ids;
+use crate::node::{nfo::reconcile_ids, scanner::Scope};
 use media_contracts::media::FilmMetadata;
 use sqlx::Row;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -205,8 +207,8 @@ struct VanishedInfo {
     series_work_key: Option<String>,
 }
 
-/// Detect and apply relocations for a complete scan of a films or series library, inside the
-/// publication transaction. Returns the applied relocations and the works whose editorial data
+/// Detect and apply relocations for a complete scan of a films or series library (or of the
+/// top-level entries of `scope`), inside the publication transaction. Returns the applied relocations and the works whose editorial data
 /// must be refreshed afterwards.
 ///
 /// Films: the work's key follows the file. Series: the episode keeps its (season, episode); its
@@ -218,6 +220,7 @@ pub(super) async fn apply(
     library_id: &str,
     root_snapshot: &str,
     series: bool,
+    scope: Option<&Scope>,
 ) -> Result<(Vec<Relocation>, BTreeSet<String>), sqlx::Error> {
     let nothing = || Ok((Vec::new(), BTreeSet::new()));
     let kind_filter = if series {
@@ -297,7 +300,7 @@ pub(super) async fn apply(
         ("film", "", "")
     };
     let vanished_rows = query(sqlx::AssertSqlSafe(format!(
-        "SELECT a.id,a.relative_path,a.size,a.modified_ns,w.id AS work_id,w.identity_key AS work_key,\
+        "SELECT a.id,a.relative_path,a.size,a.modified_ns,a.available,w.id AS work_id,w.identity_key AS work_key,\
                 w.external_ids_json,f.fingerprint{extra_select} \
          FROM inventory_assets a \
          JOIN inventory_sources s ON s.id=a.source_id \
@@ -315,6 +318,11 @@ pub(super) async fn apply(
     .bind(scan_id)
     .fetch_all(&mut **tx)
     .await?;
+    // A limited scan says nothing about the files of the other folders: those are still there.
+    let (vanished_rows, elsewhere): (Vec<_>, Vec<_>) = vanished_rows.into_iter().partition(|row| {
+        row.get::<i64, _>("available") == 0
+            || super::publication::covered(scope, &row.get::<String, _>("relative_path"))
+    });
     if vanished_rows.is_empty() {
         return nothing();
     }
@@ -344,7 +352,7 @@ pub(super) async fn apply(
         })
         .collect();
 
-    let duplicated: HashSet<String> = query_scalar::<_, String>(
+    let mut duplicated: HashSet<String> = query_scalar::<_, String>(
         "SELECT fingerprint FROM scan_staging_fingerprints WHERE scan_id=? GROUP BY fingerprint HAVING COUNT(*)>1",
     )
     .bind(scan_id)
@@ -352,6 +360,11 @@ pub(super) async fn apply(
     .await?
     .into_iter()
     .collect();
+    duplicated.extend(
+        elsewhere
+            .iter()
+            .filter_map(|row| row.get::<Option<String>, _>("fingerprint")),
+    );
     // Works that still have a file in this scan: their identifiers are not "free" to be claimed.
     let present_rows: Vec<(String,)> = query_as(
         "SELECT DISTINCT w.external_ids_json FROM inventory_works w \
@@ -369,6 +382,11 @@ pub(super) async fn apply(
     let present_ids: HashSet<(String, String)> = present_rows
         .iter()
         .flat_map(|(json,)| ids_of(json))
+        .chain(
+            elsewhere
+                .iter()
+                .flat_map(|row| ids_of(&row.get::<String, _>("external_ids_json"))),
+        )
         .filter(|(p, _)| RELIABLE.contains(&p.as_str()))
         .collect();
     // Series keys still used by a file of this scan (such a series cannot be re-keyed).
@@ -381,6 +399,7 @@ pub(super) async fn apply(
         .await?
         .into_iter()
         .map(|key| format!("{root_snapshot}\n{key}"))
+        .chain(elsewhere.iter().map(|row| row.get("series_work_key")))
         .collect()
     } else {
         HashSet::new()

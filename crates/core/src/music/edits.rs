@@ -186,10 +186,12 @@ pub(super) async fn apply_to_scan(
         cover_modified_ns: track.cover_modified_ns.take(),
         cover_mime: track.cover_mime.take(),
     };
-    query("UPDATE music_track_edits SET original_json=?,original_cover_path=? WHERE track_id=?")
-        .bind(serde_json::to_string(&tags).map_err(std::io::Error::other)?)
+    let original = serde_json::to_string(&tags).map_err(std::io::Error::other)?;
+    query("UPDATE music_track_edits SET original_json=?,original_cover_path=? WHERE track_id=? AND original_json<>?")
+        .bind(&original)
         .bind(&tags.cover_path)
         .bind(id)
+        .bind(&original)
         .execute(&mut *conn)
         .await
         .map_err(std::io::Error::other)?;

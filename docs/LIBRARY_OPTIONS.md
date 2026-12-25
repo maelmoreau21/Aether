@@ -12,6 +12,11 @@ options suivantes déclenchent désormais un traitement :
   pas un abonnement aux événements natifs du système de fichiers. La charge et
   le nombre de bibliothèques peuvent augmenter le délai. Les dossiers distants
   sont parcourus par leur Node ; les originaux restent en lecture seule.
+  Sur la machine du Core, un scan ne part que si des fichiers ont été ajoutés,
+  modifiés ou supprimés, et ne lit que les dossiers de premier niveau concernés
+  (plus un scan complet par jour et au démarrage). Un scan n'écrit en base que
+  ce qui a changé : sous-titres, images et fiches identiques ne sont pas
+  réécrits (`crates/core/tests/scan_writes.rs`).
   Depuis le 17 décembre 2026, les bibliothèques du Node local ne sont plus
   relues à chaque passage : le Core liste les dossiers environ toutes les
   minutes (noms, tailles et dates, sans ouvrir de fichier) et ne lance un scan

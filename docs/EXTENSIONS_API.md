@@ -331,6 +331,25 @@ l'ensemble. Le Core télécharge l'image par le même chemin protégé que les a
 conserve et la sert : le navigateur ne contacte jamais le fournisseur. Une photo choisie
 par l'administrateur ou présente dans le dossier de l'artiste reste prioritaire.
 
+### Musique en ligne (`music.online`)
+
+La permission `music.online` couvre deux opérations, accordées pour toutes les bibliothèques à
+l'installation :
+
+- `music.online.search` reçoit `{apiVersion, query, config}` et retourne un tableau de 50 titres au plus ;
+- `music.online.track` reçoit `{apiVersion, id, config}` et retourne un seul titre, celui de cet `id`.
+  Le Core l'appelle quand il n'a plus le titre en mémoire (dix minutes, ou après un redémarrage).
+
+Un titre est `{id, title, artist, album?, duration?, streamUrl, coverUrl?, pageUrl?}`. `id` : 128
+caractères au plus parmi lettres, chiffres, `.`, `_` et `-`. Les adresses sont en HTTPS ; `streamUrl`
+et `coverUrl` commencent sur un hôte déclaré dans `httpHosts`, qui peut rediriger (quatre fois au
+plus) vers une autre adresse publique. Un seul titre mal formé fait refuser toute la réponse.
+
+Le Core relaie le son (`audio/*` uniquement, plages comprises) et les pochettes (JPEG, PNG ou WebP,
+5 Mo au plus) sans les conserver ni les convertir : le navigateur ne contacte jamais le service.
+Seul `pageUrl`, le lien de crédit, y mène. N'utilisez que des services dont l'API officielle
+autorise l'écoute complète dans une application tierce.
+
 ### Correspondance musicale automatique
 
 Une recherche musicale automatique doit renvoyer un unique candidat avec un

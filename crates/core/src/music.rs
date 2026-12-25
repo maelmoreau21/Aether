@@ -19,6 +19,7 @@ use std::{collections::HashMap, path::Path as DiskPath, sync::atomic::AtomicBool
 
 mod artists;
 mod edits;
+mod online;
 #[cfg(test)]
 mod tests;
 
@@ -31,6 +32,15 @@ pub fn router(auth: AuthState) -> Router {
         .route("/api/v1/music/albums", get(list_albums))
         .route("/api/v1/music/artists", get(list_artists))
         .route("/api/v1/music/artists/image", get(artists::read))
+        .route("/api/v1/music/online", get(online::search))
+        .route(
+            "/api/v1/music/online/{service}/{id}/content",
+            get(online::content),
+        )
+        .route(
+            "/api/v1/music/online/{service}/{id}/cover",
+            get(online::cover),
+        )
         .route("/api/v1/music/tracks/{id}", get(read_detail))
         .route(
             "/api/v1/music/tracks/{id}/favorite",
@@ -216,6 +226,18 @@ async fn lyrics(
         json!({"text": text, "source": source, "provenance": provider.map(|(extension, id, _)| json!({"extensionId": extension, "providerId": id}))}),
     ))
 }
+/// Music libraries `l` an account can read; binds its id, its role, then its id again.
+const MUSIC_LIBRARY_ACCESS: &str = "FROM libraries l \
+    JOIN media_nodes n ON n.id=l.node_id \
+    WHERE l.kind='music' AND l.enabled=1 AND n.status!='revoked' \
+    AND NOT EXISTS(SELECT 1 FROM effective_parental_policies policy WHERE policy.user_id=? \
+    AND policy.allow_unrated=0) AND ((?='administrator' AND NOT EXISTS(SELECT 1 \
+    FROM libraries hx LEFT JOIN library_folders hxf ON hxf.library_id=hx.id \
+    AND hxf.active=1 LEFT JOIN libraries hxp ON hxp.id=hxf.parent_id WHERE hx.id=l.id \
+    AND COALESCE(hxp.options_json,hx.options_json) LIKE '%adminAccess__false%')) \
+    OR EXISTS(SELECT 1 FROM effective_library_permissions p WHERE p.library_id=l.id \
+    AND p.user_id=?))";
+
 async fn allowed(auth: &AuthState, headers: &HeaderMap, library: &str) -> Result<(), StatusCode> {
     let actor = auth.authenticate(headers).await?;
     allowed_actor(auth, &actor, library).await
@@ -225,23 +247,13 @@ async fn allowed_actor(
     actor: &crate::auth::Authenticated,
     library: &str,
 ) -> Result<(), StatusCode> {
-    let exists: i64 = query_scalar(
-        "SELECT COUNT(*) \
-            FROM libraries l \
-            JOIN media_nodes n ON n.id=l.node_id \
-            WHERE l.id=? AND l.kind='music' AND l.enabled=1 AND n.status!='revoked' \
-            AND NOT EXISTS(SELECT 1 FROM effective_parental_policies policy WHERE policy.user_id=? \
-            AND policy.allow_unrated=0) AND ((?='administrator' AND NOT EXISTS(SELECT 1 \
-            FROM libraries hx LEFT JOIN library_folders hxf ON hxf.library_id=hx.id \
-            AND hxf.active=1 LEFT JOIN libraries hxp ON hxp.id=hxf.parent_id WHERE hx.id=l.id \
-            AND COALESCE(hxp.options_json,hx.options_json) LIKE '%adminAccess__false%')) \
-            OR EXISTS(SELECT 1 FROM effective_library_permissions p WHERE p.library_id=l.id \
-            AND p.user_id=?))",
-    )
-    .bind(library)
+    let exists: i64 = query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) {MUSIC_LIBRARY_ACCESS} AND l.id=?"
+    )))
     .bind(&actor.user.id)
     .bind(actor.user.role.as_str())
     .bind(&actor.user.id)
+    .bind(library)
     .fetch_one(&auth.store.pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;

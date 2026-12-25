@@ -9,7 +9,8 @@
   const loved = $derived(isFavorite(track));
 </script>
 
-<button type="button" class="favorite" class:quiet aria-pressed={loved} onclick={() => toggleFavorite(track)} aria-label={$t('favorite_title', { title: track.title })} title={$t(loved ? 'remove_from_favourites' : 'add_to_favourites')}><Icon name="heart" {size} /></button>
+<!-- Hearts, like playlists, hold titles of the library. -->
+{#if !track.online}<button type="button" class="favorite" class:quiet aria-pressed={loved} onclick={() => toggleFavorite(track)} aria-label={$t('favorite_title', { title: track.title })} title={$t(loved ? 'remove_from_favourites' : 'add_to_favourites')}><Icon name="heart" {size} /></button>{/if}
 
 <style>
   button { display: grid; place-items: center; flex: none; width: 40px; height: 40px; min-height: 40px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--mu); cursor: pointer; transition: color var(--t-fast) ease, background-color var(--t-fast) ease, transform var(--t-fast) var(--ease), opacity var(--t-fast) ease; }

@@ -175,7 +175,7 @@
     }, $t('extension_uninstalled'));
   }
 
-  const permissionNames: Readonly<Record<string, string>> = translatedLabels({ 'metadata.read': 'view_metadata', 'metadata.write': 'edit_metadata', 'images': 'import_images', 'avatars': 'offer_avatars', 'providers': 'external_provider' });
+  const permissionNames: Readonly<Record<string, string>> = translatedLabels({ 'metadata.read': 'view_metadata', 'metadata.write': 'edit_metadata', 'images': 'import_images', 'avatars': 'offer_avatars', 'providers': 'external_provider', 'music.online': 'play_online_music' });
   const displayName = (name: string) => name.replace(/\s+\([^)]*\)$/, '');
   const shortDescription = (description: string) => description.split(' (')[0];
   const accessLabels = (permissions: string[]) => permissions.map(permission => permissionNames[permission] ?? permission).join(' · ');

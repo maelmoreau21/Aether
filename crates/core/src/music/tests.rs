@@ -422,24 +422,152 @@ async fn music_library_of_an_account() {
     .await;
 }
 
+/// An extension answering every call with the same two titles.
+fn online_package() -> (media_extension_sdk::Package, String) {
+    use base64::engine::general_purpose::STANDARD;
+    use ring::signature::KeyPair;
+    use sha2::Digest;
+    let titles = json!([
+        {"id":"abc1","title":"Loin d’ici","artist":"Someone","duration":200,
+            "streamUrl":"https://music.invalid/v1/abc1/stream","coverUrl":"https://music.invalid/abc1.jpg",
+            "pageUrl":"https://music.invalid/someone/abc1"},
+        {"id":"abc2","title":"Bare","artist":"Someone","streamUrl":"https://elsewhere.invalid/abc2"},
+    ]);
+    let answer = json!({"apiVersion":1,"result":titles}).to_string();
+    let data: String = answer.bytes().map(|b| format!("\\{b:02x}")).collect();
+    let wasm = wat::parse_str(format!(
+        r#"(module (memory (export "memory") 2) (data (i32.const 0) "{data}") (func (export "media_alloc") (param i32) (result i32) i32.const 65536) (func (export "media_run") (param i32 i32) (result i64) i64.const {}))"#,
+        answer.len()
+    ))
+    .unwrap();
+    // The same key every time: an installed package stays on disk and must not change under its version.
+    let key = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+    let mut package = media_extension_sdk::Package {
+        manifest: media_extension_sdk::Manifest {
+            api_version: 1,
+            id: "fixture-online".into(),
+            name: "Online fixture".into(),
+            version: "1.0.0".into(),
+            description: "Synthetic fixture".into(),
+            author: "Test".into(),
+            license: "MIT".into(),
+            repository: "https://example.invalid/fixture".into(),
+            permissions: vec!["music.online".into()],
+            http_hosts: vec!["music.invalid".into()],
+            ..Default::default()
+        },
+        publisher_id: "fixture-signing".into(),
+        wasm: STANDARD.encode(&wasm),
+        sha256: hex::encode(sha2::Sha256::digest(&wasm)),
+        signature: String::new(),
+        ml_dsa_signature: None,
+    };
+    package.signature = STANDARD.encode(key.sign(&package.signing_bytes().unwrap()).as_ref());
+    (package, STANDARD.encode(key.public_key().as_ref()))
+}
+
+async fn online_scenario(store: IdentityStore) {
+    let api = Api::new(store).await;
+    let reader = api.account("reader").await;
+    let status = async |path: &str| api.send(&reader, Method::GET, path, "", vec![]).await.0;
+    const SEARCH: &str = "/api/v1/music/online?q=loin";
+    const SOUND: &str = "/api/v1/music/online/fixture-online/abc1/content";
+
+    // No extension: nothing to show, and no error.
+    assert_eq!(api.get(&reader, SEARCH).await, json!({"providers":[]}));
+    assert_eq!(status(SOUND).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        status("/api/v1/music/online?q=a").await,
+        StatusCode::BAD_REQUEST
+    );
+
+    let (package, key) = online_package();
+    crate::extensions::install_internal_with_key(&api.store, package, &key)
+        .await
+        .unwrap();
+    let found = api.get(&reader, SEARCH).await;
+    let service = &found["providers"][0];
+    assert_eq!(service["name"], "Online fixture");
+    assert_eq!(service["failed"], false, "{found}");
+    assert_eq!(
+        service["items"][0],
+        json!({"id":"abc1","title":"Loin d’ici","artist":"Someone","album":"","duration":200.0,
+            "contentUrl":SOUND,"coverUrl":"/api/v1/music/online/fixture-online/abc1/cover",
+            "pageUrl":"https://music.invalid/someone/abc1"})
+    );
+    assert_eq!(service["items"][1]["coverUrl"], Value::Null);
+    // Where the sound comes from stays between the Core and the service.
+    assert!(!found.to_string().contains("stream"));
+
+    // Known title, unreachable service; then a host the extension never declared.
+    assert_eq!(status(SOUND).await, StatusCode::BAD_GATEWAY);
+    assert_eq!(
+        status("/api/v1/music/online/fixture-online/abc2/content").await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        status("/api/v1/music/online/fixture-online/..%2Fadmin/content").await,
+        StatusCode::NOT_FOUND
+    );
+
+    query("UPDATE extensions SET enabled=0")
+        .execute(api.store.pool())
+        .await
+        .unwrap();
+    assert_eq!(api.get(&reader, SEARCH).await, json!({"providers":[]}));
+    assert_eq!(status(SOUND).await, StatusCode::NOT_FOUND);
+    query("UPDATE extensions SET enabled=1")
+        .execute(api.store.pool())
+        .await
+        .unwrap();
+
+    // Without a music library, neither search nor sound.
+    query("DELETE FROM library_permissions")
+        .execute(api.store.pool())
+        .await
+        .unwrap();
+    assert_eq!(status(SEARCH).await, StatusCode::FORBIDDEN);
+    assert_eq!(status(SOUND).await, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn online_titles_follow_music_access_and_the_extension() {
+    let temp = tempfile::tempdir().unwrap();
+    online_scenario(
+        IdentityStore::open(&temp.path().join("music.sqlite"))
+            .await
+            .unwrap(),
+    )
+    .await;
+}
+
 #[tokio::test]
 #[ignore = "requires a temporary PostgreSQL server and MEDIA_TEST_POSTGRES_URL"]
 async fn postgres_music_library_of_an_account() {
     let url = std::env::var("MEDIA_TEST_POSTGRES_URL").expect("set MEDIA_TEST_POSTGRES_URL");
     let pool = sqlx::PgPool::connect(&url).await.unwrap();
-    let schema = format!("music_{}", uuid::Uuid::new_v4().simple());
-    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
-        .execute(&pool)
-        .await
-        .unwrap();
-    let mut url = url::Url::parse(&url).unwrap();
-    url.query_pairs_mut()
-        .append_pair("options", &format!("-csearch_path={schema}"));
-    let store = IdentityStore::open_postgres(url.as_str()).await.unwrap();
-    scenario(store.clone()).await;
-    store.close().await;
-    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
-        .execute(&pool)
-        .await
-        .unwrap();
+    for online in [false, true] {
+        let schema = format!("music_{}", uuid::Uuid::new_v4().simple());
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut address = url::Url::parse(&url).unwrap();
+        address
+            .query_pairs_mut()
+            .append_pair("options", &format!("-csearch_path={schema}"));
+        let store = IdentityStore::open_postgres(address.as_str())
+            .await
+            .unwrap();
+        if online {
+            online_scenario(store.clone()).await;
+        } else {
+            scenario(store.clone()).await;
+        }
+        store.close().await;
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
 }

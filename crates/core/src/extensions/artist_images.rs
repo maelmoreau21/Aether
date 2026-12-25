@@ -80,7 +80,7 @@ async fn ask(
     .await
     .map_err(db)?;
     let headers = HeaderMap::new();
-    let background = run::Background::ArtistImages { user };
+    let background = run::Background::Reader { user };
     for (id, stored, generation) in rows {
         let Ok(package) = serde_json::from_str::<Package>(&stored) else {
             continue;

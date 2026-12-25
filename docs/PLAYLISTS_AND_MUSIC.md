@@ -53,6 +53,13 @@ extension déclarant `artists.images` (Deezer). La recherche se fait en arrière
 un artiste est affiché ; sans photo, ses initiales remplacent l'image. La pochette d'un
 album n'est jamais utilisée comme portrait.
 
+**Titres absents de la bibliothèque.** Avec une extension déclarant `music.online` (Audius), la
+recherche de la page Musique montre sous vos morceaux ceux que le service propose. Ils se lisent
+et s'ajoutent à la file comme les autres, avec un lien vers leur page d'origine. Ils ne rejoignent
+pas la bibliothèque : ni favoris, ni playlists, ni paroles, ni statistiques. Le son passe par le
+Core, sans copie ni conversion ; quelques longs mixes ne permettent pas d'avancer dans le titre. Les mots recherchés sont envoyés au service. Un compte sans
+bibliothèque musicale, ou dont le contrôle parental refuse les contenus non classés, n'y a pas accès.
+
 **Corriger les informations.** Un administrateur modifie un morceau (menu •••), un album
 ou un artiste (crayon de leur page) : titre, artiste, album, numéros, pochette, photo.
 Les corrections vivent dans la base d'Aether : les fichiers audio ne sont jamais écrits,
@@ -83,6 +90,8 @@ jeton CSRF. Les routes historiques `/api/v1/lists` restent compatibles.
 | `PUT/DELETE /api/v1/playlists/{id}/music/{track}` | Ajout/retrait propriétaire avec contrôle de bibliothèque |
 | `PUT /api/v1/playlists/{id}/order` | Réordonnancement transactionnel, identifiants typés, doublons refusés |
 | `GET /api/v1/music`, `/albums`, `/artists` | `library`, `q`, `album`, `artist`, `limit`, `offset` ; `seed` (64 caractères) tire un ordre aléatoire stable d'une page à l'autre ; `favorite=true` pour les morceaux aimés ; `/artists` indique `imageUrl` et `picturesPending` tant que des photos sont recherchées |
+| `GET /api/v1/music/online?q=…` | Titres des services en ligne (2 à 256 caractères) : `providers` avec `name`, `failed` et `items` ; liste vide sans extension |
+| `GET /api/v1/music/online/{service}/{id}/content`, `/cover` | Son (plages acceptées) et pochette relayés par le Core |
 | `GET /api/v1/music/tracks/{id}` | Métadonnées autorisées du morceau, `favorite`, `edited` |
 | `PUT/DELETE /api/v1/music/tracks/{id}/favorite` | Cœur du compte courant, `204` |
 | `GET /api/v1/music/artists/image?name=…` | Photo d'un artiste visible par le compte |

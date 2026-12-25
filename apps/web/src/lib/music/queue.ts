@@ -1,5 +1,9 @@
 import {get,writable} from 'svelte/store';
-export interface MusicTrack {id:string;title:string;artist:string;album:string;albumArtist?:string;mime:string;codec:string;duration:number|null;coverUrl?:string|null;favorite?:boolean}
+/** Where a title comes from when the library does not hold it. */
+export interface OnlineSource {service:string;contentUrl:string;pageUrl?:string|null}
+export interface MusicTrack {id:string;title:string;artist:string;album:string;albumArtist?:string;mime:string;codec:string;duration:number|null;coverUrl?:string|null;favorite?:boolean;online?:OnlineSource}
+/** Address of the sound, always served by the Core. */
+export const soundUrl=(track:MusicTrack)=>track.online?.contentUrl??`/api/v1/music/tracks/${encodeURIComponent(track.id)}/content`;
 export interface MusicQueueState {tracks:MusicTrack[];index:number;playing:boolean;repeat:'off'|'all'|'one';/** Ids in their original order while shuffle is on. */order?:string[]}
 const STORAGE_KEY='aether.music.queue';
 function loadInitialQueue():MusicQueueState{

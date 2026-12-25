@@ -215,8 +215,8 @@ pub(super) enum Background<'a> {
     EpisodeStill {
         owner: &'a str,
     },
-    /// Artist pictures looked for while an account browses its music.
-    ArtistImages {
+    /// Artist pictures or online titles looked for while an account browses its music.
+    Reader {
         user: &'a str,
     },
 }
@@ -226,7 +226,7 @@ impl Background<'_> {
             Self::Task(j) => j.owner.clone(),
             Self::Artwork(j) => j.owner.clone(),
             Self::EpisodeStill { owner } => owner.to_owned(),
-            Self::ArtistImages { user } => user.to_owned(),
+            Self::Reader { user } => user.to_owned(),
         }
     }
 }
@@ -702,8 +702,8 @@ pub(super) async fn worker_permitted(
             return super::artwork_jobs::provider_permitted(auth, job, id, library, generation)
                 .await;
         }
-        Some(Background::EpisodeStill { owner } | Background::ArtistImages { user: owner }) => {
-            let reader = i64::from(matches!(background, Some(Background::ArtistImages { .. })));
+        Some(Background::EpisodeStill { owner } | Background::Reader { user: owner }) => {
+            let reader = i64::from(matches!(background, Some(Background::Reader { .. })));
             let valid: i64 = query_scalar(
                 "SELECT COUNT(*) \
                  FROM users u \

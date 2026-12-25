@@ -68,10 +68,13 @@ function group(list, key, make) {
   return [...groups.values()].map(make);
 }
 const requests = [];
+const onlineSearches = [];
+const trackCalls = [];
 async function api(route) {
   const url = new URL(route.request().url());
   const path = url.pathname;
   const p = url.searchParams;
+  if (/online:/.test(decodeURIComponent(path))) trackCalls.push(path);
   const paged = items => {
     requests.push(path + url.search);
     const offset = Number(p.get('offset') ?? 0);
@@ -89,6 +92,14 @@ async function api(route) {
     }
     return route.fulfill({ status: path.endsWith('/metadata') ? 200 : 204, json: path.endsWith('/metadata') ? { updated: 1 } : undefined });
   }
+  if (path === '/api/v1/music/online') {
+    onlineSearches.push(p.get('q'));
+    const item = (id, title, artist) => ({ id, title, artist, album: '', duration: 60, contentUrl: `/api/v1/music/online/audius/${id}/content`, coverUrl: `/api/v1/music/online/audius/t${id.length}/cover`, pageUrl: `https://example.org/${id}` });
+    const items = p.get('q') === 'introuvable' ? [item('far', 'Introuvable ailleurs', 'Lointaine'), item('gone', 'Retiré depuis', 'Lointaine')]
+      : p.get('q') === 'camille' ? [item('copy', tracks.find(track => track.artist === 'Camille Orme').title, 'camille orme')] : [];
+    return route.fulfill({ json: { providers: [{ id: 'audius', name: 'Audius', failed: false, items }] } });
+  }
+  if (path === '/api/v1/music/online/audius/gone/content') return route.fulfill({ status: 404 });
   if (path === '/api/v1/music/artists/image') return route.fulfill({ contentType: 'image/svg+xml', body: portrait(p.get('name')) });
   if (path.endsWith('/content')) {
     const start = Number(/bytes=(\d+)-/.exec(route.request().headers().range ?? '')?.[1] ?? 0);
@@ -270,12 +281,36 @@ try {
     await page.goto(`${base}/music/`);
     await page.locator('.covers li').first().waitFor();
     assert.notDeepEqual(await names(), firstOrder, 'another visit, another order');
+    const elsewhere = page.waitForResponse(response => response.url().endsWith('/music/online?q=camille'));
     await page.getByRole('searchbox', { name: 'Rechercher un titre, artiste ou album' }).pressSequentially('camille', { delay: 60 });
     await heading('Artistes').waitFor(); await heading('Morceaux').waitFor();
     assert.equal(await page.locator('.track').count(), 11);
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('type')), 'search');
     await shot('search');
+    // What the library holds is not offered a second time.
+    await (await elsewhere).finished();
+    await page.waitForFunction(() => !document.querySelector('.online'));
     await page.getByRole('searchbox').fill('introuvable');
+
+    // A title the library lacks plays online, credited, without what only a library title can do.
+    await heading('Sur Audius').waitFor();
+    assert.equal(await heading('Aucun résultat').count(), 0);
+    assert.deepEqual(onlineSearches, ['camille', 'introuvable'], 'a service is asked once the words are settled');
+    const distant = page.locator('.online .track').first();
+    assert.equal(await distant.getByRole('link', { name: 'Audius', exact: true }).first().getAttribute('href'), 'https://example.org/far');
+    assert.equal(await distant.locator('.favorite').count(), 0);
+    await fits(); await shot('online');
+    await page.getByLabel('Options pour Introuvable ailleurs', { exact: true }).click();
+    assert.deepEqual((await page.locator('.track-menu .menu').innerText()).split('\n').map(line => line.trim()).filter(Boolean), ['Lire ensuite', 'Ajouter à la file']);
+    await page.keyboard.press('Escape');
+    await button('Lire Introuvable ailleurs').click();
+    await playing(); await current('Introuvable ailleurs');
+    assert.match(await page.evaluate(() => document.querySelector('audio').src), /\/music\/online\/audius\/far\/content$/);
+    await shot('online-playing');
+    await bar.getByRole('button', { name: 'Piste suivante', exact: true }).click();
+    await bar.getByText('Lecture impossible : Audius ne répond pas ou a retiré ce titre.', { exact: true }).waitFor();
+    assert.deepEqual(trackCalls, [], 'an online title is never asked for as one of the library');
+    await page.getByRole('searchbox').fill('rien du tout');
     await heading('Aucun résultat').waitFor();
     await page.getByRole('searchbox').fill('');
     await page.waitForFunction(() => !location.search);

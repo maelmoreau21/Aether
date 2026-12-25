@@ -1,7 +1,7 @@
 <script lang="ts">
   import {onMount} from 'svelte';
   import {get} from 'svelte/store';
-  import {musicQueue,nextMusic,toggleShuffle,clearMusic} from './queue';
+  import {musicQueue,nextMusic,toggleShuffle,clearMusic,soundUrl} from './queue';
   import {parseLyrics,type LyricLine} from './lyrics';
   import {clock} from './links';
   import {correctTrack,trackDetail} from './library.svelte';
@@ -17,7 +17,7 @@
   import MusicQueue from './MusicQueue.svelte';
   import MusicRange from './MusicRange.svelte';
   import NowPlaying,{type Pane} from './NowPlaying.svelte';
-  import { t } from '../i18n';
+  import { t, type TranslationKey } from '../i18n';
 
   /** Global music player. `suspended` pages (administration) have no player: the music pauses and the queue is kept. */
   let {suspended=false}:{suspended?:boolean}=$props();
@@ -30,6 +30,8 @@
   let audio:HTMLAudioElement;let position=$state(0);let duration=$state(0);let paused=$state(true);let error=$state('');let lyrics=$state<LyricLine[]>([]);let lyricsLoading=$state(false);let volume=$state(loadVolume());
   let retryCount=0;let retryTimer:ReturnType<typeof setTimeout>|undefined;
   function clearRetry(){if(retryTimer!==undefined){clearTimeout(retryTimer);retryTimer=undefined;}}
+  /** Why a title does not play: an online one depends on its service, not on a file. */
+  const unplayable=(otherwise:TranslationKey)=>current?.online?$t('online_playback_unavailable',{service:current.online.service}):$t(otherwise);
   function handleAudioError(){
     if(!current)return;
     if($musicQueue.playing&&retryCount<2){
@@ -38,13 +40,13 @@
       retryTimer=setTimeout(()=>{
         retryTimer=undefined;
         if(!current||current.id!==trackId||!$musicQueue.playing)return;
-        audio.src=`/api/v1/music/tracks/${encodeURIComponent(trackId)}/content`;audio.load();
+        audio.src=soundUrl(current);audio.load();
         if(resumeAt>0)audio.addEventListener('loadedmetadata',()=>{try{audio.currentTime=Math.min(resumeAt,Number.isFinite(audio.duration)?audio.duration:resumeAt);}catch{/* ignore */}},{once:true});
-        void audio.play().catch(()=>{error=$t('playback_unavailable_undecodable_format');musicQueue.update(q=>({...q,playing:false}));});
+        void audio.play().catch(()=>{error=unplayable('playback_unavailable_undecodable_format');musicQueue.update(q=>({...q,playing:false}));});
       },delay);
       return;
     }
-    error=$t('playback_unavailable_undecodable_format');musicQueue.update(q=>({...q,playing:false}));
+    error=unplayable('playback_unavailable_undecodable_format');musicQueue.update(q=>({...q,playing:false}));
   }
   let audible=1;
   /** Position under the finger while the timeline is dragged; the sound only jumps on release. */
@@ -58,7 +60,8 @@
   let collector:PlaybackCollector|undefined;
   function beginStatistics(track=current){
     collector?.stop();
-    collector=track?new PlaybackCollector(audio,{mediaId:track.id,music:true,info:()=>({method:'direct',audio:{id:track.id,language:'und',codec:track.codec}})}):undefined;
+    // Statistics describe the library: an online title is not part of it.
+    collector=track&&!track.online?new PlaybackCollector(audio,{mediaId:track.id,music:true,info:()=>({method:'direct',audio:{id:track.id,language:'und',codec:track.codec}})}):undefined;
   }
   function musicSeek(value:number){if(!Number.isFinite(value))return;const limit=Number.isFinite(audio.duration)?audio.duration:Math.max(0,value);const clamped=Math.max(0,Math.min(limit,value));const from=audio.currentTime;audio.currentTime=clamped;collector?.seek(clamped,from);position=audio.currentTime;}
   function lyricsSeek(value:number){musicSeek(value);musicQueue.update(q=>({...q,playing:true}));}
@@ -94,23 +97,24 @@
         clearRetry();retryCount=0;
         beginStatistics(track);
         const generation=++epoch;loaded=track.id;error='';position=0;duration=track.duration??0;lyrics=[];
-        pending?.abort();const controller=new AbortController();pending=controller;lyricsLoading=true;
+        pending?.abort();const controller=new AbortController();pending=controller;lyricsLoading=!track.online;
         const timeout=setTimeout(()=>controller.abort(),8000);
-        void fetch(`/api/v1/music/tracks/${encodeURIComponent(track.id)}/lyrics`,{signal:controller.signal,cache:'no-store'}).then(async response=>{
+        if(track.online)clearTimeout(timeout);
+        else void fetch(`/api/v1/music/tracks/${encodeURIComponent(track.id)}/lyrics`,{signal:controller.signal,cache:'no-store'}).then(async response=>{
           if(!response.ok)throw new Error();const data=await response.json();if(epoch===generation)lyrics=parseLyrics(data.text);
         }).catch(()=>{}).finally(()=>{clearTimeout(timeout);if(epoch===generation)lyricsLoading=false;});
-        audio.src=`/api/v1/music/tracks/${encodeURIComponent(track.id)}/content`;audio.volume=volume;audio.load();
+        audio.src=soundUrl(track);audio.volume=volume;audio.load();
         const upcoming=q.tracks[q.index+1]??(q.repeat==='all'&&q.tracks.length>1?q.tracks[0]:undefined);
-        if(preloadAudio){if(upcoming){preloadAudio.src=`/api/v1/music/tracks/${encodeURIComponent(upcoming.id)}/content`;preloadAudio.load();}else{preloadAudio.removeAttribute('src');preloadAudio.load();}}
+        if(preloadAudio){if(upcoming){preloadAudio.src=soundUrl(upcoming);preloadAudio.load();}else{preloadAudio.removeAttribute('src');preloadAudio.load();}}
         whenMusicOwns(describeTrack);
       }
       if(q.playing&&audio.ended&&!collector)beginStatistics(track);
-      if(q.playing&&audio.paused&&!starting){const generation=epoch;starting=true;void audio.play().catch(()=>{if(epoch===generation){error=$t('playback_unavailable_check_the_format_the');musicQueue.update(q=>({...q,playing:false}));}}).finally(()=>{starting=false;if(epoch!==generation&&get(musicQueue).playing){void audio.play().catch(()=>{});}});}
+      if(q.playing&&audio.paused&&!starting){const generation=epoch;starting=true;void audio.play().catch(()=>{if(epoch===generation){error=unplayable('playback_unavailable_check_the_format_the');musicQueue.update(q=>({...q,playing:false}));}}).finally(()=>{starting=false;if(epoch!==generation&&get(musicQueue).playing){void audio.play().catch(()=>{});}});}
       else if(!q.playing)audio.pause();
     });
     // The queue kept from the last visit may predate a heart or a correction.
     const restored=get(musicQueue);const resumed=restored.tracks[restored.index];
-    if(resumed)void trackDetail(resumed.id).then(correctTrack).catch(()=>{});
+    if(resumed&&!resumed.online)void trackDetail(resumed.id).then(correctTrack).catch(()=>{});
     const logout=onSessionGenerationChange(()=>clearMusic());
     const videoPlay=(event:Event)=>{if(event.target instanceof HTMLVideoElement)musicQueue.update(q=>({...q,playing:false}));};
     document.addEventListener('play',videoPlay,true);

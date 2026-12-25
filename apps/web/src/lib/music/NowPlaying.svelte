@@ -30,7 +30,7 @@
   <div class="backdrop" aria-hidden="true">{#if track.coverUrl}{#key track.coverUrl}<img src={imagePreviewUrl(track.coverUrl, 320)} alt="" />{/key}{/if}</div>
   <header>
     <button type="button" class="icon" onclick={() => dialog?.close()} aria-label={$t('close_the_music_panel')}><Icon name="chevron-down" size={26} /></button>
-    <ReportButton variant="player" trackId={track.id} title={track.title} positionSeconds={position()} context={{ engine: 'direct' }} />
+    {#if !track.online}<ReportButton variant="player" trackId={track.id} title={track.title} positionSeconds={position()} context={{ engine: 'direct' }} />{/if}
   </header>
 
   <div class="stage">
@@ -39,7 +39,7 @@
       <div class="heading">
         <div class="copy"><h2>{track.title}</h2><p><MusicLinks {track} onnavigate={onclose} /></p></div>
         <FavoriteButton {track} size={24} />
-        {#key track.id}<TrackMenu {track} queue={false} onnavigate={onclose} />{/key}
+        {#if !track.online}{#key track.id}<TrackMenu {track} queue={false} onnavigate={onclose} />{/key}{/if}
       </div>
       <div class="controls">
         {@render timeline()}

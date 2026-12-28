@@ -24,7 +24,7 @@ tower-http = { version = "0.7.1", features = ["fs", "set-header"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "sqlite-bundled", "postgres", "any", "migrate", "macros"] }
 futures-util = "0.3"
 argon2 = { version = "0.6.0", features = ["zeroize"] }
-rpassword = "7.5.5"
+rpassword = "8.0.0"
 zeroize = "1"
 uuid = { version = "1", features = ["v4", "v7"] }
 sha2 = "0.11.3"

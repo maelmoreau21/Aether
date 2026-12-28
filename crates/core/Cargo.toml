@@ -7,7 +7,7 @@ publish = false
 default-run = "aether-core"
 
 [dependencies]
-quick-xml = "=0.42.0"
+quick-xml = "=0.43.0"
 qrcode = { version = "=0.15.0", default-features = false }
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 media-contracts = { path = "../shared" }

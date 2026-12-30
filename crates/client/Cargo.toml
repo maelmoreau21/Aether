@@ -9,7 +9,7 @@ publish = false
 [dependencies]
 # Bring-your-own rustls (aws-lc-rs + Mozilla roots): hybrid X25519MLKEM768
 # first, without the JNI set-up of the platform verifier.
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json"] }
+reqwest = { version = "0.13.6", default-features = false, features = ["rustls-no-provider", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 webpki-roots = "1"
 # Already built for rustls: the verifier of a single sign-on (random + SHA-256).

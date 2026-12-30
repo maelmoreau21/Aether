@@ -118,7 +118,11 @@ function compile(name) {
         const source=c.createMediaElementSource(audio),analyser=c.createAnalyser();analyser.fftSize=8192;source.connect(analyser);analyser.connect(c.destination);
         await new Promise(r=>setTimeout(r,600));const bins=new Float32Array(analyser.frequencyBinCount);analyser.getFloatFrequencyData(bins);
         let peak=1;for(let i=2;i<bins.length;i++)if(bins[i]>bins[peak])peak=i;
-        const result={hz:peak*c.sampleRate/analyser.fftSize,db:bins[peak],drift:Math.abs(audio.currentTime-video.currentTime),
+        // The player lets the two clocks drift up to 250 ms before it realigns them, and corrects smaller gaps at 2 %:
+        // a starved runner can be read in between. They must meet again by themselves within the time this takes.
+        const gap=()=>Math.abs(audio.currentTime-video.currentTime),firstDrift=gap(),converging=performance.now();
+        while(gap()>=.2&&performance.now()-converging<3000)await new Promise(r=>setTimeout(r,50));
+        const result={hz:peak*c.sampleRate/analyser.fftSize,db:bins[peak],drift:gap(),firstDrift,
           time:video.currentTime,audioTime:audio.currentTime,audioPaused:audio.paused,audioMuted:audio.muted,audioVolume:audio.volume,audioReady:audio.readyState,audioError:audio.error?.message,buffered:Array.from({length:audio.buffered.length},(_,i)=>[audio.buffered.start(i),audio.buffered.end(i)]),url:video.currentSrc,frames:video.getVideoPlaybackQuality().totalVideoFrames,fullscreen:!!document.fullscreenElement,loads:window.videoLoads};
         source.disconnect();await c.close();return result;
       };
@@ -185,7 +189,12 @@ function compile(name) {
       let failure;try{await window.player.selectAudio('internal-1');}catch(e){failure=e.message;}
       window.media.sources[1].externalAudioUrl=saved;window.media.sources[1].prepare=true;
       window.media.sources[1].audioSegmentUrl=savedSegment;
-      const resumed=!document.querySelector('video').paused&&!document.querySelector('audio').paused;
+      // Realigning the clocks pauses both elements for a few milliseconds: wait for them to be playing again and
+      // moving forward, without any Play command. A presentation left paused still fails.
+      const video=document.querySelector('video'),audio=document.querySelector('audio'),from=video.currentTime,waiting=performance.now();
+      const playing=()=>!video.paused&&!audio.paused&&video.currentTime>from;
+      while(!playing()&&performance.now()-waiting<3000)await new Promise(resolve=>setTimeout(resolve,20));
+      const resumed=playing();
       await window.player.selectAudio('internal-2');
       return {failure,resumed,url:document.querySelector('audio').currentSrc,count:document.querySelectorAll('audio').length};
     },segmented);

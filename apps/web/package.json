@@ -33,6 +33,6 @@
     "jassub": "2.5.38"
   },
   "overrides": {
-    "minimatch": "^11.0.13"
+    "minimatch": "^11.0.31"
   }
 }

@@ -5,9 +5,30 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
+import time
 
 IMAGES = ("aether", "aether-core", "aether-node")
 ARCHITECTURES = ("amd64", "arm64")
+ATTEMPTS = 4
+
+
+def registry(arguments, check=None):
+    """Run one imagetools call, again when GHCR fails for a moment; every call here is safe to repeat.
+
+    `check` reads the answer of a tag that has just moved: GHCR can still serve the former one.
+    """
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            raw = subprocess.check_output(["docker", "buildx", "imagetools", *arguments])
+            if check is not None:
+                check(raw)
+            return raw
+        except (subprocess.CalledProcessError, ValueError) as error:
+            if attempt == ATTEMPTS:
+                raise
+            print(f"::warning::Registry attempt {attempt} failed, retrying: {error}", file=sys.stderr, flush=True)
+            time.sleep(attempt * 5)
 
 
 def plan(directory, owner, revision):
@@ -53,7 +74,7 @@ def validate_remote(planned):
     # identify the manifest. Bind to the exact tested bytes in either store.
     for image in planned:
         for entry in image["references"]:
-            raw = subprocess.check_output(["docker", "buildx", "imagetools", "inspect", "--raw", entry["reference"]])
+            raw = registry(["inspect", "--raw", entry["reference"]])
             manifest = json.loads(raw)
             identities = {manifest.get("config", {}).get("digest"), "sha256:" + hashlib.sha256(raw).hexdigest()}
             if entry["image_id"] not in identities:
@@ -84,18 +105,17 @@ def main():
     # Preflight the complete set of index descriptors before any public tag moves.
     for image in planned:
         refs = [entry["reference"] for entry in image["references"]]
-        raw = subprocess.check_output(["docker", "buildx", "imagetools", "create", "--dry-run", *refs])
+        raw = registry(["create", "--dry-run", *refs])
         validate_index(json.loads(raw), image)
     for image in planned:
-        command = ["docker", "buildx", "imagetools", "create"]
+        command = ["create"]
         for tag in image["tags"]:
             command += ["--tag", tag]
-        subprocess.run(command + [entry["reference"] for entry in image["references"]], check=True)
-        raw = subprocess.check_output(["docker", "buildx", "imagetools", "inspect", "--raw", image["tags"][0]])
-        validate_index(json.loads(raw), image)
-        descriptor = subprocess.check_output(["docker", "buildx", "imagetools", "inspect", image["tags"][0],
-                                              "--format", "{{json .Manifest}}"], text=True)
-        digest = json.loads(descriptor)["digest"]
+        registry(command + [entry["reference"] for entry in image["references"]])
+        # The tag of this exact revision, which no other run moves.
+        published = next(tag for tag in image["tags"] if tag.endswith(":sha-" + args.revision))
+        registry(["inspect", "--raw", published], lambda raw: validate_index(json.loads(raw), image))
+        digest = json.loads(registry(["inspect", published, "--format", "{{json .Manifest}}"]))["digest"]
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
             raise ValueError("Invalid published index digest")
         (args.directory / (image["image"] + ".digest")).write_text(digest + "\n", encoding="utf-8")

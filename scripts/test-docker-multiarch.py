@@ -79,6 +79,30 @@ class MultiArchitectureTests(unittest.TestCase):
             with patch.object(multiarch.subprocess, "check_output", return_value=raw):
                 multiarch.validate_remote(planned)
 
+    def test_registry_calls_survive_a_passing_failure_and_nothing_more(self):
+        failure = multiarch.subprocess.CalledProcessError(1, "docker")
+        with patch.object(multiarch.time, "sleep") as sleep:
+            with patch.object(multiarch.subprocess, "check_output", side_effect=[failure, b"{}"]):
+                self.assertEqual(multiarch.registry(["inspect"]), b"{}")
+            self.assertEqual(sleep.call_count, 1)
+            with patch.object(multiarch.subprocess, "check_output", side_effect=failure) as fetch:
+                with self.assertRaises(multiarch.subprocess.CalledProcessError):
+                    multiarch.registry(["inspect"])
+                self.assertEqual(fetch.call_count, multiarch.ATTEMPTS)
+            # A tag still serving the former index is read again; one that stays wrong is refused.
+            with tempfile.TemporaryDirectory() as directory:
+                self.fixtures(directory)
+                image = multiarch.plan(directory, "fixture", REVISION)[0]
+            entries = [{"platform": {"os": "linux", "architecture": entry["architecture"]},
+                        "digest": entry["reference"].split("@")[1]} for entry in image["references"]]
+            good, stale = json.dumps({"manifests": entries}).encode(), json.dumps({"manifests": entries[:1]}).encode()
+            check = lambda raw: multiarch.validate_index(json.loads(raw), image)
+            with patch.object(multiarch.subprocess, "check_output", side_effect=[stale, good]):
+                self.assertEqual(multiarch.registry(["inspect"], check), good)
+            with patch.object(multiarch.subprocess, "check_output", return_value=stale):
+                with self.assertRaises(ValueError):
+                    multiarch.registry(["inspect"], check)
+
     def test_index_rejects_wrong_digest_extra_platform_or_duplicate_architecture(self):
         with tempfile.TemporaryDirectory() as directory:
             self.fixtures(directory)

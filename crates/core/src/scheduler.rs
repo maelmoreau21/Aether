@@ -163,6 +163,7 @@ pub struct Scheduler(
     tokio::task::JoinHandle<()>,
     tokio::task::JoinHandle<()>,
     tokio::task::JoinHandle<()>,
+    tokio::task::JoinHandle<()>,
 );
 impl Drop for Scheduler {
     fn drop(&mut self) {
@@ -173,6 +174,7 @@ impl Drop for Scheduler {
         self.4.abort();
         self.5.abort();
         self.6.abort();
+        self.7.abort();
     }
 }
 impl Scheduler {
@@ -318,6 +320,7 @@ impl Scheduler {
                 tokio::select! { _ = tokio::time::sleep(delay) => {}, _ = crate::task_engine::WAKE.notified() => {} }
             }
         });
+        let jellyfin = tokio::spawn(crate::jellyfin::watch(auth.clone(), jobs.clone()));
         let watcher = tokio::spawn(crate::library_watch::run(
             auth.clone(),
             root.clone(),
@@ -365,6 +368,7 @@ impl Scheduler {
             artwork,
             heartbeat,
             watcher,
+            jellyfin,
         )
     }
 }

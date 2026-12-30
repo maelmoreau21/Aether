@@ -9,6 +9,7 @@
   import AppearanceCustomization from './AppearanceCustomization.svelte';
   import RecommendationSettings from './RecommendationSettings.svelte';
   import NotificationSettings from './NotificationSettings.svelte';
+  import SyncSettings from './SyncSettings.svelte';
   import AvatarEditor from './AvatarEditor.svelte';
   import OidcSettings from '../auth/OidcSettings.svelte';
   import AccountSecurity from '../auth/AccountSecurity.svelte';
@@ -126,6 +127,7 @@
     { id: 'account', labelKey: 'settings_nav_profile', icon: 'profile', groupKey: 'settings_group_me' },
     { id: 'requests', labelKey: 'settings_requests', icon: 'sparkles', groupKey: 'settings_group_me', feature: 'requests' },
     { id: 'reports', labelKey: 'settings_reports', icon: 'warning', groupKey: 'settings_group_me', feature: 'reports' },
+    { id: 'sync', labelKey: 'settings_nav_sync', icon: 'swap', groupKey: 'settings_group_me' },
     { id: 'statistics', labelKey: 'settings_statistics', icon: 'clock', groupKey: 'settings_group_me' },
     { id: 'playback', labelKey: 'settings_nav_playback', icon: 'play', groupKey: 'settings_group_experience' },
     { id: 'display', labelKey: 'settings_nav_display', icon: 'image', groupKey: 'settings_group_experience' },
@@ -482,6 +484,7 @@
           </SettingRow>
         </SettingGroup>
       </div>{/if}
+      {#if current === 'sync'}<div><SyncSettings /></div>{/if}
       {#if current === 'about'}<div>
         <section class="card" aria-labelledby="about-heading">
           <h2 id="about-heading" class="card-title">{$t('about_server', { name: serverConfig?.name || 'Aether' })}</h2>

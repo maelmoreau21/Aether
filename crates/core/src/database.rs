@@ -250,7 +250,7 @@ pub struct MigrationStep {
 }
 
 /// Current persisted schema version.
-pub const CURRENT_SCHEMA_VERSION: i64 = 13;
+pub const CURRENT_SCHEMA_VERSION: i64 = 14;
 
 /// Sequential migrations applied after the frozen v1 baseline.
 pub const MIGRATIONS: &[MigrationStep] = &[
@@ -362,7 +362,56 @@ ALTER TABLE library_media_task_runs ADD CONSTRAINT library_media_task_runs_task_
         sqlite_sql: API_KEY_SCOPES_SQLITE_SQL,
         postgres_sql: API_KEY_SCOPES_POSTGRES_SQL,
     },
+    // Watched, ratings, favourites and resume points kept in step with the member's Jellyfin, and
+    // the direction chosen for it and for each linked journal (`api_keys` of the sync scope).
+    MigrationStep {
+        version: 14,
+        name: "0014_personal_sync",
+        sqlite_sql: PERSONAL_SYNC_SQL,
+        postgres_sql: PERSONAL_SYNC_SQL,
+    },
 ];
+
+const PERSONAL_SYNC_SQL: &str = "CREATE TABLE jellyfin_server (
+ singleton BIGINT PRIMARY KEY CHECK(singleton = 1),
+ server_id TEXT NOT NULL,
+ name TEXT NOT NULL,
+ base_url TEXT NOT NULL,
+ allowed_ips_json TEXT NOT NULL
+);
+CREATE TABLE jellyfin_codes (
+ user_id TEXT PRIMARY KEY NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ device TEXT NOT NULL,
+ secret TEXT NOT NULL,
+ direction TEXT NOT NULL CHECK(direction IN ('both','import','export')),
+ expires_at BIGINT NOT NULL
+);
+CREATE TABLE jellyfin_links (
+ user_id TEXT PRIMARY KEY NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ device TEXT NOT NULL,
+ token TEXT NOT NULL,
+ remote_user TEXT NOT NULL,
+ account TEXT NOT NULL,
+ direction TEXT NOT NULL CHECK(direction IN ('both','import','export')),
+ linked_at BIGINT NOT NULL,
+ checked_at BIGINT NOT NULL DEFAULT 0,
+ full_at BIGINT NOT NULL DEFAULT 0,
+ problem TEXT CHECK(problem IN ('down','denied')),
+ matched BIGINT NOT NULL DEFAULT 0,
+ unmatched BIGINT NOT NULL DEFAULT 0
+);
+CREATE TABLE jellyfin_items (
+ user_id TEXT NOT NULL REFERENCES jellyfin_links(user_id) ON DELETE CASCADE,
+ item_id TEXT NOT NULL,
+ work_id TEXT NOT NULL REFERENCES inventory_works(id) ON DELETE CASCADE,
+ watched BIGINT NOT NULL CHECK(watched IN (0,1)),
+ favorite BIGINT NOT NULL CHECK(favorite IN (0,1)),
+ rating BIGINT,
+ position_seconds DOUBLE PRECISION NOT NULL,
+ PRIMARY KEY(user_id, item_id)
+);
+CREATE INDEX jellyfin_items_work ON jellyfin_items(work_id);
+ALTER TABLE api_keys ADD COLUMN direction TEXT NOT NULL DEFAULT 'both' CHECK(direction IN ('both','import','export'));";
 
 const API_KEY_SCOPES_SQLITE_SQL: &str = "CREATE TABLE api_keys_new (
  id TEXT PRIMARY KEY NOT NULL,

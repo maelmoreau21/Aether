@@ -43,6 +43,7 @@ Le projet privilégie la **lecture directe** et n'impose aucun transcodage vidé
 | **Extensions** | Extensions WebAssembly signées et isolées : métadonnées, images, sous-titres, paroles, demandes ([API](docs/EXTENSIONS_API.md)) |
 | **Applications** | Clients Android, Windows/Linux, iOS/tvOS et téléviseurs Samsung/LG dans `apps/`, à des stades d'avancement différents |
 | **Suivi** | Reprise de lecture, progression par utilisateur, éléments vus/non vus et « Continuer à regarder » |
+| **Synchronisation** | Vus, reprises, notes et favoris avec Jellyfin et letterbox, dans les deux sens ou dans un seul ([détails](docs/SYNCHRONISATION.md)) |
 | **Administration** | Comptes, groupes, droits par bibliothèque, clés API limitées au catalogue, tâches et scans planifiés |
 | **Authentification** | Comptes locaux et connexion OpenID Connect (OIDC), notamment avec Authentik |
 | **Stockage** | SQLite par défaut, PostgreSQL 19 externe en option pour un Core unique |

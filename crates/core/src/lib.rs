@@ -54,6 +54,7 @@ pub mod feedback;
 pub mod identity;
 mod image_import;
 pub mod inventory;
+mod jellyfin;
 pub mod libraries;
 pub mod library_media_tasks;
 pub mod library_options;
@@ -306,6 +307,7 @@ async fn secure_app_with_jobs_and_web_dist(
             .merge(statistics::router(auth.clone()))
             .merge(feedback::router(auth.clone()))
             .merge(sync::router(auth.clone()))
+            .merge(jellyfin::router(auth.clone()))
             .merge(recommendations::router(auth.clone()))
             .merge(notifications::router(auth.clone()))
             .merge(preferences::router(auth.clone()))

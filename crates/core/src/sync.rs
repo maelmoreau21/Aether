@@ -6,6 +6,7 @@ use crate::{
     api_keys::{SCOPE_SYNC, has_scope, resolve_bearer},
     auth::{AuthState, AuthUser, bearer_token, hash},
     database::{query, query_scalar},
+    jellyfin::Direction,
 };
 use axum::{
     Json, Router,
@@ -16,6 +17,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
+use std::collections::BTreeMap;
 
 /// Links one account may hold at once; a journal that links again leaves its old one behind.
 pub(crate) const MAX_LINKS: i64 = 20;
@@ -25,15 +27,58 @@ const FINISHED: f64 = 0.85;
 /// A film never probed has no known length, and a progress row needs one.
 const UNKNOWN_DURATION: f64 = 1.0;
 
-/// When it was last watched to the end, if known. The players keep a film "watched" while it is opened
-/// again and save its position as they go: the date then says nothing until the end is reached again.
-fn watched_at(row: &sqlx::any::AnyRow) -> Option<i64> {
-    let watched = row.get::<Option<i64>, _>("watched") == Some(1);
-    let position = row.get::<Option<f64>, _>("position_seconds")?;
-    let duration = row.get::<Option<f64>, _>("duration_seconds")?;
-    (watched && position >= duration * FINISHED)
-        .then(|| row.get("updated_at"))
-        .flatten()
+/// Where a member stands with one title.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Standing {
+    pub(crate) watched: bool,
+    pub(crate) position: f64,
+    pub(crate) duration: f64,
+    pub(crate) updated_at: i64,
+    /// 0 when nothing was ever saved.
+    pub(crate) revision: i64,
+    pub(crate) favorite: bool,
+    pub(crate) rating: Option<f64>,
+}
+
+const STATE_COLUMNS: &str =
+    "p.watched,p.updated_at,p.position_seconds,p.duration_seconds,p.revision,f.favorite,f.rating";
+
+impl Standing {
+    fn read(row: &sqlx::any::AnyRow) -> Self {
+        Self {
+            watched: row.get::<Option<i64>, _>("watched") == Some(1),
+            position: row
+                .get::<Option<f64>, _>("position_seconds")
+                .unwrap_or_default(),
+            duration: row
+                .get::<Option<f64>, _>("duration_seconds")
+                .unwrap_or_default(),
+            updated_at: row.get::<Option<i64>, _>("updated_at").unwrap_or_default(),
+            revision: row.get::<Option<i64>, _>("revision").unwrap_or_default(),
+            favorite: row.get::<Option<i64>, _>("favorite") == Some(1),
+            rating: row.get("rating"),
+        }
+    }
+
+    /// When it was last watched to the end, if known. The players keep a film "watched" while it is opened
+    /// again and save its position as they go: the date then says nothing until the end is reached again.
+    pub(crate) fn watched_at(&self) -> Option<i64> {
+        (self.revision > 0 && self.watched && self.position >= self.duration * FINISHED)
+            .then_some(self.updated_at)
+    }
+}
+
+/// A film, series or episode the member may see, with their own opinion.
+pub(crate) struct Work {
+    pub(crate) id: String,
+    pub(crate) kind: String,
+    pub(crate) title: String,
+    pub(crate) year: Option<i64>,
+    pub(crate) ids: BTreeMap<String, String>,
+    pub(crate) series: Option<String>,
+    pub(crate) season: Option<i64>,
+    pub(crate) episode: Option<i64>,
+    pub(crate) state: Standing,
 }
 
 pub fn router(auth: AuthState) -> Router {
@@ -53,31 +98,55 @@ fn internal(_: sqlx::Error) -> StatusCode {
     StatusCode::INTERNAL_SERVER_ERROR
 }
 
-/// The member behind a live link, checked again on every request.
-async fn member(auth: &AuthState, headers: &HeaderMap) -> Result<(AuthUser, String), StatusCode> {
-    let token = bearer_token(headers).ok_or(StatusCode::UNAUTHORIZED)?;
-    let key = resolve_bearer(&auth.store.pool, token).await?;
-    if !has_scope(&key.scopes, SCOPE_SYNC) {
-        return Err(StatusCode::UNAUTHORIZED);
-    }
-    Ok((key.user, hash(token)))
+struct Member {
+    user: AuthUser,
+    key: String,
+    /// Chosen by the member in Aether: `Import` takes the journal's changes, `Export` only gives ours.
+    direction: Direction,
 }
 
-/// Tells a journal what it is talking to, before any code is asked for.
-async fn describe(State(auth): State<AuthState>) -> Result<Json<Value>, StatusCode> {
+/// The member behind a live link, checked again on every request.
+async fn member(auth: &AuthState, headers: &HeaderMap) -> Result<Member, StatusCode> {
+    let token = bearer_token(headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let resolved = resolve_bearer(&auth.store.pool, token).await?;
+    if !has_scope(&resolved.scopes, SCOPE_SYNC) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let key = hash(token);
+    let direction: String = query_scalar("SELECT direction FROM api_keys WHERE token_hash=?")
+        .bind(&key)
+        .fetch_optional(&auth.store.pool)
+        .await
+        .map_err(internal)?
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    Ok(Member {
+        user: resolved.user,
+        key,
+        direction: Direction::parse(&direction),
+    })
+}
+
+/// Tells a journal what it is talking to, before any code is asked for; and, to a linked one, the
+/// direction chosen by the member.
+async fn describe(
+    State(auth): State<AuthState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
     let settings = crate::server_settings::load(&auth.store).await?;
-    Ok(Json(
-        json!({"product": "Aether", "sync": 1, "name": settings.server_name}),
-    ))
+    let mut about = json!({"product": "Aether", "sync": 1, "name": settings.server_name});
+    if bearer_token(&headers).is_some() {
+        about["direction"] = json!(member(&auth, &headers).await?.direction);
+    }
+    Ok(Json(about))
 }
 
 async fn unlink(
     State(auth): State<AuthState>,
     headers: HeaderMap,
 ) -> Result<StatusCode, StatusCode> {
-    let (_, key) = member(&auth, &headers).await?;
+    let linked = member(&auth, &headers).await?;
     query("DELETE FROM api_keys WHERE token_hash=?")
-        .bind(key)
+        .bind(linked.key)
         .execute(&auth.store.pool)
         .await
         .map_err(internal)?;
@@ -92,18 +161,53 @@ struct Page {
     limit: Option<i64>,
 }
 
-/// Every film, series and episode the member may see, with their own opinion. Copies grouped by the
-/// catalogue share one identity: it can come back under several rows, always with the same state.
 async fn library(
     State(auth): State<AuthState>,
     headers: HeaderMap,
     Query(page): Query<Page>,
 ) -> Result<Json<Value>, StatusCode> {
-    let (user, _) = member(&auth, &headers).await?;
+    let linked = member(&auth, &headers).await?;
     let limit = page.limit.unwrap_or(MAX_PAGE);
     if !(1..=MAX_PAGE).contains(&limit) || page.after.len() > 200 {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let (works, next) = works(&auth, &linked.user, &page.after, limit).await?;
+    // A journal that does not know about directions must not copy opinions it was not meant to get.
+    let hidden = linked.direction == Direction::Import && !headers.contains_key("x-sync-direction");
+    let items: Vec<Value> = works
+        .into_iter()
+        .map(|mut work| {
+            if hidden {
+                work.state = Standing::default();
+            }
+            json!({
+                "watchedAt": work.state.watched_at(),
+                "id": work.id,
+                "kind": work.kind,
+                "title": work.title,
+                "year": work.year,
+                "ids": work.ids,
+                "series": work.series,
+                "season": work.season,
+                "episode": work.episode,
+                "watched": work.state.watched,
+                "favorite": work.state.favorite,
+                "rating": work.state.rating,
+            })
+        })
+        .collect();
+    Ok(Json(json!({"items": items, "next": next})))
+}
+
+/// Every film, series and episode the member may see, with their own opinion, one page after another.
+/// Copies grouped by the catalogue share one identity: it can come back under several rows, always with
+/// the same state.
+pub(crate) async fn works(
+    auth: &AuthState,
+    user: &AuthUser,
+    after: &str,
+    limit: i64,
+) -> Result<(Vec<Work>, Option<String>), StatusCode> {
     // Works lead, in the order of their key: a page then costs a page. Joined the usual way, SQLite starts
     // from the libraries and sorts everything that is left, for each page; `CROSS JOIN` and `||''` stop it.
     let sql = format!(
@@ -111,7 +215,7 @@ async fn library(
                 COALESCE(w.effective_year,w.year) AS year,w.external_ids_json,w.manual_json, \
                 COALESCE(gm.group_id,w.id) AS work,COALESCE(sg.group_id,season.series_id) AS series, \
                 season.season_number,ep.episode_number, \
-                p.watched,p.updated_at,p.position_seconds,p.duration_seconds,f.favorite,f.rating \
+                {STATE_COLUMNS} \
          FROM inventory_works w \
          CROSS JOIN libraries l \
          JOIN media_nodes n ON n.id=l.node_id \
@@ -135,7 +239,7 @@ async fn library(
     let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(&user.id)
         .bind(&user.id)
-        .bind(&page.after)
+        .bind(after)
         .bind(user.role.as_str())
         .bind(&user.id)
         .bind(&user.id)
@@ -146,30 +250,116 @@ async fn library(
     let next = (rows.len() as i64 == limit)
         .then(|| rows.last().map(|r| r.get::<String, _>("row_id")))
         .flatten();
-    let items: Vec<Value> = rows
+    let works = rows
         .iter()
-        .map(|r| {
-            let watched = r.get::<Option<i64>, _>("watched") == Some(1);
-            json!({
-                "id": r.get::<String, _>("work"),
-                "kind": r.get::<String, _>("kind"),
-                "title": r.get::<String, _>("title"),
-                "year": r.get::<Option<i64>, _>("year"),
-                "ids": crate::consolidation::extract_external_ids_from_json(
-                    &r.get::<String, _>("external_ids_json"),
-                    r.get::<Option<String>, _>("manual_json").as_deref(),
-                ),
-                "series": r.get::<Option<String>, _>("series"),
-                "season": r.get::<Option<i64>, _>("season_number"),
-                "episode": r.get::<Option<i64>, _>("episode_number"),
-                "watched": watched,
-                "watchedAt": watched_at(r),
-                "favorite": r.get::<Option<i64>, _>("favorite") == Some(1),
-                "rating": r.get::<Option<f64>, _>("rating"),
-            })
+        .map(|r| Work {
+            id: r.get("work"),
+            kind: r.get("kind"),
+            title: r.get("title"),
+            year: r.get("year"),
+            ids: crate::consolidation::extract_external_ids_from_json(
+                &r.get::<String, _>("external_ids_json"),
+                r.get::<Option<String>, _>("manual_json").as_deref(),
+            ),
+            series: r.get("series"),
+            season: r.get("season_number"),
+            episode: r.get("episode_number"),
+            state: Standing::read(r),
         })
         .collect();
-    Ok(Json(json!({"items": items, "next": next})))
+    Ok((works, next))
+}
+
+/// Where the member stands with one title, by its shared identity.
+pub(crate) async fn state(
+    conn: &mut sqlx::AnyConnection,
+    user: &str,
+    work: &str,
+) -> Result<Standing, sqlx::Error> {
+    let sql = format!(
+        "SELECT {STATE_COLUMNS} FROM users u \
+         LEFT JOIN playback_progress p ON p.user_id=u.id AND p.work_id=? \
+         LEFT JOIN work_feedback f ON f.user_id=u.id AND f.work_id=? WHERE u.id=?"
+    );
+    let sql = crate::database::normalize_sql(&sql);
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(work)
+        .bind(work)
+        .bind(user)
+        .fetch_one(conn)
+        .await?;
+    Ok(Standing::read(&row))
+}
+
+/// Ticks or unticks a film or an episode. Already watched, its date stays, whatever the other side
+/// remembers. `at`: when it was watched; unticking is always now.
+pub(crate) async fn set_watched(
+    conn: &mut sqlx::AnyConnection,
+    user: &str,
+    work: &str,
+    watched: bool,
+    duration: f64,
+    at: Option<i64>,
+) -> Result<(), sqlx::Error> {
+    let now = media_contracts::protocol::unix_now() as i64;
+    let duration = if duration > 0.0 {
+        duration
+    } else {
+        UNKNOWN_DURATION
+    };
+    if watched {
+        query(
+            "INSERT INTO playback_progress(user_id,work_id,position_seconds,duration_seconds,watched,revision,updated_at) \
+             VALUES(?,?,?,?,1,1,?) ON CONFLICT(user_id,work_id) DO UPDATE \
+             SET watched=1,position_seconds=playback_progress.duration_seconds, \
+                 revision=playback_progress.revision+1,updated_at=excluded.updated_at \
+             WHERE playback_progress.watched=0",
+        )
+        .bind(user)
+        .bind(work)
+        .bind(duration)
+        .bind(duration)
+        .bind(at.unwrap_or(now).clamp(0, now))
+        .execute(conn)
+        .await?;
+    } else {
+        query(
+            "UPDATE playback_progress SET watched=0,position_seconds=0,revision=revision+1,updated_at=? \
+             WHERE user_id=? AND work_id=? AND watched=1",
+        )
+        .bind(now)
+        .bind(user)
+        .bind(work)
+        .execute(conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Changes a favourite, a rating (0 removes it) or both, and leaves the other alone.
+pub(crate) async fn set_feedback(
+    conn: &mut sqlx::AnyConnection,
+    user: &str,
+    work: &str,
+    favorite: Option<bool>,
+    rating: Option<f64>,
+) -> Result<(), sqlx::Error> {
+    let stored: Option<(i64, Option<f64>)> = crate::database::query_as(
+        "SELECT favorite,rating FROM work_feedback WHERE user_id=? AND work_id=?",
+    )
+    .bind(user)
+    .bind(work)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let (old_favorite, old_rating) = stored.unwrap_or((0, None));
+    query("INSERT INTO work_feedback(user_id,work_id,favorite,rating) VALUES(?,?,?,?) ON CONFLICT(user_id,work_id) DO UPDATE SET favorite=excluded.favorite,rating=excluded.rating")
+        .bind(user)
+        .bind(work)
+        .bind(favorite.map_or(old_favorite, i64::from))
+        .bind(rating.map_or(old_rating, |r| (r > 0.0).then_some(r)))
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// Only what changes: an absent field is left alone, so two devices never undo each other.
@@ -190,7 +380,9 @@ async fn write(
     headers: HeaderMap,
     Json(input): Json<Change>,
 ) -> Result<Json<Value>, StatusCode> {
-    let (user, _) = member(&auth, &headers).await?;
+    let Member {
+        user, direction, ..
+    } = member(&auth, &headers).await?;
     crate::feedback::accessible(&auth, &user, &work).await?;
     let half = |r: f64| r.is_finite() && (0.0..=5.0).contains(&r) && (r * 2.0).fract() == 0.0;
     if input.rating.is_some_and(|r| !half(r)) {
@@ -203,94 +395,46 @@ async fn write(
         Some(true) => crate::progress::known_duration(&auth, &requested, &work).await?,
         _ => 0.0,
     };
-    let duration = if duration > 0.0 {
-        duration
-    } else {
-        UNKNOWN_DURATION
-    };
     let mut conn = auth.store.pool.acquire().await.map_err(internal)?;
     let mut tx = crate::database::begin_write(&mut conn)
         .await
         .map_err(internal)?;
-    if let Some(watched) = input.watched {
-        let kind: Option<String> = query_scalar("SELECT kind FROM inventory_works WHERE id=?")
-            .bind(&requested)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(internal)?;
-        // A series is watched through its episodes.
-        if !matches!(kind.as_deref(), Some("film" | "episode")) {
-            return Err(StatusCode::UNPROCESSABLE_ENTITY);
-        }
-        let now = media_contracts::protocol::unix_now() as i64;
-        let at = input.watched_at.unwrap_or(now).clamp(0, now);
-        if watched {
-            // Already watched: its date stays, whatever the other side remembers.
-            query(
-                "INSERT INTO playback_progress(user_id,work_id,position_seconds,duration_seconds,watched,revision,updated_at) \
-                 VALUES(?,?,?,?,1,1,?) ON CONFLICT(user_id,work_id) DO UPDATE \
-                 SET watched=1,position_seconds=playback_progress.duration_seconds, \
-                     revision=playback_progress.revision+1,updated_at=excluded.updated_at \
-                 WHERE playback_progress.watched=0",
+    // Aether only gives: nothing changes here, and the answer says so.
+    if direction.reads() {
+        if let Some(watched) = input.watched {
+            let kind: Option<String> = query_scalar("SELECT kind FROM inventory_works WHERE id=?")
+                .bind(&requested)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(internal)?;
+            // A series is watched through its episodes.
+            if !matches!(kind.as_deref(), Some("film" | "episode")) {
+                return Err(StatusCode::UNPROCESSABLE_ENTITY);
+            }
+            set_watched(
+                &mut tx,
+                &user.id,
+                &work,
+                watched,
+                duration,
+                input.watched_at,
             )
-            .bind(&user.id)
-            .bind(&work)
-            .bind(duration)
-            .bind(duration)
-            .bind(at)
-            .execute(&mut *tx)
-            .await
-            .map_err(internal)?;
-        } else {
-            query(
-                "UPDATE playback_progress SET watched=0,position_seconds=0,revision=revision+1,updated_at=? \
-                 WHERE user_id=? AND work_id=? AND watched=1",
-            )
-            .bind(now)
-            .bind(&user.id)
-            .bind(&work)
-            .execute(&mut *tx)
             .await
             .map_err(internal)?;
         }
+        if input.favorite.is_some() || input.rating.is_some() {
+            set_feedback(&mut tx, &user.id, &work, input.favorite, input.rating)
+                .await
+                .map_err(internal)?;
+        }
     }
-    if input.favorite.is_some() || input.rating.is_some() {
-        let stored: Option<(i64, Option<f64>)> = crate::database::query_as(
-            "SELECT favorite,rating FROM work_feedback WHERE user_id=? AND work_id=?",
-        )
-        .bind(&user.id)
-        .bind(&work)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(internal)?;
-        let (favorite, rating) = stored.unwrap_or((0, None));
-        query("INSERT INTO work_feedback(user_id,work_id,favorite,rating) VALUES(?,?,?,?) ON CONFLICT(user_id,work_id) DO UPDATE SET favorite=excluded.favorite,rating=excluded.rating")
-            .bind(&user.id)
-            .bind(&work)
-            .bind(input.favorite.map_or(favorite, i64::from))
-            .bind(input.rating.map_or(rating, |r| (r > 0.0).then_some(r)))
-            .execute(&mut *tx)
-            .await
-            .map_err(internal)?;
-    }
-    let row = query(
-        "SELECT p.watched,p.updated_at,p.position_seconds,p.duration_seconds,f.favorite,f.rating FROM users u \
-         LEFT JOIN playback_progress p ON p.user_id=u.id AND p.work_id=? \
-         LEFT JOIN work_feedback f ON f.user_id=u.id AND f.work_id=? WHERE u.id=?",
-    )
-    .bind(&work)
-    .bind(&work)
-    .bind(&user.id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(internal)?;
+    let state = state(&mut tx, &user.id, &work).await.map_err(internal)?;
     tx.commit().await.map_err(internal)?;
-    let watched = row.get::<Option<i64>, _>("watched") == Some(1);
     Ok(Json(json!({
-        "watched": watched,
-        "watchedAt": watched_at(&row),
-        "favorite": row.get::<Option<i64>, _>("favorite") == Some(1),
-        "rating": row.get::<Option<f64>, _>("rating"),
+        "watched": state.watched,
+        "watchedAt": state.watched_at(),
+        "favorite": state.favorite,
+        "rating": state.rating,
     })))
 }
 

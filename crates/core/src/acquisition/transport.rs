@@ -143,6 +143,18 @@ pub async fn request(
     query: &[(&str, String)],
     body: Option<Value>,
 ) -> Result<Value, Error> {
+    send(connection, method, path, query, &[], body).await
+}
+
+/// `request`, with the headers of a service that does not read `X-Api-Key`.
+pub(crate) async fn send(
+    connection: &Connection,
+    method: &str,
+    path: &str,
+    query: &[(&str, String)],
+    headers: &[(&str, String)],
+    body: Option<Value>,
+) -> Result<Value, Error> {
     if path.starts_with('/') || path.contains("..") || path.contains(['?', '#', '%', '\\', ':']) {
         return Err(err(StatusCode::FORBIDDEN, "connection_path_forbidden"));
     }
@@ -180,6 +192,7 @@ pub async fn request(
         "GET" => client.get(target),
         "POST" => client.post(target),
         "PUT" => client.put(target),
+        "DELETE" => client.delete(target),
         _ => return Err(err(StatusCode::FORBIDDEN, "connection_method_forbidden")),
     };
     request = request.header(
@@ -188,6 +201,9 @@ pub async fn request(
     );
     if !connection.api_key.is_empty() {
         request = request.header("X-Api-Key", &connection.api_key);
+    }
+    for (name, value) in headers {
+        request = request.header(*name, value);
     }
     if let Some(body) = body {
         request = request.json(&body);

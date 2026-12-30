@@ -52,7 +52,7 @@ Point d'entrée thématique de `docs/`. Les documents datés peuvent décrire un
 - Sauvegardes : [`ADMIN_BACKUPS.md`](ADMIN_BACKUPS.md) (planification), [`BACKUP_BUNDLE.md`](BACKUP_BUNDLE.md) (format du paquet), [`BACKUP_RESTORE.md`](BACKUP_RESTORE.md) (restauration), [`BACKUP_RECOVERY.md`](BACKUP_RECOVERY.md) (récupération).
 - Déploiement : [`DEPLOYMENT_DOCKER.md`](DEPLOYMENT_DOCKER.md), [`DEPLOYMENT_SYNOLOGY.md`](DEPLOYMENT_SYNOLOGY.md).
 - Publication : [`CI_GHCR.md`](CI_GHCR.md), [`RELEASES_AND_VERSIONING.md`](RELEASES_AND_VERSIONING.md), [`GITHUB_GOVERNANCE_AND_MIGRATION.md`](GITHUB_GOVERNANCE_AND_MIGRATION.md).
-- Réglages : [`SETTINGS_AND_REFRESH.md`](SETTINGS_AND_REFRESH.md), [`PREFERENCES.md`](PREFERENCES.md).
+- Réglages : [`SETTINGS_AND_REFRESH.md`](SETTINGS_AND_REFRESH.md), [`PREFERENCES.md`](PREFERENCES.md), [`SYNCHRONISATION.md`](SYNCHRONISATION.md).
 - Métadonnées traduites par compte : [`METADATA_LOCALIZATION.md`](METADATA_LOCALIZATION.md).
 - Stockage en lecture seule, caches, NFO, identifiants et renommages : [`STORAGE_AND_CACHES.md`](STORAGE_AND_CACHES.md).
 - Interface bilingue, langues séparées, formats et caches : [`I18N.md`](I18N.md).

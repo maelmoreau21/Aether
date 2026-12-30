@@ -74,6 +74,9 @@
     .setting-row:has(:global(select, input[type='range'], .value)) { flex-direction: column; align-items: stretch; }
     .setting-row:has(:global(.value)) { gap: 2px; }
     .setting-row:has(:global(.value)) .control { justify-content: flex-start; }
+    /* Two buttons leave no room for the text beside them. */
+    .setting-row:has(:global(button.action + button.action)) .text { flex-basis: 100%; }
+    .setting-row:has(:global(button.action + button.action)) { flex-wrap: wrap; }
     .control :global(:is(select, input[type='range'])) { width: 100%; font-size: 16px; }
   }
 </style>

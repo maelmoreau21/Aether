@@ -703,7 +703,7 @@ un appareil. « Déconnecter partout », un changement ou une réinitialisation 
 
 | Route | Réponse |
 |---|---|
-| `GET /api/v1/sync` | public : `{product:"Aether",sync:1,name}`, pour reconnaître le serveur |
+| `GET /api/v1/sync` | public : `{product:"Aether",sync:1,name}`, pour reconnaître le serveur ; avec la clé, aussi `direction` |
 | `GET /api/v1/sync/library?after=&limit=` | `{items,next}` : films, séries et épisodes que le membre peut voir (droits, contrôle parental et horaires vérifiés à chaque appel), 500 au plus ; `next` se redonne dans `after` |
 | `PUT /api/v1/sync/works/{id}` | ne change que les champs présents, rend `{watched,watchedAt,favorite,rating}` |
 | `DELETE /api/v1/sync` | `204`, la clé ne vaut plus rien |
@@ -716,4 +716,27 @@ Corps du `PUT` : `watched`, `watchedAt` (secondes ; maintenant par défaut), `fa
 `0` retire la note). `watched` ne s'applique qu'à un film ou un épisode. Marquer « vu » ce qui l'est déjà garde sa date.
 `watchedAt` est la dernière lecture allée au bout ; `null` si l'œuvre, déjà vue, a été rouverte sans être finie.
 `403` : œuvre inconnue ou interdite. `422` : valeur invalide.
+
+**Le sens** se choisit dans Aether (Paramètres, Synchronisation) : `both`, `import` (le journal vers Aether) ou `export`
+(Aether vers le journal). Le journal le lit et s'y tient ; Aether aussi. En `export`, un `PUT` ne change rien et rend
+l'état inchangé. En `import`, `library` rend des états vides à un journal qui n'envoie pas l'en-tête
+`x-sync-direction` : il ne connaît pas les sens et recopierait ces avis chez lui.
+
+## Relier Jellyfin (30 décembre 2026)
+
+Vus, reprises, notes et favoris suivent un compte Jellyfin (10.9 ou plus récent). Aether appelle Jellyfin, jamais
+l'inverse. Fonctionnement et limites : [SYNCHRONISATION.md](SYNCHRONISATION.md).
+
+| Route | Réponse |
+|---|---|
+| `GET /api/v1/account/sync` | `{canConfigure,server,link,journals}` ; `server.url` seulement pour un administrateur |
+| `PUT /api/v1/admin/sync/jellyfin` | administrateur : `{url}`, vérifiée par un appel réel ; `DELETE` retire le serveur et tous ses liens |
+| `POST /api/v1/account/sync/jellyfin/start` | `{direction}` → `{code,server,expiresIn}` ; `409 quick_connect_off` |
+| `POST /api/v1/account/sync/jellyfin/poll` | `{status:"pending"|"linked"}` ; `410 code_expired` |
+| `PUT /api/v1/account/sync/jellyfin` | `{direction}` ; `DELETE` délie et rend l'accès à Jellyfin |
+| `POST /api/v1/account/sync/jellyfin/run` | `202`, un passage complet part tout de suite |
+| `PUT /api/v1/account/sync/journals/{id}` | `{direction}` d'un journal relié |
+
+`link` : `{account,direction,linkedAt,checkedAt,running,problem,matched,unmatched}`, `problem` valant `down` (nouvel essai
+dans dix minutes) ou `denied` (à relier de nouveau).
 

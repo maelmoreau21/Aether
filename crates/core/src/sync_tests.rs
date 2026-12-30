@@ -406,6 +406,52 @@ async fn scenario(store: IdentityStore, temp: &tempfile::TempDir) {
         StatusCode::UNAUTHORIZED
     );
 
+    // The member chooses the direction in Aether; the journal learns it, and both sides hold to it.
+    let shown = async || {
+        call(
+            &app,
+            "GET",
+            "/api/v1/account/sync",
+            Some(&browser),
+            None,
+            Value::Null,
+        )
+        .await
+        .1
+    };
+    let journal = shown().await["journals"][0].clone();
+    assert_eq!(
+        (&journal["name"], &journal["direction"]),
+        (&json!("Journal test"), &json!("both"))
+    );
+    let turn = async |direction: &str| {
+        let path = format!(
+            "/api/v1/account/sync/journals/{}",
+            journal["id"].as_str().unwrap()
+        );
+        let body = json!({"direction": direction});
+        let turned = call(&app, "PUT", &path, Some(&browser), None, body).await;
+        assert_eq!(turned.0, StatusCode::NO_CONTENT);
+        let about = call(&app, "GET", "/api/v1/sync", None, key, Value::Null).await;
+        assert_eq!(about.1["direction"], direction);
+    };
+    let first = async || {
+        let path = "/api/v1/sync/library?limit=1";
+        call(&app, "GET", path, None, key, Value::Null).await.1["items"][0].clone()
+    };
+    put("heat", json!({"rating": 4})).await;
+    turn("export").await;
+    let (status, state) = put("heat", json!({"rating": 1, "watched": true})).await;
+    assert_eq!(
+        (status, &state["rating"], &state["watched"]),
+        (StatusCode::OK, &json!(4.0), &json!(false))
+    );
+    turn("import").await;
+    assert_eq!(put("heat", json!({"rating": 2})).await.1["rating"], 2.0);
+    assert_eq!(first().await["rating"], Value::Null, "nothing is given");
+    turn("both").await;
+    assert_eq!(first().await["rating"], 2.0);
+
     // Listed with the devices, and ended from there.
     let (_, sessions) = call(
         &app,
